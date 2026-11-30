@@ -1,0 +1,211 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\CrewLedger\Service;
+
+use OCA\CrewLedger\Db\Audit;
+use OCA\CrewLedger\Db\AuditMapper;
+use OCA\CrewLedger\Db\Company;
+use OCA\CrewLedger\Db\CompanyMapper;
+use OCA\CrewLedger\Db\CrewDayMapper;
+use OCA\CrewLedger\Db\Entry;
+use OCA\CrewLedger\Db\EntryMapper;
+use OCA\CrewLedger\Db\Job;
+use OCA\CrewLedger\Db\JobMapper;
+use OCA\CrewLedger\Db\PeriodMapper;
+use OCA\CrewLedger\Db\Person;
+use OCA\CrewLedger\Db\PersonMapper;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\IDateTimeZone;
+
+class EntryService {
+	public function __construct(
+		private PersonMapper $people,
+		private CompanyMapper $companies,
+		private JobMapper $jobs,
+		private EntryMapper $entries,
+		private PeriodMapper $periods,
+		private AuditMapper $audit,
+		private ITimeFactory $time,
+		private IDateTimeZone $tz,
+		private ?string $userId,
+		private CrewDayMapper $crewDays,
+	) {
+	}
+
+	/** @return list<string> dates of this foreman's crew sheets that have time sent back */
+	public function crewSentBackDates(Person $foreman): array {
+		$dates = [];
+		foreach ($this->entries->findWhere(['status' => 'sent_back']) as $e) {
+			if ($e->getCrewDayId() === null) {
+				continue;
+			}
+			$d = $this->crewDays->getById($e->getCrewDayId());
+			if ($d !== null && $d->getForemanId() === $foreman->getId()) {
+				$dates[] = $d->getWorkDate();
+			}
+		}
+		$dates = array_values(array_unique($dates));
+		sort($dates);
+		return $dates;
+	}
+
+	public function today(): string {
+		// The user's own time zone, so a late shift doesn't land on tomorrow.
+		return $this->time->getDateTime('now', $this->tz->getTimeZone(false, $this->userId))->format('Y-m-d');
+	}
+
+	public function personForUser(string $uid): ?Person {
+		/** @var ?Person $p */
+		$p = $this->people->findOneWhere(['uid' => $uid, 'active' => true]);
+		return $p;
+	}
+
+	public function company(?int $id): ?Company {
+		/** @var ?Company $c */
+		$c = $id === null ? null : $this->companies->getById($id);
+		return $c;
+	}
+
+	public function job(int $id): ?Job {
+		/** @var ?Job $j */
+		$j = $this->jobs->getById($id);
+		return $j;
+	}
+
+	public function isPeriodClosed(?Company $company, string $date): bool {
+		if ($company === null) {
+			return false;
+		}
+		$start = EntryRules::periodStart($date, $company->getPayPeriodAnchor() ?? $date, $company->getPayPeriodDays() ?? 7);
+		$p = $this->periods->findOneWhere(['company_id' => $company->getId(), 'start_date' => $start]);
+		return $p !== null && $p->getStatus() === 'closed';
+	}
+
+	/**
+	 * @return array{entry: ?Entry, errors: list<string>}
+	 */
+	public function create(Person $person, string $enteredBy, string $workDate, int $jobId, float $hours, string $note, string $location, ?string $tag): array {
+		$job = $this->job($jobId);
+		$employer = $this->company($person->getCompanyId());
+		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate));
+		if ($errors !== []) {
+			return ['entry' => null, 'errors' => $errors];
+		}
+		[$place, $state] = EntryRules::resolveLocation($location, $job, $employer);
+		$now = $this->time->getTime();
+		$e = new Entry();
+		$e->setPersonId($person->getId());
+		$e->setWorkDate($workDate);
+		$e->setJobId($job->getId());
+		$e->setHours($hours);
+		$e->setNote(trim($note));
+		$e->setLocation($location);
+		$e->setLocPlace($place);
+		$e->setLocState($state);
+		$e->setStatus(EntryRules::initialStatus($job));
+		$e->setTag(EntryRules::isClosedJob($job) ? $tag : null);
+		$e->setEnteredBy($enteredBy);
+		$e->setCreatedAt($now);
+		$e->setUpdatedAt($now);
+		$e = $this->entries->insert($e);
+		$this->log('entry', $e->getId(), 'create', null, $enteredBy);
+		return ['entry' => $e, 'errors' => []];
+	}
+
+	/**
+	 * Change one of the person's own entries. Approved entries are locked; a sent-back entry goes back to submitted.
+	 *
+	 * @return array{entry: ?Entry, errors: list<string>}
+	 */
+	public function update(Person $person, int $entryId, string $uid, string $workDate, int $jobId, float $hours, string $note, string $location, ?string $tag): array {
+		/** @var ?Entry $e */
+		$e = $this->entries->getById($entryId);
+		if ($e === null || $e->getPersonId() !== $person->getId()) {
+			return ['entry' => null, 'errors' => ['That entry isn’t yours to change.']];
+		}
+		if ($e->getStatus() === 'approved') {
+			return ['entry' => null, 'errors' => ['This entry is approved. Ask the office if it needs changing.']];
+		}
+		if ($e->getCrewDayId() !== null) {
+			return ['entry' => null, 'errors' => ['This came from a foreman’s crew sheet. Ask your foreman to change it.']];
+		}
+		$employer = $this->company($person->getCompanyId());
+		if ($this->isPeriodClosed($employer, $e->getWorkDate())) {
+			return ['entry' => null, 'errors' => ['That pay period is closed.']];
+		}
+		$job = $this->job($jobId);
+		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate));
+		if ($errors !== []) {
+			return ['entry' => null, 'errors' => $errors];
+		}
+		$before = json_encode($e->jsonSerialize()) ?: null;
+		[$place, $state] = EntryRules::resolveLocation($location, $job, $employer);
+		$e->setWorkDate($workDate);
+		$e->setJobId($job->getId());
+		$e->setHours($hours);
+		$e->setNote(trim($note));
+		$e->setLocation($location);
+		$e->setLocPlace($place);
+		$e->setLocState($state);
+		$e->setStatus(EntryRules::initialStatus($job));
+		$e->setTag(EntryRules::isClosedJob($job) ? $tag : null);
+		$e->setUpdatedAt($this->time->getTime());
+		$e = $this->entries->update($e);
+		$this->log('entry', $e->getId(), 'update', null, $uid, $before);
+		return ['entry' => $e, 'errors' => []];
+	}
+
+	/**
+	 * Delete an entry the person still controls (not yet approved).
+	 */
+	public function delete(Person $person, int $entryId, string $uid): bool {
+		/** @var ?Entry $e */
+		$e = $this->entries->getById($entryId);
+		if ($e === null || $e->getPersonId() !== $person->getId() || $e->getStatus() === 'approved' || $e->getCrewDayId() !== null) {
+			return false;
+		}
+		if ($this->isPeriodClosed($this->company($person->getCompanyId()), $e->getWorkDate())) {
+			return false;
+		}
+		$this->entries->delete($e);
+		$this->log('entry', $entryId, 'delete', null, $uid, json_encode($e->jsonSerialize()) ?: null);
+		return true;
+	}
+
+	/** @return list<string> dates that have entries sent back to this person */
+	public function sentBackDates(Person $person): array {
+		$own = array_filter($this->entries->findWhere(['person_id' => $person->getId(), 'status' => 'sent_back'], 'work_date'), fn (Entry $e) => $e->getCrewDayId() === null);
+		$dates = array_map(fn (Entry $e) => $e->getWorkDate(), $own);
+		return array_values(array_unique($dates));
+	}
+
+	/**
+	 * @return list<array<string, mixed>> entries with job info attached
+	 */
+	public function listForPerson(Person $person, string $from, string $to): array {
+		$out = [];
+		$jobCache = [];
+		foreach ($this->entries->findForPerson($person->getId(), $from, $to) as $e) {
+			$jid = $e->getJobId();
+			$jobCache[$jid] ??= $this->job($jid);
+			$row = $e->jsonSerialize();
+			$row['job'] = $jobCache[$jid]?->jsonSerialize();
+			$out[] = $row;
+		}
+		return $out;
+	}
+
+	private function log(string $entity, int $id, string $action, ?string $reason, ?string $uid, ?string $data = null): void {
+		$a = new Audit();
+		$a->setEntity($entity);
+		$a->setEntityId($id);
+		$a->setAction($action);
+		$a->setReason($reason);
+		$a->setUid($uid);
+		$a->setData($data);
+		$a->setCreatedAt($this->time->getTime());
+		$this->audit->insert($a);
+	}
+}

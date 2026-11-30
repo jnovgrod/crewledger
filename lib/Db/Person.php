@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\CrewLedger\Db;
+
+use JsonSerializable;
+use OCP\AppFramework\Db\Entity;
+
+/**
+ * @method ?string getUid()
+ * @method void setUid(?string $uid)
+ * @method ?string getEmail()
+ * @method void setEmail(?string $email)
+ * @method ?string getFirstName()
+ * @method void setFirstName(?string $firstName)
+ * @method ?string getLastName()
+ * @method void setLastName(?string $lastName)
+ * @method ?string getDisplayName()
+ * @method void setDisplayName(?string $displayName)
+ * @method ?string getTag()
+ * @method void setTag(?string $tag)
+ * @method ?int getCompanyId()
+ * @method void setCompanyId(?int $companyId)
+ * @method ?string getRole()
+ * @method void setRole(?string $role)
+ * @method ?bool getIsForeman()
+ * @method void setIsForeman(?bool $isForeman)
+ * @method ?string getPayType()
+ * @method void setPayType(?string $payType)
+ * @method ?bool getOnPayroll()
+ * @method void setOnPayroll(?bool $onPayroll)
+ * @method ?string getEntryMode()
+ * @method void setEntryMode(?string $entryMode)
+ * @method ?bool getCanBeCrew()
+ * @method void setCanBeCrew(?bool $canBeCrew)
+ * @method ?bool getIsApprover()
+ * @method void setIsApprover(?bool $isApprover)
+ * @method ?bool getActive()
+ * @method void setActive(?bool $active)
+ */
+class Person extends Entity implements JsonSerializable {
+	protected $uid = null;
+	protected $email = null;
+	protected $firstName = null;
+	protected $lastName = null;
+	protected $displayName = null;
+	protected $tag = null;
+	protected $companyId = null;
+	protected $role = null;
+	protected $isForeman = null;
+	protected $payType = null;
+	protected $onPayroll = null;
+	protected $entryMode = null;
+	protected $canBeCrew = null;
+	protected $isApprover = null;
+	protected $active = null;
+
+	public function __construct() {
+		$this->addType('uid', 'string');
+		$this->addType('email', 'string');
+		$this->addType('firstName', 'string');
+		$this->addType('lastName', 'string');
+		$this->addType('displayName', 'string');
+		$this->addType('tag', 'string');
+		$this->addType('companyId', 'integer');
+		$this->addType('role', 'string');
+		$this->addType('isForeman', 'boolean');
+		$this->addType('payType', 'string');
+		$this->addType('onPayroll', 'boolean');
+		$this->addType('entryMode', 'string');
+		$this->addType('canBeCrew', 'boolean');
+		$this->addType('isApprover', 'boolean');
+		$this->addType('active', 'boolean');
+	}
+
+	public function jsonSerialize(): array {
+		return [
+			'id' => $this->id,
+			'uid' => $this->uid,
+			'email' => $this->email,
+			'firstName' => $this->firstName,
+			'lastName' => $this->lastName,
+			'displayName' => $this->displayName,
+			'tag' => $this->tag,
+			'companyId' => $this->companyId,
+			'role' => $this->role,
+			'isForeman' => $this->isForeman,
+			'payType' => $this->payType,
+			'onPayroll' => $this->onPayroll,
+			'entryMode' => $this->entryMode,
+			'canBeCrew' => $this->canBeCrew,
+			'isApprover' => $this->isApprover,
+			'active' => $this->active,
+		];
+	}
+}

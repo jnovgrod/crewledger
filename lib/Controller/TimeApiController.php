@@ -1,0 +1,119 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\CrewLedger\Controller;
+
+use OCA\CrewLedger\AppInfo\Application;
+use OCA\CrewLedger\Service\EntryRules;
+use OCA\CrewLedger\Service\EntryService;
+use OCA\CrewLedger\Service\PickerService;
+use OCA\CrewLedger\Service\SetupService;
+use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\Attribute\ApiRoute;
+use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\DataResponse;
+use OCP\AppFramework\OCSController;
+use OCP\IRequest;
+
+class TimeApiController extends OCSController {
+	public function __construct(
+		IRequest $request,
+		private EntryService $entries,
+		private PickerService $picker,
+		private SetupService $setup,
+		private ?string $userId,
+	) {
+		parent::__construct(Application::APP_ID, $request);
+	}
+
+	private function notSetUp(): DataResponse {
+		return new DataResponse([
+			'message' => 'Your account isn’t set up in CrewLedger yet. Ask the office to add you.',
+			'canManage' => $this->setup->canManage($this->userId),
+		], Http::STATUS_FORBIDDEN);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/me')]
+	public function me(): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		$today = $this->entries->today();
+		return new DataResponse([
+			'person' => $person->jsonSerialize(),
+			'company' => $this->entries->company($person->getCompanyId())?->jsonSerialize(),
+			'today' => $today,
+			'weekStart' => EntryRules::weekStart($today),
+			'canManage' => $this->setup->canManage($this->userId),
+			'sentBack' => $this->entries->sentBackDates($person),
+			'crewSentBack' => $person->getIsForeman() ? $this->entries->crewSentBackDates($person) : [],
+		]);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/jobs')]
+	public function jobs(string $q = ''): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		return new DataResponse($this->picker->forPerson($person, $this->entries->today(), $q));
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/entries')]
+	public function list(string $from, string $to): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to)) {
+			return new DataResponse(['message' => 'Bad date range.'], Http::STATUS_BAD_REQUEST);
+		}
+		return new DataResponse($this->entries->listForPerson($person, $from, $to));
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/entries')]
+	public function create(string $date, int $jobId, float $hours, string $note = '', string $location = 'shop', ?string $tag = null): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		$result = $this->entries->create($person, $this->userId, $date, $jobId, $hours, $note, $location, $tag);
+		if ($result['errors'] !== []) {
+			return new DataResponse(['errors' => $result['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		return new DataResponse($result['entry']->jsonSerialize(), Http::STATUS_CREATED);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'PUT', url: '/api/v1/entries/{id}')]
+	public function update(int $id, string $date, int $jobId, float $hours, string $note = '', string $location = 'shop', ?string $tag = null): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		$result = $this->entries->update($person, $id, $this->userId, $date, $jobId, $hours, $note, $location, $tag);
+		if ($result['errors'] !== []) {
+			return new DataResponse(['errors' => $result['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		return new DataResponse($result['entry']->jsonSerialize());
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'DELETE', url: '/api/v1/entries/{id}')]
+	public function delete(int $id): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		if (!$this->entries->delete($person, $id, $this->userId)) {
+			return new DataResponse(['message' => 'That entry can’t be removed.'], Http::STATUS_FORBIDDEN);
+		}
+		return new DataResponse([]);
+	}
+}

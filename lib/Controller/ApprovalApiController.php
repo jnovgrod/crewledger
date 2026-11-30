@@ -1,0 +1,127 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\CrewLedger\Controller;
+
+use OCA\CrewLedger\AppInfo\Application;
+use OCA\CrewLedger\Db\Company;
+use OCA\CrewLedger\Db\CompanyMapper;
+use OCA\CrewLedger\Service\ApprovalService;
+use OCA\CrewLedger\Service\SetupService;
+use OCP\AppFramework\Http;
+use OCP\AppFramework\Http\Attribute\ApiRoute;
+use OCP\AppFramework\Http\Attribute\NoAdminRequired;
+use OCP\AppFramework\Http\DataResponse;
+use OCP\AppFramework\OCSController;
+use OCP\IRequest;
+
+/**
+ * Approvals and pay periods. Approvers and Nextcloud admins only.
+ */
+class ApprovalApiController extends OCSController {
+	public function __construct(
+		IRequest $request,
+		private ApprovalService $approvals,
+		private SetupService $setup,
+		private CompanyMapper $companies,
+		private ?string $userId,
+	) {
+		parent::__construct(Application::APP_ID, $request);
+	}
+
+	private function guard(?int $companyId = null): DataResponse|Company|true {
+		if (!$this->setup->canManage($this->userId)) {
+			return new DataResponse(['message' => 'Only approvers can do this.'], Http::STATUS_FORBIDDEN);
+		}
+		if ($companyId === null) {
+			return true;
+		}
+		/** @var ?Company $c */
+		$c = $this->companies->getById($companyId);
+		return $c ?? new DataResponse(['message' => 'Unknown company.'], Http::STATUS_NOT_FOUND);
+	}
+
+	private static function date(string $d): bool {
+		return (bool)preg_match('/^\d{4}-\d{2}-\d{2}$/', $d);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/periods/{companyId}')]
+	public function periods(int $companyId): DataResponse {
+		$c = $this->guard($companyId);
+		return $c instanceof DataResponse ? $c : new DataResponse($this->approvals->periodList($c));
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/approvals/{companyId}/{start}')]
+	public function review(int $companyId, string $start): DataResponse {
+		$c = $this->guard($companyId);
+		if ($c instanceof DataResponse) {
+			return $c;
+		}
+		if (!self::date($start)) {
+			return new DataResponse(['message' => 'Bad date.'], Http::STATUS_BAD_REQUEST);
+		}
+		return new DataResponse($this->approvals->review($c, $start));
+	}
+
+	/** @param list<int> $ids */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/approve')]
+	public function approve(array $ids): DataResponse {
+		$g = $this->guard();
+		return $g instanceof DataResponse ? $g : new DataResponse($this->approvals->approve(array_map('intval', $ids), (string)$this->userId));
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/send-back')]
+	public function sendBack(int $id, string $note = ''): DataResponse {
+		$g = $this->guard();
+		if ($g instanceof DataResponse) {
+			return $g;
+		}
+		$errors = $this->approvals->sendBack($id, $note, (string)$this->userId);
+		return new DataResponse(['errors' => $errors], $errors ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/unapprove')]
+	public function unapprove(int $id): DataResponse {
+		$g = $this->guard();
+		if ($g instanceof DataResponse) {
+			return $g;
+		}
+		$errors = $this->approvals->unapprove($id, (string)$this->userId);
+		return new DataResponse(['errors' => $errors], $errors ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/reopen-job')]
+	public function reopenJob(int $jobId): DataResponse {
+		$g = $this->guard();
+		return $g instanceof DataResponse ? $g : new DataResponse(['released' => $this->approvals->reopenJob($jobId, (string)$this->userId)]);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/close')]
+	public function close(int $companyId, string $start): DataResponse {
+		$c = $this->guard($companyId);
+		if ($c instanceof DataResponse) {
+			return $c;
+		}
+		$r = $this->approvals->close($c, $start, (string)$this->userId);
+		return new DataResponse($r, $r['errors'] ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/reopen')]
+	public function reopen(int $companyId, string $start, string $reason = ''): DataResponse {
+		$c = $this->guard($companyId);
+		if ($c instanceof DataResponse) {
+			return $c;
+		}
+		$errors = $this->approvals->reopen($c, $start, $reason, (string)$this->userId);
+		return new DataResponse(['errors' => $errors], $errors ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
+	}
+}

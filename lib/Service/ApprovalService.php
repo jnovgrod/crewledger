@@ -1,0 +1,450 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\CrewLedger\Service;
+
+use OCA\CrewLedger\Db\Audit;
+use OCA\CrewLedger\Db\AuditMapper;
+use OCA\CrewLedger\Db\Company;
+use OCA\CrewLedger\Db\CompanyMapper;
+use OCA\CrewLedger\Db\Entry;
+use OCA\CrewLedger\Db\EntryMapper;
+use OCA\CrewLedger\Db\Job;
+use OCA\CrewLedger\Db\JobMapper;
+use OCA\CrewLedger\Db\Period;
+use OCA\CrewLedger\Db\PeriodMapper;
+use OCA\CrewLedger\Db\Person;
+use OCA\CrewLedger\Db\PersonMapper;
+use OCA\CrewLedger\Export\OdsWriter;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\Files\Folder;
+use OCP\Files\IRootFolder;
+use OCP\Files\NotFoundException;
+
+/**
+ * Reviewing time for a pay period, approving it, and closing the period into a payroll sheet.
+ */
+class ApprovalService {
+	public const LONG_DAY = 12.0;
+	public const OT_WEEK = 40.0;
+
+	public function __construct(
+		private CompanyMapper $companies,
+		private PersonMapper $people,
+		private JobMapper $jobs,
+		private EntryMapper $entries,
+		private PeriodMapper $periods,
+		private AuditMapper $audit,
+		private EntryService $entryService,
+		private CrewService $crew,
+		private IRootFolder $root,
+		private ITimeFactory $time,
+	) {
+	}
+
+	/**
+	 * Recent pay periods for a company, newest first.
+	 *
+	 * @return list<array{start: string, end: string, status: string, filePath: ?string}>
+	 */
+	public function periodList(Company $c, int $count = 8): array {
+		$days = (int)($c->getPayPeriodDays() ?: 7);
+		$today = $this->entryService->today();
+		$start = EntryRules::periodStart($today, $c->getPayPeriodAnchor() ?: EntryRules::weekStart($today), $days);
+		$out = [];
+		for ($i = 0; $i < $count; $i++) {
+			$end = (new \DateTimeImmutable($start))->modify('+' . ($days - 1) . ' days')->format('Y-m-d');
+			$p = $this->period($c, $start);
+			$out[] = ['start' => $start, 'end' => $end, 'status' => $p?->getStatus() ?? 'open', 'filePath' => $p?->getFilePath()];
+			$start = (new \DateTimeImmutable($start))->modify("-$days days")->format('Y-m-d');
+		}
+		return $out;
+	}
+
+	private function period(Company $c, string $start): ?Period {
+		/** @var ?Period $p */
+		$p = $this->periods->findOneWhere(['company_id' => $c->getId(), 'start_date' => $start]);
+		return $p;
+	}
+
+	private function endOf(Company $c, string $start): string {
+		return (new \DateTimeImmutable($start))->modify('+' . ((int)($c->getPayPeriodDays() ?: 7) - 1) . ' days')->format('Y-m-d');
+	}
+
+	/** @return list<Person> people paid by this company (active, or with time in the range) */
+	private function payees(Company $c): array {
+		return $this->people->findWhere(['company_id' => $c->getId()], 'last_name');
+	}
+
+	/** @param list<Entry> $entries @return array<int, Job> */
+	private function jobsFor(array $entries): array {
+		$jobs = [];
+		foreach ($entries as $e) {
+			$jobs[$e->getJobId()] ??= $this->jobs->getById($e->getJobId());
+		}
+		return array_filter($jobs);
+	}
+
+	/**
+	 * Everything the approvals screen needs for one company and pay period.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function review(Company $c, string $start): array {
+		$end = $this->endOf($c, $start);
+		$people = $this->payees($c);
+		$byId = [];
+		foreach ($people as $p) {
+			$byId[$p->getId()] = $p;
+		}
+		$entries = $this->entries->findForPeople(array_keys($byId), $start, $end);
+		$jobs = $this->jobsFor($entries);
+
+		$dayTotals = [];
+		foreach ($entries as $e) {
+			$k = $e->getPersonId() . '|' . $e->getWorkDate();
+			$dayTotals[$k] = ($dayTotals[$k] ?? 0) + (float)$e->getHours();
+		}
+
+		$crewInfo = $this->crew->info(array_values(array_filter(array_map(fn (Entry $e) => $e->getCrewDayId(), $entries))));
+		$sheetsPerDay = [];
+		foreach ($entries as $e) {
+			if ($e->getCrewDayId() !== null) {
+				$sheetsPerDay[$e->getPersonId() . '|' . $e->getWorkDate()][$e->getCrewDayId()] = true;
+			}
+		}
+
+		$rows = [];
+		foreach ($people as $p) {
+			$hasTime = (bool)array_filter($entries, fn (Entry $e) => $e->getPersonId() === $p->getId());
+			if ((!$p->getActive() || !$p->getOnPayroll()) && !$hasTime) {
+				continue;
+			}
+			$mine = array_values(array_filter($entries, fn (Entry $e) => $e->getPersonId() === $p->getId()));
+			$list = [];
+			foreach ($mine as $e) {
+				$job = $jobs[$e->getJobId()] ?? null;
+				$row = $e->jsonSerialize();
+				$row['job'] = $job?->jsonSerialize();
+				$key = $e->getPersonId() . '|' . $e->getWorkDate();
+				$row['flags'] = $this->flags($e, $job, $dayTotals[$key]);
+				$row['crew'] = $e->getCrewDayId() !== null ? ($crewInfo[$e->getCrewDayId()] ?? null) : null;
+				if ($e->getCrewDayId() !== null && count($sheetsPerDay[$key] ?? []) > 1) {
+					$row['flags'][] = 'On ' . count($sheetsPerDay[$key]) . ' crew sheets this day';
+				}
+				$list[] = $row;
+			}
+			$pay = self::payFor($mine, $jobs);
+			$personFlags = [];
+			if ($mine === [] && $p->getOnPayroll() && $p->getActive()) {
+				$personFlags[] = 'No time entered this period';
+			}
+			$rows[] = [
+				'person' => $p->jsonSerialize(),
+				'entries' => $list,
+				'totals' => $pay,
+				'flags' => $personFlags,
+			];
+		}
+		$period = $this->period($c, $start);
+		return [
+			'company' => $c->jsonSerialize(),
+			'start' => $start,
+			'end' => $end,
+			'status' => $period?->getStatus() ?? 'open',
+			'filePath' => $period?->getFilePath(),
+			'people' => $rows,
+			'counts' => [
+				'submitted' => count(array_filter($entries, fn (Entry $e) => $e->getStatus() === 'submitted')),
+				'approved' => count(array_filter($entries, fn (Entry $e) => $e->getStatus() === 'approved')),
+				'sentBack' => count(array_filter($entries, fn (Entry $e) => $e->getStatus() === 'sent_back')),
+				'pending' => count(array_filter($entries, fn (Entry $e) => $e->getStatus() === 'pending_reopen')),
+			],
+		];
+	}
+
+	/** @return list<string> */
+	private function flags(Entry $e, ?Job $job, float $dayTotal): array {
+		$f = [];
+		if ($e->getStatus() === 'pending_reopen') {
+			$tags = ['added' => 'added work', 'warranty' => 'warranty or callback', 'rework' => 'rework'];
+			$f[] = 'Closed job' . ($e->getTag() ? ' · ' . ($tags[$e->getTag()] ?? $e->getTag()) : '');
+		}
+		if ($dayTotal > self::LONG_DAY) {
+			$f[] = 'Long day: ' . rtrim(rtrim(number_format($dayTotal, 2), '0'), '.') . ' h';
+		}
+		if ($job !== null && $job->getKind() === 'quote' && $job->getStatus() !== 'open') {
+			$f[] = 'Quote is ' . $job->getStatus();
+		}
+		return $f;
+	}
+
+	/**
+	 * Pay totals. Overtime is hours worked over 40 in a Monday–Sunday week; vacation and holiday don't count toward it.
+	 *
+	 * @param list<Entry> $entries one person's entries
+	 * @param array<int, Job> $jobs
+	 * @return array{regular: float, overtime: float, vacation: float, holiday: float, total: float, byState: array<string, array{shop: float, site: float}>}
+	 */
+	public static function payFor(array $entries, array $jobs): array {
+		$weeks = [];
+		$vac = $hol = 0.0;
+		$byState = [];
+		foreach ($entries as $e) {
+			$job = $jobs[$e->getJobId()] ?? null;
+			$h = (float)$e->getHours();
+			if ($job !== null && $job->getKind() === 'timeoff') {
+				if ($job->getNumber() === 'HOL') {
+					$hol += $h;
+				} else {
+					$vac += $h;
+				}
+				continue;
+			}
+			$w = EntryRules::weekStart($e->getWorkDate());
+			$weeks[$w] = ($weeks[$w] ?? 0) + $h;
+			$st = $e->getLocState() ?: '—';
+			$byState[$st] ??= ['shop' => 0.0, 'site' => 0.0];
+			$byState[$st][$e->getLocation() === 'site' ? 'site' : 'shop'] += $h;
+		}
+		$reg = $ot = 0.0;
+		foreach ($weeks as $hours) {
+			$reg += min($hours, self::OT_WEEK);
+			$ot += max(0, $hours - self::OT_WEEK);
+		}
+		ksort($byState);
+		return ['regular' => $reg, 'overtime' => $ot, 'vacation' => $vac, 'holiday' => $hol, 'total' => $reg + $ot + $vac + $hol, 'byState' => $byState];
+	}
+
+	private function editable(Entry $e): ?string {
+		$person = $this->people->getById($e->getPersonId());
+		$company = $person ? $this->companies->getById($person->getCompanyId()) : null;
+		if ($this->entryService->isPeriodClosed($company, $e->getWorkDate())) {
+			return 'That pay period is closed. Reopen it first.';
+		}
+		return null;
+	}
+
+	/**
+	 * @param list<int> $ids
+	 * @return array{approved: int, skipped: list<string>}
+	 */
+	public function approve(array $ids, string $uid): array {
+		$n = 0;
+		$skipped = [];
+		foreach ($ids as $id) {
+			/** @var ?Entry $e */
+			$e = $this->entries->getById((int)$id);
+			if ($e === null) {
+				continue;
+			}
+			if ($e->getStatus() !== 'submitted') {
+				$skipped[] = "#$id is " . str_replace('_', ' ', (string)$e->getStatus());
+				continue;
+			}
+			if ($err = $this->editable($e)) {
+				$skipped[] = $err;
+				continue;
+			}
+			$e->setStatus('approved');
+			$e->setReviewNote(null);
+			$e->setReviewedBy($uid);
+			$e->setReviewedAt($this->time->getTime());
+			$this->entries->update($e);
+			$this->log('entry', $e->getId(), 'approve', null, $uid);
+			$n++;
+		}
+		return ['approved' => $n, 'skipped' => array_values(array_unique($skipped))];
+	}
+
+	/** @return list<string> errors */
+	public function sendBack(int $id, string $note, string $uid): array {
+		$note = trim($note);
+		if ($note === '') {
+			return ['Say what needs fixing.'];
+		}
+		/** @var ?Entry $e */
+		$e = $this->entries->getById($id);
+		if ($e === null) {
+			return ['That entry no longer exists.'];
+		}
+		if ($err = $this->editable($e)) {
+			return [$err];
+		}
+		$e->setStatus('sent_back');
+		$e->setReviewNote(mb_substr($note, 0, 500));
+		$e->setReviewedBy($uid);
+		$e->setReviewedAt($this->time->getTime());
+		$this->entries->update($e);
+		$this->log('entry', $id, 'send_back', $note, $uid);
+		return [];
+	}
+
+	/**
+	 * Undo an approval so the entry can be sent back or fixed.
+	 *
+	 * @return list<string> errors
+	 */
+	public function unapprove(int $id, string $uid): array {
+		/** @var ?Entry $e */
+		$e = $this->entries->getById($id);
+		if ($e === null || $e->getStatus() !== 'approved') {
+			return ['Only approved entries can be un-approved.'];
+		}
+		if ($err = $this->editable($e)) {
+			return [$err];
+		}
+		$e->setStatus('submitted');
+		$e->setReviewedBy(null);
+		$e->setReviewedAt(null);
+		$this->entries->update($e);
+		$this->log('entry', $id, 'unapprove', null, $uid);
+		return [];
+	}
+
+	/**
+	 * Reopen a closed job: it shows in pickers again and held hours become normal submitted hours.
+	 */
+	public function reopenJob(int $jobId, string $uid): int {
+		/** @var ?Job $job */
+		$job = $this->jobs->getById($jobId);
+		if ($job === null) {
+			return 0;
+		}
+		$job->setStatus('open');
+		$this->jobs->update($job);
+		$n = 0;
+		foreach ($this->entries->findWhere(['job_id' => $jobId, 'status' => 'pending_reopen']) as $e) {
+			$e->setStatus('submitted');
+			$this->entries->update($e);
+			$n++;
+		}
+		$this->log('job', $jobId, 'reopen', "$n held entries released", $uid);
+		return $n;
+	}
+
+	/**
+	 * @return array{errors: list<string>, filePath: ?string}
+	 */
+	public function close(Company $c, string $start, string $uid): array {
+		$review = $this->review($c, $start);
+		if ($review['status'] === 'closed') {
+			return ['errors' => ['This pay period is already closed.'], 'filePath' => null];
+		}
+		$open = $review['counts']['submitted'] + $review['counts']['sentBack'] + $review['counts']['pending'];
+		if ($open > 0) {
+			return ['errors' => ["$open entries still need approval before this period can close."], 'filePath' => null];
+		}
+		$end = $review['end'];
+		$name = "{$c->getCode()} payroll {$start} to {$end}.ods";
+		$folder = $this->folder($uid, 'CrewLedger/Payroll');
+		$content = $this->sheet($c, $review)->toString();
+		if ($folder->nodeExists($name)) {
+			$folder->get($name)->putContent($content);
+		} else {
+			$folder->newFile($name, $content);
+		}
+		$path = 'CrewLedger/Payroll/' . $name;
+
+		$p = $this->period($c, $start);
+		$isNew = $p === null;
+		$p ??= new Period();
+		$p->setCompanyId($c->getId());
+		$p->setStartDate($start);
+		$p->setEndDate($end);
+		$p->setStatus('closed');
+		$p->setClosedAt($this->time->getTime());
+		$p->setFilePath($path);
+		$p = $isNew ? $this->periods->insert($p) : $this->periods->update($p);
+		$this->log('period', $p->getId(), 'close', null, $uid, $path);
+		return ['errors' => [], 'filePath' => $path];
+	}
+
+	/**
+	 * @return list<string> errors
+	 */
+	public function reopen(Company $c, string $start, string $reason, string $uid): array {
+		$reason = trim($reason);
+		if ($reason === '') {
+			return ['Give a reason for reopening.'];
+		}
+		$p = $this->period($c, $start);
+		if ($p === null || $p->getStatus() !== 'closed') {
+			return ['This pay period isn’t closed.'];
+		}
+		$old = $p->getFilePath();
+		if ($old) {
+			try {
+				$node = $this->root->getUserFolder($uid)->get($old);
+				$replaced = preg_replace('/\.ods$/', ' (replaced ' . $this->entryService->today() . ').ods', $node->getName());
+				$node->move($node->getParent()->getPath() . '/' . $replaced);
+				$p->setFilePath(dirname($old) . '/' . $replaced);
+			} catch (NotFoundException) {
+				// the sheet was moved or deleted; nothing to mark
+			}
+		}
+		$p->setStatus('reopened');
+		$this->periods->update($p);
+		$this->log('period', $p->getId(), 'reopen', $reason, $uid, $old);
+		return [];
+	}
+
+	private function folder(string $uid, string $path): Folder {
+		$folder = $this->root->getUserFolder($uid);
+		foreach (explode('/', $path) as $part) {
+			$folder = $folder->nodeExists($part) ? $folder->get($part) : $folder->newFolder($part);
+		}
+		return $folder;
+	}
+
+	/** @param array<string, mixed> $review */
+	public function sheet(Company $c, array $review): OdsWriter {
+		$b = fn ($v) => ['v' => $v, 'b' => true];
+		$title = "{$c->getName()} payroll · {$review['start']} to {$review['end']}";
+		$pay = [[$b($title)], [], array_map($b, ['Name', 'Pay type', 'Regular', 'Overtime', 'Vacation', 'Holiday', 'Total'])];
+		$state = [[$b($title)], [], array_map($b, ['Name', 'State', 'Shop hours', 'Site hours', 'Total'])];
+		$detail = [array_map($b, ['Name', 'Date', 'Job', 'Customer', 'Hours', 'Where', 'Town', 'State', 'Work done', 'Approved by'])];
+		$sum = ['regular' => 0.0, 'overtime' => 0.0, 'vacation' => 0.0, 'holiday' => 0.0, 'total' => 0.0];
+		foreach ($review['people'] as $row) {
+			$p = $row['person'];
+			if ($row['entries'] === [] || !$p['onPayroll']) {
+				continue;
+			}
+			$t = $row['totals'];
+			$pay[] = [$p['displayName'], $p['payType'] ? ucfirst($p['payType']) : '', $t['regular'], $t['overtime'], $t['vacation'], $t['holiday'], $t['total']];
+			foreach ($sum as $k => $v) {
+				$sum[$k] += $t[$k];
+			}
+			foreach ($t['byState'] as $st => $h) {
+				$state[] = [$p['displayName'], $st, $h['shop'], $h['site'], $h['shop'] + $h['site']];
+			}
+			foreach ($row['entries'] as $e) {
+				$detail[] = [$p['displayName'], $e['workDate'], $e['job']['number'] ?? '', $e['job']['customer'] ?? '', (float)$e['hours'],
+					$e['location'], $e['locPlace'], $e['locState'], $e['note'], $e['reviewedBy']];
+			}
+		}
+		$pay[] = [$b('Total'), '', $b($sum['regular']), $b($sum['overtime']), $b($sum['vacation']), $b($sum['holiday']), $b($sum['total'])];
+		$pay[] = [];
+		$pay[] = ['Overtime is hours worked over 40 in a Monday–Sunday week. Vacation and holiday hours are not counted toward overtime.'];
+		$state[] = [];
+		$state[] = ['Hours worked by the state where the work was done (vacation and holiday not included), for workers’ comp and withholding.'];
+		$w = new OdsWriter();
+		$w->addSheet('Payroll', $pay, ['5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm']);
+		$w->addSheet('By state', $state, ['5cm', '2cm', '3cm', '3cm', '3cm']);
+		$w->addSheet('Detail', $detail, ['4.5cm', '2.5cm', '2.5cm', '4.5cm', '2cm', '2cm', '3cm', '1.5cm', '9cm', '2.5cm']);
+		return $w;
+	}
+
+	private function log(string $entity, int $id, string $action, ?string $reason, string $uid, ?string $data = null): void {
+		$a = new Audit();
+		$a->setEntity($entity);
+		$a->setEntityId($id);
+		$a->setAction($action);
+		$a->setReason($reason);
+		$a->setUid($uid);
+		$a->setData($data);
+		$a->setCreatedAt($this->time->getTime());
+		$this->audit->insert($a);
+	}
+}

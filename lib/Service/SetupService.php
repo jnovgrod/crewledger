@@ -1,0 +1,306 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\CrewLedger\Service;
+
+use OCA\CrewLedger\Db\Audit;
+use OCA\CrewLedger\Db\AuditMapper;
+use OCA\CrewLedger\Db\Company;
+use OCA\CrewLedger\Db\CompanyMapper;
+use OCA\CrewLedger\Db\Job;
+use OCA\CrewLedger\Db\JobMapper;
+use OCA\CrewLedger\Db\Person;
+use OCA\CrewLedger\Db\PersonMapper;
+use OCP\AppFramework\Db\Entity;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\IGroupManager;
+use OCP\IUserManager;
+
+/**
+ * Office setup: companies, people and jobs. Used by the office page and by occ crewledger:import.
+ */
+class SetupService {
+	/** field => type ('s' string, 'i' int, 'b' bool) */
+	public const FIELDS = [
+		'company' => [
+			'code' => 's', 'name' => 's', 'shopPlace' => 's', 'shopState' => 's',
+			'payPeriodDays' => 'i', 'payPeriodAnchor' => 's',
+		],
+		'person' => [
+			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
+			'companyId' => 'i', 'role' => 's', 'isForeman' => 'b', 'payType' => 's', 'onPayroll' => 'b',
+			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b',
+		],
+		'job' => [
+			'companyId' => 'i', 'number' => 's', 'kind' => 's', 'status' => 's', 'customer' => 's', 'description' => 's',
+			'sitePlace' => 's', 'siteState' => 's', 'salesRef' => 's', 'pinned' => 'b', 'prevailing' => 'b', 'notes' => 's',
+		],
+	];
+
+	private const ENUMS = [
+		'person.entryMode' => ['self', 'crew', 'none'],
+		'person.payType' => ['hourly', 'salary', ''],
+		'job.kind' => ['job', 'standing', 'quote', 'overhead', 'timeoff'],
+		'job.status' => ['open', 'closed', 'won', 'lost'],
+	];
+
+	public function __construct(
+		private CompanyMapper $companies,
+		private PersonMapper $people,
+		private JobMapper $jobs,
+		private AuditMapper $audit,
+		private IUserManager $users,
+		private IGroupManager $groups,
+		private ITimeFactory $time,
+	) {
+	}
+
+	/**
+	 * Office access: anyone marked approver, or a Nextcloud admin (needed before any people exist).
+	 */
+	public function canManage(?string $uid): bool {
+		if ($uid === null) {
+			return false;
+		}
+		if ($this->groups->isAdmin($uid)) {
+			return true;
+		}
+		$p = $this->people->findOneWhere(['uid' => $uid, 'active' => true]);
+		return $p !== null && (bool)$p->getIsApprover();
+	}
+
+	/** @return array<string, list<array<string, mixed>>> */
+	public function all(): array {
+		$ser = fn (array $l) => array_map(fn (Entity $e) => $e->jsonSerialize(), $l);
+		return [
+			'companies' => $ser($this->companies->findWhere([], 'code')),
+			'people' => $ser($this->people->findWhere([], 'last_name')),
+			'jobs' => $ser($this->jobs->findWhere([], 'number')),
+		];
+	}
+
+	/** @return list<array{uid: string, displayName: string, email: ?string}> */
+	public function accounts(): array {
+		$out = [];
+		foreach ($this->users->search('', 500) as $u) {
+			$out[] = ['uid' => $u->getUID(), 'displayName' => $u->getDisplayName(), 'email' => $u->getEMailAddress()];
+		}
+		usort($out, fn ($a, $b) => strcasecmp($a['displayName'], $b['displayName']));
+		return $out;
+	}
+
+	/**
+	 * Create (no id) or update one row.
+	 *
+	 * @param array<string, mixed> $data
+	 * @return array{row: ?array<string, mixed>, errors: list<string>}
+	 */
+	public function save(string $kind, array $data, string $byUid): array {
+		[$mapper, $entity] = match ($kind) {
+			'company' => [$this->companies, new Company()],
+			'person' => [$this->people, new Person()],
+			'job' => [$this->jobs, new Job()],
+			default => [null, null],
+		};
+		if ($mapper === null) {
+			return ['row' => null, 'errors' => ['Unknown record type.']];
+		}
+		$id = isset($data['id']) ? (int)$data['id'] : null;
+		if ($id !== null) {
+			$entity = $mapper->getById($id);
+			if ($entity === null) {
+				return ['row' => null, 'errors' => ['That record no longer exists.']];
+			}
+		} else {
+			$this->defaults($kind, $entity);
+		}
+		$before = $id !== null ? $entity->jsonSerialize() : null;
+		$this->apply($kind, $entity, $data);
+		$errors = $this->check($kind, $entity);
+		if ($errors !== []) {
+			return ['row' => null, 'errors' => $errors];
+		}
+		$entity = $id === null ? $mapper->insert($entity) : $mapper->update($entity);
+		$this->log($kind, $entity->getId(), $id === null ? 'create' : 'update', $byUid, $before);
+		return ['row' => $entity->jsonSerialize(), 'errors' => []];
+	}
+
+	private function defaults(string $kind, Entity $e): void {
+		if ($e instanceof Person) {
+			$e->setEntryMode('self');
+			$e->setOnPayroll(true);
+			$e->setActive(true);
+			$e->setIsForeman(false);
+			$e->setCanBeCrew(false);
+			$e->setIsApprover(false);
+		} elseif ($e instanceof Job) {
+			$e->setKind('job');
+			$e->setStatus('open');
+			$e->setPinned(false);
+			$e->setPrevailing(false);
+		} elseif ($e instanceof Company) {
+			$e->setPayPeriodDays(7);
+		}
+	}
+
+	/** @param array<string, mixed> $data */
+	private function apply(string $kind, Entity $e, array $data): void {
+		foreach (self::FIELDS[$kind] as $field => $type) {
+			if (!array_key_exists($field, $data)) {
+				continue;
+			}
+			$v = $data[$field];
+			if ($type === 's') {
+				$v = $v === null ? null : trim((string)$v);
+				$v = $v === '' ? null : $v;
+			} elseif ($type === 'i') {
+				$v = ($v === null || $v === '') ? null : (int)$v;
+			} else {
+				$v = filter_var($v, FILTER_VALIDATE_BOOLEAN);
+			}
+			$e->{'set' . ucfirst($field)}($v);
+		}
+		if ($e instanceof Person && $e->getDisplayName() === null) {
+			$e->setDisplayName(trim(($e->getFirstName() ?? '') . ' ' . ($e->getLastName() ?? '')) ?: null);
+		}
+		if ($e instanceof Job && $e->getSiteState() !== null) {
+			$e->setSiteState(strtoupper($e->getSiteState()));
+		}
+		if ($e instanceof Company && $e->getShopState() !== null) {
+			$e->setShopState(strtoupper($e->getShopState()));
+		}
+	}
+
+	/** @return list<string> */
+	private function check(string $kind, Entity $e): array {
+		$errors = [];
+		foreach (self::ENUMS as $key => $allowed) {
+			[$k, $field] = explode('.', $key);
+			if ($k !== $kind) {
+				continue;
+			}
+			$v = $e->{'get' . ucfirst($field)}();
+			if ($v !== null && !in_array($v, $allowed, true)) {
+				$errors[] = "“{$v}” isn’t a valid {$field}.";
+			}
+		}
+		if ($e instanceof Company) {
+			if (!$e->getCode() || !$e->getName()) {
+				$errors[] = 'A company needs a short code and a name.';
+			}
+			$dup = $e->getCode() ? $this->companies->findOneWhere(['code' => $e->getCode()]) : null;
+			if ($dup !== null && $dup->getId() !== $e->getId()) {
+				$errors[] = 'Another company already uses that code.';
+			}
+			if ($e->getPayPeriodAnchor() !== null && \DateTimeImmutable::createFromFormat('!Y-m-d', $e->getPayPeriodAnchor()) === false) {
+				$errors[] = 'Pay period start must be a date.';
+			}
+		}
+		if ($e instanceof Person) {
+			if (!$e->getFirstName() || !$e->getLastName()) {
+				$errors[] = 'A person needs a first and last name.';
+			}
+			if ($e->getCompanyId() === null || $this->companies->getById($e->getCompanyId()) === null) {
+				$errors[] = 'Pick the company that pays this person.';
+			}
+			if ($e->getUid() !== null) {
+				if ($this->users->get($e->getUid()) === null) {
+					$errors[] = 'That Nextcloud account doesn’t exist.';
+				}
+				$dup = $this->people->findOneWhere(['uid' => $e->getUid()]);
+				if ($dup !== null && $dup->getId() !== $e->getId()) {
+					$errors[] = 'That Nextcloud account is already linked to ' . $dup->getDisplayName() . '.';
+				}
+			}
+		}
+		if ($e instanceof Job) {
+			if (!$e->getNumber()) {
+				$errors[] = 'A job needs a number.';
+			}
+			if ($e->getCompanyId() === null || $this->companies->getById($e->getCompanyId()) === null) {
+				$errors[] = 'Pick the company this job belongs to.';
+			}
+			if ($e->getNumber() && $e->getCompanyId() !== null) {
+				$dup = $this->jobs->findOneWhere(['company_id' => $e->getCompanyId(), 'number' => $e->getNumber()]);
+				if ($dup !== null && $dup->getId() !== $e->getId()) {
+					$errors[] = 'That company already has job ' . $e->getNumber() . '.';
+				}
+			}
+			if (($e->getSitePlace() === null) !== ($e->getSiteState() === null)) {
+				$errors[] = 'Give the job site both a town and a state, or leave both empty.';
+			}
+		}
+		return $errors;
+	}
+
+	/**
+	 * Load a setup file. Companies are matched by code, people by email or name, jobs by company + number.
+	 *
+	 * @param array<string, mixed> $data
+	 * @return array{companies: int, people: int, jobs: int, notes: list<string>, errors: list<string>}
+	 */
+	public function import(array $data, string $byUid): array {
+		$res = ['companies' => 0, 'people' => 0, 'jobs' => 0, 'notes' => [], 'errors' => []];
+		$codes = [];
+		foreach ($this->companies->findWhere([]) as $c) {
+			$codes[$c->getCode()] = $c->getId();
+		}
+		foreach ($data['companies'] ?? [] as $c) {
+			$row = isset($c['code']) ? $this->companies->findOneWhere(['code' => $c['code']]) : null;
+			$r = $this->save('company', ['id' => $row?->getId()] + $c, $byUid);
+			if ($r['errors']) {
+				$res['errors'][] = ($c['code'] ?? '?') . ': ' . implode(' ', $r['errors']);
+				continue;
+			}
+			$codes[$r['row']['code']] = $r['row']['id'];
+			$res['companies']++;
+		}
+		foreach ($data['people'] ?? [] as $p) {
+			$p['companyId'] = $codes[$p['company'] ?? ''] ?? null;
+			if (empty($p['uid']) && !empty($p['email'])) {
+				$m = $this->users->getByEmail($p['email']);
+				$p['uid'] = isset($m[0]) ? $m[0]->getUID() : null;
+			}
+			if (empty($p['uid'])) {
+				unset($p['uid']); // keep any account already linked in the office page
+			}
+			$name = $p['displayName'] ?? trim(($p['firstName'] ?? '') . ' ' . ($p['lastName'] ?? ''));
+			$row = !empty($p['email'])
+				? $this->people->findOneWhere(['email' => $p['email']])
+				: $this->people->findOneWhere(['display_name' => $name]);
+			$r = $this->save('person', ['id' => $row?->getId()] + $p, $byUid);
+			if ($r['errors']) {
+				$res['errors'][] = $name . ': ' . implode(' ', $r['errors']);
+				continue;
+			}
+			$res['people']++;
+			if ($r['row']['uid'] === null && ($p['entryMode'] ?? 'self') !== 'none') {
+				$res['notes'][] = $name . ' has no Nextcloud account linked yet.';
+			}
+		}
+		foreach ($data['jobs'] ?? [] as $j) {
+			$j['companyId'] = $codes[$j['company'] ?? ''] ?? null;
+			$row = ($j['companyId'] !== null && isset($j['number']))
+				? $this->jobs->findOneWhere(['company_id' => $j['companyId'], 'number' => $j['number']]) : null;
+			$r = $this->save('job', ['id' => $row?->getId()] + $j, $byUid);
+			if ($r['errors']) {
+				$res['errors'][] = ($j['number'] ?? '?') . ': ' . implode(' ', $r['errors']);
+				continue;
+			}
+			$res['jobs']++;
+		}
+		return $res;
+	}
+
+	private function log(string $entity, int $id, string $action, string $uid, ?array $before): void {
+		$a = new Audit();
+		$a->setEntity($entity);
+		$a->setEntityId($id);
+		$a->setAction($action);
+		$a->setUid($uid);
+		$a->setData($before === null ? null : (json_encode($before) ?: null));
+		$a->setCreatedAt($this->time->getTime());
+		$this->audit->insert($a);
+	}
+}

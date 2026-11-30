@@ -1,0 +1,11 @@
+{
+	"name": "jnovgrod/crewledger",
+	"description": "Time entry and job tracking for Nextcloud",
+	"license": "AGPL-3.0-or-later",
+	"autoload": { "psr-4": { "OCA\\CrewLedger\\": "lib/" } },
+	"autoload-dev": { "psr-4": { "OCA\\CrewLedger\\Tests\\": "tests/" } },
+	"require": { "php": ">=8.2" },
+	"require-dev": { "phpunit/phpunit": "^11.0", "nextcloud/ocp": "dev-stable32" },
+	"scripts": { "test": "phpunit -c tests/phpunit.xml" },
+	"config": { "sort-packages": true }
+}

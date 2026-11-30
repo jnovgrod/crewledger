@@ -1,0 +1,6 @@
+vendor/
+composer.lock
+*.key
+*.csr
+seed*.json
+.phpunit.cache/

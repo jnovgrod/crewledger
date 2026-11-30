@@ -1,0 +1,473 @@
+/**
+ * SPDX-FileCopyrightText: 2026 Jordan Novgrod
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Office setup page (desktop): jobs, people, companies and loading a setup file.
+ */
+(function () {
+	'use strict'
+
+	const { h, api } = window.CrewLedger
+
+	const KIND_LABEL = { job: 'Job', standing: 'Standing job', quote: 'Quote', overhead: 'Overhead', timeoff: 'Time off' }
+	const ENTRY_LABEL = { self: 'Enters own time', crew: 'Foreman sheet', none: 'Crew only, no login' }
+	const yesNo = (v) => (v ? 'Yes' : '')
+
+	const state = {
+		appr: { companyId: null, periods: [], start: null, review: null, busy: false, msg: '', err: '', backId: null, backNote: '', confirm: null, reason: '' },
+		tab: 'approve', data: null, error: '', editing: null, draft: null, errors: [], saving: false, flash: '',
+		filter: { company: '', status: 'open', q: '' }, file: null, fileName: '', result: null,
+	}
+
+	const companyName = (id) => {
+		const c = state.data.companies.find((x) => x.id === id)
+		return c ? c.code : '—'
+	}
+	const companyOptions = () => state.data.companies.map((c) => [c.id, `${c.code} · ${c.name}`])
+
+	// Form definitions: [field, label, type, options|hint]
+	const FORMS = {
+		job: () => [
+			['companyId', 'Company', 'select', companyOptions()],
+			['number', 'Number', 'text', 'Your job, quote or overhead number'],
+			['kind', 'Type', 'select', Object.entries(KIND_LABEL)],
+			['status', 'Status', 'select', [['open', 'Open'], ['closed', 'Closed (invoiced)'], ['won', 'Quote won'], ['lost', 'Quote lost']]],
+			['customer', 'Customer', 'text'],
+			['description', 'Description', 'text', 'Part number, scope or building'],
+			['sitePlace', 'Job site town', 'text', 'Leave empty for shop-only work'],
+			['siteState', 'Job site state', 'text', 'Two letters, e.g. MD'],
+			['salesRef', 'Sales reference', 'text', 'Sales rep job number or customer PM'],
+			['prevailing', 'Prevailing wage job', 'check'],
+			['pinned', 'Pin to top of job picker', 'check'],
+			['notes', 'Notes', 'textarea'],
+		],
+		person: () => [
+			['firstName', 'First name', 'text'],
+			['lastName', 'Last name', 'text'],
+			['displayName', 'Name shown', 'text', 'Helps tell apart two people with the same name'],
+			['companyId', 'Paid by', 'select', companyOptions()],
+			['uid', 'Nextcloud account', 'select', [['', 'No account']].concat(state.data.accounts.map((a) => [a.uid, `${a.displayName}${a.email ? ' · ' + a.email : ''}`]))],
+			['email', 'Email', 'text'],
+			['entryMode', 'How time is entered', 'select', Object.entries(ENTRY_LABEL)],
+			['payType', 'Pay type', 'select', [['', '—'], ['hourly', 'Hourly'], ['salary', 'Salary']]],
+			['role', 'Role', 'text', 'e.g. welder, ironworker, office'],
+			['onPayroll', 'On payroll', 'check'],
+			['isForeman', 'Foreman (fills in crew sheets)', 'check'],
+			['canBeCrew', 'Can be put on a crew sheet', 'check'],
+			['isApprover', 'Approves time and uses this office page', 'check'],
+			['active', 'Active', 'check'],
+		],
+		company: () => [
+			['code', 'Short code', 'text', 'e.g. LT, EPI'],
+			['name', 'Name', 'text'],
+			['shopPlace', 'Shop town', 'text'],
+			['shopState', 'Shop state', 'text', 'Two letters'],
+			['payPeriodDays', 'Pay period', 'select', [[7, 'Weekly'], [14, 'Every 2 weeks']]],
+			['payPeriodAnchor', 'First day of any pay period', 'date', 'Any past period start; the rest follow from it'],
+		],
+	}
+
+	async function load() {
+		const r = await api('GET', '/office/setup')
+		if (!r.ok) {
+			state.error = (r.data && r.data.message) || 'Could not load setup.'
+		} else {
+			state.data = r.data
+		}
+		render()
+		if (state.data && state.tab === 'approve' && !A().review) apprInit()
+	}
+
+	function edit(kind, row) {
+		state.editing = kind
+		state.errors = []
+		if (row) {
+			state.draft = { ...row }
+		} else {
+			const firstCo = state.data.companies[0] ? state.data.companies[0].id : null
+			state.draft = {
+				job: { companyId: firstCo, kind: 'job', status: 'open', pinned: false, prevailing: false },
+				person: { companyId: firstCo, entryMode: 'self', onPayroll: true, active: true, uid: '' },
+				company: { payPeriodDays: 7 },
+			}[kind]
+		}
+		render()
+		const first = document.querySelector('.clo-panel input, .clo-panel select')
+		if (first) first.focus()
+	}
+
+	async function save() {
+		state.saving = true
+		render()
+		const r = await api('POST', '/office/' + state.editing, { data: state.draft })
+		state.saving = false
+		if (!r.ok) {
+			state.errors = (r.data && (r.data.errors || [r.data.message])) || ['Could not save.']
+			render()
+			return
+		}
+		const list = { job: 'jobs', person: 'people', company: 'companies' }[state.editing]
+		const i = state.data[list].findIndex((x) => x.id === r.data.id)
+		if (i >= 0) state.data[list][i] = r.data
+		else state.data[list].push(r.data)
+		state.flash = 'Saved ' + (r.data.number || r.data.displayName || r.data.code)
+		state.editing = null
+		render()
+		setTimeout(() => { state.flash = ''; render() }, 2500)
+	}
+
+
+	// --- approvals ---------------------------------------------------------------
+	const A = () => state.appr
+	const fmtH = (n) => (Math.round(Number(n) * 100) / 100).toFixed(2).replace(/\.?0+$/, '') || '0'
+	const fmtDate = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+
+	async function apprInit() {
+		const a = A()
+		if (!a.companyId && state.data.companies.length) a.companyId = state.data.companies[0].id
+		if (!a.companyId) return
+		const r = await api('GET', '/periods/' + a.companyId)
+		a.periods = r.ok ? r.data : []
+		if (!a.start || !a.periods.some((p) => p.start === a.start)) {
+			// default to the most recent period that has ended, else the current one
+			const today = new Date().toISOString().slice(0, 10)
+			const ended = a.periods.find((p) => p.end < today)
+			a.start = (a.periods[0] && a.periods[0].status !== 'closed' && !ended) ? a.periods[0].start : (ended || a.periods[0] || {}).start
+		}
+		await apprLoad()
+	}
+
+	async function apprLoad() {
+		const a = A()
+		if (!a.start) { render(); return }
+		const r = await api('GET', `/approvals/${a.companyId}/${a.start}`)
+		a.review = r.ok ? r.data : null
+		a.err = r.ok ? '' : ((r.data && r.data.message) || 'Could not load time.')
+		render()
+	}
+
+	async function apprDo(path, body, okMsg) {
+		const a = A()
+		a.busy = true
+		a.err = ''
+		render()
+		const r = await api('POST', path, body)
+		a.busy = false
+		if (!r.ok) {
+			a.err = (r.data && ((r.data.errors && r.data.errors.join(' ')) || r.data.message)) || 'That didn’t work.'
+		} else {
+			a.msg = typeof okMsg === 'function' ? okMsg(r.data) : okMsg
+			setTimeout(() => { a.msg = ''; render() }, 3000)
+		}
+		a.backId = null
+		a.backNote = ''
+		a.confirm = null
+		a.reason = ''
+		const pr = await api('GET', '/periods/' + a.companyId)
+		if (pr.ok) a.periods = pr.data
+		await apprLoad()
+		return r.ok
+	}
+
+	function entryActions(e, closed) {
+		const a = A()
+		if (closed) return null
+		if (a.backId === e.id) {
+			return h('div', { class: 'clo-sendback' },
+				h('textarea', { id: 'clo-backnote', rows: 2, placeholder: 'What needs fixing? The person sees this on their phone.', oninput: (ev) => { a.backNote = ev.target.value } }, a.backNote),
+				h('div', { class: 'clo-actions' },
+					h('button', { class: 'primary', disabled: a.busy, onclick: () => {
+						if (!a.backNote.trim()) { a.err = 'Say what needs fixing before sending it back.'; render(); return }
+						apprDo('/approvals/send-back', { id: e.id, note: a.backNote }, 'Sent back')
+					} }, 'Send back'),
+					h('button', { onclick: () => { a.backId = null; a.backNote = ''; render() } }, 'Cancel')))
+		}
+		const btns = []
+		if (e.status === 'submitted') btns.push(h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/approve', { ids: [e.id] }, 'Approved') }, 'Approve'))
+		if (e.status === 'pending_reopen' && e.job) {
+			btns.push(h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/reopen-job', { jobId: e.job.id }, (d) => `Reopened ${e.job.number}; ${d.released} held entries released`) }, 'Reopen job ' + e.job.number))
+		}
+		if (e.status === 'approved') btns.push(h('button', { disabled: a.busy, onclick: () => apprDo('/approvals/unapprove', { id: e.id }, 'Un-approved') }, 'Un-approve'))
+		if (e.status !== 'sent_back') btns.push(h('button', { onclick: () => { a.backId = e.id; a.backNote = ''; render(); const t = document.getElementById('clo-backnote'); if (t) t.focus() } }, 'Send back'))
+		return h('div', { class: 'clo-btns' }, btns)
+	}
+
+	const STATUS = { submitted: 'Waiting', approved: 'Approved', sent_back: 'Sent back', pending_reopen: 'Held: closed job' }
+
+	function personCard(row, closed) {
+		const p = row.person
+		const t = row.totals
+		const flagged = row.flags.length || row.entries.some((e) => e.flags.length)
+		return h('section', { class: 'clo-card' + (flagged ? ' flagged' : '') },
+			h('div', { class: 'clo-card-head' },
+				h('h3', {}, p.displayName),
+				h('span', { class: 'clo-hint' }, p.payType === 'salary' ? 'Salary' : ''),
+				h('div', { class: 'clo-totals' },
+					[['Regular', t.regular], ['OT', t.overtime], ['VAC', t.vacation], ['HOL', t.holiday], ['Total', t.total]].map(([l, v]) =>
+						h('span', { class: l === 'OT' && v > 0 ? 'ot' : '' }, h('small', {}, l), ' ', h('strong', {}, fmtH(v)))))),
+			row.flags.map((f) => h('div', { class: 'clo-flag' }, f)),
+			row.entries.length ? h('table', { class: 'clo-table clo-entries' },
+				h('thead', {}, h('tr', {}, ['Date', 'Job', 'Hours', 'Where', 'Work done', 'Status', ''].map((c) => h('th', {}, c)))),
+				h('tbody', {}, row.entries.map((e) => h('tr', { class: e.flags.length ? 'flag' : '' },
+					h('td', {}, fmtDate(e.workDate)),
+					h('td', {}, h('strong', {}, e.job ? e.job.number : '?'), h('div', { class: 'clo-hint' }, e.job ? [e.job.customer, e.job.description].filter(Boolean).join(' · ') : '')),
+					h('td', {}, fmtH(e.hours)),
+					h('td', {}, (e.location === 'site' ? 'Site' : 'Shop') + (e.locState ? ` · ${e.locPlace || ''}, ${e.locState}` : '')),
+					h('td', {}, e.note,
+						e.crew ? h('div', { class: 'clo-hint' }, [
+							'Crew sheet: ' + (e.crew.foreman || '?'),
+							e.crew.lunch ? null : 'no lunch',
+							e.crew.weatherDelay ? 'weather delay' : null,
+							e.crew.equipment.length ? 'equipment: ' + e.crew.equipment.map((q) => `${q.name}${q.kind === 'rental' ? ' (rental)' : ''}${q.hours ? ' ' + q.hours + ' h' : ''}`).join(', ') : null,
+						].filter(Boolean).join(' · ')) : null,
+						e.crew && e.crew.extraNote ? h('div', { class: 'clo-hint' }, 'Note: ' + e.crew.extraNote) : null,
+						e.reviewNote && e.status === 'sent_back' ? h('div', { class: 'clo-hint' }, 'You: ' + e.reviewNote) : null),
+					h('td', {}, h('span', { class: 'clo-st ' + e.status }, STATUS[e.status] || e.status), e.flags.map((f) => h('div', { class: 'clo-flag' }, f))),
+					h('td', {}, entryActions(e, closed)))))) : null)
+	}
+
+	function viewApprove() {
+		const a = A()
+		if (!state.data.companies.length) return h('div', { class: 'clo-note' }, 'Add a company first.')
+		const rv = a.review
+		const closed = rv && rv.status === 'closed'
+		const toolbar = h('div', { class: 'clo-toolbar' },
+			h('select', { 'aria-label': 'Company', onchange: async (e) => { a.companyId = Number(e.target.value); a.start = null; a.review = null; await apprInit() } },
+				state.data.companies.map((c) => h('option', { value: String(c.id), selected: a.companyId === c.id }, `${c.code} · ${c.name}`))),
+			h('select', { 'aria-label': 'Pay period', onchange: async (e) => { a.start = e.target.value; a.confirm = null; await apprLoad() } },
+				a.periods.map((p) => h('option', { value: p.start, selected: a.start === p.start }, `${fmtDate(p.start)} – ${fmtDate(p.end)}${p.status === 'closed' ? ' · closed' : p.status === 'reopened' ? ' · reopened' : ''}`))),
+			rv ? h('span', { class: 'clo-count' }, `${rv.counts.submitted} waiting · ${rv.counts.approved} approved · ${rv.counts.sentBack} sent back · ${rv.counts.pending} held`) : null,
+			a.msg ? h('span', { class: 'clo-flash', role: 'status' }, a.msg) : null)
+		if (!rv) return [toolbar, a.err ? h('div', { class: 'clo-err' }, a.err) : h('p', {}, 'Loading…')]
+
+		const clean = rv.people.flatMap((r) => r.entries).filter((e) => e.status === 'submitted' && e.flags.length === 0)
+		const remaining = rv.counts.submitted + rv.counts.sentBack + rv.counts.pending
+		const people = [...rv.people].sort((x, y) => {
+			const fx = (x.flags.length || x.entries.some((e) => e.flags.length)) ? 0 : 1
+			const fy = (y.flags.length || y.entries.some((e) => e.flags.length)) ? 0 : 1
+			return fx - fy
+		})
+
+		let closeBar
+		if (closed) {
+			closeBar = h('div', { class: 'clo-closebar closed' },
+				h('strong', {}, 'This pay period is closed.'),
+				rv.filePath ? [' Payroll sheet: ', h('a', { class: 'clo-back', href: OC.generateUrl('/apps/files/?dir=/' + encodeURIComponent(rv.filePath.split('/').slice(0, -1).join('/')).replace(/%2F/g, '/')) }, rv.filePath)] : null,
+				a.confirm === 'reopen'
+					? h('div', { class: 'clo-sendback' },
+						h('p', {}, h('strong', {}, 'Are you sure? '), 'Reopening lets you change approved time. The current payroll sheet is renamed “replaced”, and a new one is made when you close again. This is logged.'),
+						h('textarea', { id: 'clo-reason', rows: 2, placeholder: 'Reason for reopening (required)', oninput: (ev) => { a.reason = ev.target.value } }, a.reason),
+						h('div', { class: 'clo-actions' },
+							h('button', { class: 'clo-danger', disabled: a.busy, onclick: () => {
+								if (!a.reason.trim()) { a.err = 'Give a reason for reopening.'; render(); return }
+								apprDo('/approvals/reopen', { companyId: a.companyId, start: a.start, reason: a.reason }, 'Pay period reopened')
+							} }, 'Yes, reopen it'),
+							h('button', { onclick: () => { a.confirm = null; render() } }, 'Cancel')))
+					: h('button', { onclick: () => { a.confirm = 'reopen'; a.reason = ''; render() } }, 'Reopen pay period…'))
+		} else {
+			closeBar = h('div', { class: 'clo-closebar' },
+				h('button', { class: 'primary', disabled: a.busy || clean.length === 0, onclick: () => apprDo('/approvals/approve', { ids: clean.map((e) => e.id) }, (d) => `Approved ${d.approved}`) },
+					`Approve all without flags (${clean.length})`),
+				a.confirm === 'close'
+					? [h('span', {}, ' Close and make the payroll sheet? '),
+						h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/close', { companyId: a.companyId, start: a.start }, (d) => 'Closed. Sheet saved to ' + d.filePath) }, 'Yes, close it'),
+						h('button', { onclick: () => { a.confirm = null; render() } }, 'Cancel')]
+					: h('button', { disabled: a.busy || remaining > 0, title: remaining > 0 ? 'Approve or resolve every entry first' : '', onclick: () => { a.confirm = 'close'; render() } }, 'Close pay period'),
+				remaining > 0 ? h('span', { class: 'clo-hint' }, `${remaining} left to approve or resolve before closing`) : null)
+		}
+		return [toolbar, closeBar, a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null, people.map((r) => personCard(r, closed))]
+	}
+
+	// --- views -----------------------------------------------------------------
+	function field([name, label, type, extra]) {
+		const v = state.draft[name]
+		const set = (val) => { state.draft[name] = val }
+		const id = 'clo-f-' + name
+		if (type === 'check') {
+			return h('label', { class: 'clo-check' },
+				h('input', { type: 'checkbox', checked: !!v, onchange: (e) => set(e.target.checked) }), ' ', label)
+		}
+		let input
+		if (type === 'select') {
+			input = h('select', { id, onchange: (e) => set(e.target.value) },
+				extra.map(([val, text]) => h('option', { value: String(val), selected: String(v ?? '') === String(val) }, text)))
+		} else if (type === 'textarea') {
+			input = h('textarea', { id, rows: 3, oninput: (e) => set(e.target.value) }, v || '')
+		} else {
+			input = h('input', { id, type: type === 'date' ? 'date' : 'text', value: v ?? '', oninput: (e) => set(e.target.value) })
+		}
+		return h('div', { class: 'clo-field' },
+			h('label', { for: id }, label), input,
+			type !== 'select' && extra ? h('span', { class: 'clo-hint' }, extra) : null)
+	}
+
+	function panel() {
+		if (!state.editing) return null
+		const title = { job: 'job', person: 'person', company: 'company' }[state.editing]
+		return h('aside', { class: 'clo-panel', 'aria-label': 'Edit ' + title },
+			h('h3', {}, (state.draft.id ? 'Edit ' : 'New ') + title),
+			FORMS[state.editing]().map(field),
+			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
+			h('div', { class: 'clo-actions' },
+				h('button', { class: 'primary', disabled: state.saving, onclick: save }, state.saving ? 'Saving…' : 'Save'),
+				h('button', { onclick: () => { state.editing = null; render() } }, 'Cancel')))
+	}
+
+	function table(cols, rows, onRow, selectedId) {
+		return h('table', { class: 'clo-table' },
+			h('thead', {}, h('tr', {}, cols.map(([label]) => h('th', {}, label)))),
+			h('tbody', {}, rows.length === 0
+				? h('tr', {}, h('td', { colspan: cols.length, class: 'clo-empty' }, 'Nothing here yet.'))
+				: rows.map((r) => h('tr', {
+					class: r.id === selectedId ? 'sel' : '', tabindex: 0,
+					onclick: () => onRow(r), onkeydown: (e) => { if (e.key === 'Enter') onRow(r) },
+				}, cols.map(([, get]) => h('td', {}, get(r)))))))
+	}
+
+	function viewJobs() {
+		const f = state.filter
+		const q = f.q.trim().toLowerCase()
+		const rows = state.data.jobs.filter((j) =>
+			(!f.company || String(j.companyId) === f.company)
+			&& (f.status === 'all' || (f.status === 'open' ? j.status === 'open' : j.status !== 'open'))
+			&& (!q || [j.number, j.customer, j.description].some((s) => s && s.toLowerCase().includes(q))))
+		return [
+			h('div', { class: 'clo-toolbar' },
+				h('select', { 'aria-label': 'Company', onchange: (e) => { f.company = e.target.value; render() } },
+					h('option', { value: '' }, 'All companies'),
+					state.data.companies.map((c) => h('option', { value: String(c.id), selected: f.company === String(c.id) }, c.code))),
+				h('select', { 'aria-label': 'Status', onchange: (e) => { f.status = e.target.value; render() } },
+					[['open', 'Open'], ['done', 'Closed, won or lost'], ['all', 'All']].map(([v, l]) => h('option', { value: v, selected: f.status === v }, l))),
+				h('input', { type: 'search', placeholder: 'Search number, customer, part', value: f.q, 'aria-label': 'Search jobs', oninput: (e) => { f.q = e.target.value; render() } }),
+				h('span', { class: 'clo-count' }, `${rows.length} shown`),
+				h('button', { class: 'primary', onclick: () => edit('job') }, '+ New job')),
+			table([
+				['Co', (j) => companyName(j.companyId)],
+				['Number', (j) => h('strong', {}, j.number)],
+				['Type', (j) => KIND_LABEL[j.kind] || j.kind],
+				['Customer', (j) => j.customer || ''],
+				['Description', (j) => j.description || ''],
+				['Site', (j) => j.siteState ? `${j.sitePlace}, ${j.siteState}` : ''],
+				['PW', (j) => yesNo(j.prevailing)],
+				['Status', (j) => j.status],
+			], rows, (j) => edit('job', j), state.editing === 'job' && state.draft.id),
+		]
+	}
+
+	function viewPeople() {
+		const acct = (uid) => {
+			const a = state.data.accounts.find((x) => x.uid === uid)
+			return a ? a.displayName : (uid || h('span', { class: 'clo-warn' }, 'none'))
+		}
+		return [
+			h('div', { class: 'clo-toolbar' },
+				h('span', { class: 'clo-count' }, `${state.data.people.length} people`),
+				h('button', { class: 'primary', onclick: () => edit('person') }, '+ New person')),
+			h('p', { class: 'clo-hint' }, 'To give someone a login, first add them in Nextcloud: your avatar › Accounts › New account. Then link the account here.'),
+			table([
+				['Name', (p) => h('strong', {}, p.displayName)],
+				['Paid by', (p) => companyName(p.companyId)],
+				['Account', (p) => (p.entryMode === 'none' ? '' : acct(p.uid))],
+				['Time entry', (p) => ENTRY_LABEL[p.entryMode] || p.entryMode],
+				['Foreman', (p) => yesNo(p.isForeman)],
+				['Crew', (p) => yesNo(p.canBeCrew)],
+				['Approver', (p) => yesNo(p.isApprover)],
+				['Payroll', (p) => (p.onPayroll ? 'Yes' : 'No')],
+				['Active', (p) => (p.active ? 'Yes' : 'No')],
+			], state.data.people, (p) => edit('person', { ...p, uid: p.uid || '' }), state.editing === 'person' && state.draft.id),
+		]
+	}
+
+	function viewCompanies() {
+		return [
+			h('div', { class: 'clo-toolbar' }, h('button', { class: 'primary', onclick: () => edit('company') }, '+ New company')),
+			table([
+				['Code', (c) => h('strong', {}, c.code)],
+				['Name', (c) => c.name],
+				['Shop', (c) => c.shopState ? `${c.shopPlace}, ${c.shopState}` : ''],
+				['Pay period', (c) => (Number(c.payPeriodDays) === 14 ? 'Every 2 weeks' : 'Weekly')],
+				['Period starts', (c) => c.payPeriodAnchor || h('span', { class: 'clo-warn' }, 'not set')],
+			], state.data.companies, (c) => edit('company', c), state.editing === 'company' && state.draft.id),
+		]
+	}
+
+	function viewLoad() {
+		const f = state.file
+		return h('div', { class: 'clo-load' },
+			h('p', {}, 'Load companies, people and jobs from a setup file (.json). Rows that already exist are updated, nothing is deleted, and you can load the same file again safely.'),
+			h('input', {
+				type: 'file', accept: '.json,application/json', 'aria-label': 'Setup file',
+				onchange: async (e) => {
+					const file = e.target.files[0]
+					state.result = null
+					state.fileName = file ? file.name : ''
+					try {
+						state.file = file ? JSON.parse(await file.text()) : null
+						state.error = ''
+					} catch (err) {
+						state.file = null
+						state.error = 'That file isn’t a valid setup file.'
+					}
+					render()
+				},
+			}),
+			state.error ? h('div', { class: 'clo-err' }, state.error) : null,
+			f ? h('div', { class: 'clo-preview' },
+				h('p', {}, h('strong', {}, state.fileName), ` has ${(f.companies || []).length} companies, ${(f.people || []).length} people and ${(f.jobs || []).length} jobs.`),
+				h('button', {
+					class: 'primary', disabled: state.saving,
+					onclick: async () => {
+						state.saving = true
+						render()
+						const r = await api('POST', '/office-import', { file: f })
+						state.saving = false
+						state.result = r.ok ? r.data : { errors: [(r.data && r.data.message) || 'Load failed.'], notes: [] }
+						await load()
+					},
+				}, state.saving ? 'Loading…' : 'Load it')) : null,
+			state.result ? h('div', { class: 'clo-result', role: 'status' },
+				state.result.companies !== undefined ? h('p', {}, h('strong', {}, `Loaded ${state.result.companies} companies, ${state.result.people} people, ${state.result.jobs} jobs.`)) : null,
+				state.result.errors.length ? h('div', { class: 'clo-err' }, h('strong', {}, 'Skipped:'), state.result.errors.map((e) => h('div', {}, e))) : null,
+				state.result.notes.length ? h('div', { class: 'clo-note' }, h('strong', {}, 'Needs a login before they can enter time:'), state.result.notes.map((e) => h('div', {}, e))) : null) : null)
+	}
+
+	function render() {
+		const root = document.getElementById('crewledger-office')
+		if (!root) return
+		let body
+		if (state.error && !state.data) body = h('div', { class: 'clo-err' }, state.error)
+		else if (!state.data) body = h('p', {}, 'Loading…')
+		else {
+			const noCompanies = state.data.companies.length === 0
+			body = [
+				noCompanies && !['load', 'companies'].includes(state.tab)
+					? h('div', { class: 'clo-note' }, 'Start by adding your companies, or load a setup file.') : null,
+				h('div', { class: 'clo-main' + (state.editing ? ' with-panel' : '') },
+					h('section', {}, ({ approve: viewApprove, jobs: viewJobs, people: viewPeople, companies: viewCompanies, load: viewLoad })[state.tab]()),
+					panel()),
+			]
+		}
+		const active = document.activeElement
+		const focusKey = active && root.contains(active) ? (active.id || active.getAttribute('aria-label')) : null
+		const caret = focusKey && active.selectionStart !== undefined ? active.selectionStart : null
+		const tabs = [['approve', 'Approve time'], ['jobs', 'Jobs'], ['people', 'People'], ['companies', 'Companies'], ['load', 'Load setup file']]
+		root.replaceChildren(...[
+			h('header', { class: 'clo-head' },
+				h('h2', {}, 'CrewLedger office'),
+				h('nav', { class: 'clo-tabs', 'aria-label': 'Office sections' }, tabs.map(([k, l]) =>
+					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; render(); if (k === 'approve') apprInit() } }, l))),
+				state.flash ? h('span', { class: 'clo-flash', role: 'status' }, state.flash) : null,
+				h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/') }, 'My time')),
+			body,
+		].flat(Infinity).filter(Boolean))
+		if (focusKey) {
+			const el = document.getElementById(focusKey) || root.querySelector(`[aria-label="${focusKey}"]`)
+			if (el) {
+				el.focus()
+				if (caret !== null && el.setSelectionRange) el.setSelectionRange(caret, caret)
+			}
+		}
+	}
+
+	document.addEventListener('DOMContentLoaded', load)
+})()
