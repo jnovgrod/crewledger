@@ -92,6 +92,8 @@ class OdsWriter {
 	}
 
 	private function esc(string $s): string {
-		return htmlspecialchars($s, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+		// Control characters aren't allowed in XML and would make the whole file unreadable.
+		$s = (string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $s);
+		return htmlspecialchars($s, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 	}
 }

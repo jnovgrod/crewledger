@@ -35,7 +35,7 @@ class OfficeApiController extends OCSController {
 		if (!$this->setup->canManage($this->userId)) {
 			return $this->denied();
 		}
-		return new DataResponse($this->setup->all() + ['accounts' => $this->setup->accounts()]);
+		return new DataResponse($this->setup->all() + ['accounts' => $this->setup->accounts($this->userId)]);
 	}
 
 	/**

@@ -74,11 +74,19 @@ class EntryService {
 		return $j;
 	}
 
+	/** Self entry is for people set to enter their own time, and for foremen logging time off a crew sheet. */
+	public static function canSelfEnter(Person $p): bool {
+		return $p->getEntryMode() === 'self' || (bool)$p->getIsForeman();
+	}
+
 	public function isPeriodClosed(?Company $company, string $date): bool {
 		if ($company === null) {
 			return false;
 		}
-		$start = EntryRules::periodStart($date, $company->getPayPeriodAnchor() ?? $date, $company->getPayPeriodDays() ?? 7);
+		if (!EntryRules::isDate($date)) {
+			return false;
+		}
+		$start = EntryRules::companyPeriodStart($date, $company);
 		$p = $this->periods->findOneWhere(['company_id' => $company->getId(), 'start_date' => $start]);
 		return $p !== null && $p->getStatus() === 'closed';
 	}
@@ -87,9 +95,12 @@ class EntryService {
 	 * @return array{entry: ?Entry, errors: list<string>}
 	 */
 	public function create(Person $person, string $enteredBy, string $workDate, int $jobId, float $hours, string $note, string $location, ?string $tag): array {
+		if (!self::canSelfEnter($person)) {
+			return ['entry' => null, 'errors' => ['Your time is entered by your foreman.']];
+		}
 		$job = $this->job($jobId);
 		$employer = $this->company($person->getCompanyId());
-		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate));
+		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate), $person->getCompanyId());
 		if ($errors !== []) {
 			return ['entry' => null, 'errors' => $errors];
 		}
@@ -100,7 +111,7 @@ class EntryService {
 		$e->setWorkDate($workDate);
 		$e->setJobId($job->getId());
 		$e->setHours($hours);
-		$e->setNote(trim($note));
+		$e->setNote((string)EntryRules::cleanText($note, EntryRules::MAX_NOTE));
 		$e->setLocation($location);
 		$e->setLocPlace($place);
 		$e->setLocState($state);
@@ -136,7 +147,7 @@ class EntryService {
 			return ['entry' => null, 'errors' => ['That pay period is closed.']];
 		}
 		$job = $this->job($jobId);
-		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate));
+		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate), $person->getCompanyId());
 		if ($errors !== []) {
 			return ['entry' => null, 'errors' => $errors];
 		}
@@ -145,7 +156,7 @@ class EntryService {
 		$e->setWorkDate($workDate);
 		$e->setJobId($job->getId());
 		$e->setHours($hours);
-		$e->setNote(trim($note));
+		$e->setNote((string)EntryRules::cleanText($note, EntryRules::MAX_NOTE));
 		$e->setLocation($location);
 		$e->setLocPlace($place);
 		$e->setLocState($state);

@@ -8,6 +8,7 @@ use OCA\CrewLedger\AppInfo\Application;
 use OCA\CrewLedger\Db\Company;
 use OCA\CrewLedger\Db\CompanyMapper;
 use OCA\CrewLedger\Service\ApprovalService;
+use OCA\CrewLedger\Service\EntryRules;
 use OCA\CrewLedger\Service\SetupService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\ApiRoute;
@@ -42,10 +43,6 @@ class ApprovalApiController extends OCSController {
 		return $c ?? new DataResponse(['message' => 'Unknown company.'], Http::STATUS_NOT_FOUND);
 	}
 
-	private static function date(string $d): bool {
-		return (bool)preg_match('/^\d{4}-\d{2}-\d{2}$/', $d);
-	}
-
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/periods/{companyId}')]
 	public function periods(int $companyId): DataResponse {
@@ -60,8 +57,8 @@ class ApprovalApiController extends OCSController {
 		if ($c instanceof DataResponse) {
 			return $c;
 		}
-		if (!self::date($start)) {
-			return new DataResponse(['message' => 'Bad date.'], Http::STATUS_BAD_REQUEST);
+		if (!EntryRules::isPeriodStart($start, $c)) {
+			return new DataResponse(['message' => 'That isn’t the first day of one of this company’s pay periods.'], Http::STATUS_BAD_REQUEST);
 		}
 		return new DataResponse($this->approvals->review($c, $start));
 	}

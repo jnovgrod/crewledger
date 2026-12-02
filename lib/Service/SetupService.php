@@ -38,6 +38,13 @@ class SetupService {
 		],
 	];
 
+	/** Longest text each field may hold (matches the database columns). */
+	private const MAX = [
+		'company' => ['code' => 16, 'name' => 128, 'shopPlace' => 128, 'shopState' => 2, 'payPeriodAnchor' => 10],
+		'person' => ['uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8],
+		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000],
+	];
+
 	private const ENUMS = [
 		'person.entryMode' => ['self', 'crew', 'none'],
 		'person.payType' => ['hourly', 'salary', ''],
@@ -81,10 +88,11 @@ class SetupService {
 	}
 
 	/** @return list<array{uid: string, displayName: string, email: ?string}> */
-	public function accounts(): array {
+	public function accounts(?string $forUid = null): array {
+		$showEmail = $forUid !== null && $this->groups->isAdmin($forUid);
 		$out = [];
 		foreach ($this->users->search('', 500) as $u) {
-			$out[] = ['uid' => $u->getUID(), 'displayName' => $u->getDisplayName(), 'email' => $u->getEMailAddress()];
+			$out[] = ['uid' => $u->getUID(), 'displayName' => $u->getDisplayName(), 'email' => $showEmail ? $u->getEMailAddress() : null];
 		}
 		usort($out, fn ($a, $b) => strcasecmp($a['displayName'], $b['displayName']));
 		return $out;
@@ -152,8 +160,11 @@ class SetupService {
 			}
 			$v = $data[$field];
 			if ($type === 's') {
-				$v = $v === null ? null : trim((string)$v);
-				$v = $v === '' ? null : $v;
+				if (is_array($v) || is_object($v)) {
+					$v = null;
+				}
+				// Over-long text is caught in check() rather than cut silently.
+				$v = EntryRules::cleanText($v === null ? null : (string)$v, 100000);
 			} elseif ($type === 'i') {
 				$v = ($v === null || $v === '') ? null : (int)$v;
 			} else {
@@ -170,11 +181,20 @@ class SetupService {
 		if ($e instanceof Company && $e->getShopState() !== null) {
 			$e->setShopState(strtoupper($e->getShopState()));
 		}
+		if ($e instanceof Company && $e->getCode() !== null) {
+			$e->setCode(strtoupper($e->getCode()));
+		}
 	}
 
 	/** @return list<string> */
 	private function check(string $kind, Entity $e): array {
 		$errors = [];
+		foreach (self::MAX[$kind] as $field => $max) {
+			$v = $e->{'get' . ucfirst($field)}();
+			if (is_string($v) && mb_strlen($v) > $max) {
+				$errors[] = "{$field} is too long (at most {$max} characters).";
+			}
+		}
 		foreach (self::ENUMS as $key => $allowed) {
 			[$k, $field] = explode('.', $key);
 			if ($k !== $kind) {
@@ -188,12 +208,23 @@ class SetupService {
 		if ($e instanceof Company) {
 			if (!$e->getCode() || !$e->getName()) {
 				$errors[] = 'A company needs a short code and a name.';
+			} elseif (!preg_match('/^[A-Z0-9_-]{1,16}$/', $e->getCode())) {
+				$errors[] = 'The short code can only use letters, numbers, - and _.';
+			}
+			if ($e->getShopState() !== null && !preg_match('/^[A-Z]{2}$/', $e->getShopState())) {
+				$errors[] = 'Shop state must be two letters, e.g. MD.';
+			}
+			if (!in_array((int)$e->getPayPeriodDays(), [7, 14], true)) {
+				$errors[] = 'Pay period must be weekly or every 2 weeks.';
+			}
+			if ($e->getPayPeriodAnchor() === null) {
+				$errors[] = 'Enter the first day of any pay period, so the app knows where periods start.';
 			}
 			$dup = $e->getCode() ? $this->companies->findOneWhere(['code' => $e->getCode()]) : null;
 			if ($dup !== null && $dup->getId() !== $e->getId()) {
 				$errors[] = 'Another company already uses that code.';
 			}
-			if ($e->getPayPeriodAnchor() !== null && \DateTimeImmutable::createFromFormat('!Y-m-d', $e->getPayPeriodAnchor()) === false) {
+			if ($e->getPayPeriodAnchor() !== null && !EntryRules::isDate($e->getPayPeriodAnchor())) {
 				$errors[] = 'Pay period start must be a date.';
 			}
 		}
@@ -227,6 +258,9 @@ class SetupService {
 					$errors[] = 'That company already has job ' . $e->getNumber() . '.';
 				}
 			}
+			if ($e->getSiteState() !== null && !preg_match('/^[A-Z]{2}$/', $e->getSiteState())) {
+				$errors[] = 'Job site state must be two letters, e.g. VA.';
+			}
 			if (($e->getSitePlace() === null) !== ($e->getSiteState() === null)) {
 				$errors[] = 'Give the job site both a town and a state, or leave both empty.';
 			}
@@ -258,17 +292,21 @@ class SetupService {
 		}
 		foreach ($data['people'] ?? [] as $p) {
 			$p['companyId'] = $codes[$p['company'] ?? ''] ?? null;
-			if (empty($p['uid']) && !empty($p['email'])) {
-				$m = $this->users->getByEmail($p['email']);
-				$p['uid'] = isset($m[0]) ? $m[0]->getUID() : null;
-			}
-			if (empty($p['uid'])) {
-				unset($p['uid']); // keep any account already linked in the office page
-			}
 			$name = $p['displayName'] ?? trim(($p['firstName'] ?? '') . ' ' . ($p['lastName'] ?? ''));
 			$row = !empty($p['email'])
 				? $this->people->findOneWhere(['email' => $p['email']])
 				: $this->people->findOneWhere(['display_name' => $name]);
+			// Account links are never made from an email match (anyone can set their own email),
+			// and an existing link is never replaced by a file. Links are set on the People tab.
+			$fileUid = is_string($p['uid'] ?? null) && $p['uid'] !== '' ? $p['uid'] : null;
+			unset($p['uid']);
+			if ($fileUid !== null) {
+				if ($row !== null && $row->getUid() !== null && $row->getUid() !== $fileUid) {
+					$res['notes'][] = "{$name}: kept the account already linked ({$row->getUid()}), not {$fileUid}.";
+				} elseif ($row === null || $row->getUid() === null) {
+					$p['uid'] = $fileUid;
+				}
+			}
 			$r = $this->save('person', ['id' => $row?->getId()] + $p, $byUid);
 			if ($r['errors']) {
 				$res['errors'][] = $name . ': ' . implode(' ', $r['errors']);
@@ -276,7 +314,7 @@ class SetupService {
 			}
 			$res['people']++;
 			if ($r['row']['uid'] === null && ($p['entryMode'] ?? 'self') !== 'none') {
-				$res['notes'][] = $name . ' has no Nextcloud account linked yet.';
+				$res['notes'][] = $name . ' has no Nextcloud account linked yet. Link it on the People tab.';
 			}
 		}
 		foreach ($data['jobs'] ?? [] as $j) {

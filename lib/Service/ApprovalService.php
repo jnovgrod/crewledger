@@ -21,6 +21,7 @@ use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\Files\NotFoundException;
+use OCP\Files\NotPermittedException;
 
 /**
  * Reviewing time for a pay period, approving it, and closing the period into a payroll sheet.
@@ -40,6 +41,7 @@ class ApprovalService {
 		private CrewService $crew,
 		private IRootFolder $root,
 		private ITimeFactory $time,
+		private ?string $userId,
 	) {
 	}
 
@@ -49,14 +51,13 @@ class ApprovalService {
 	 * @return list<array{start: string, end: string, status: string, filePath: ?string}>
 	 */
 	public function periodList(Company $c, int $count = 8): array {
-		$days = (int)($c->getPayPeriodDays() ?: 7);
-		$today = $this->entryService->today();
-		$start = EntryRules::periodStart($today, $c->getPayPeriodAnchor() ?: EntryRules::weekStart($today), $days);
+		$days = EntryRules::companyDays($c);
+		$start = EntryRules::companyPeriodStart($this->entryService->today(), $c);
 		$out = [];
 		for ($i = 0; $i < $count; $i++) {
 			$end = (new \DateTimeImmutable($start))->modify('+' . ($days - 1) . ' days')->format('Y-m-d');
 			$p = $this->period($c, $start);
-			$out[] = ['start' => $start, 'end' => $end, 'status' => $p?->getStatus() ?? 'open', 'filePath' => $p?->getFilePath()];
+			$out[] = ['start' => $start, 'end' => $end, 'status' => $p?->getStatus() ?? 'open', 'filePath' => self::displayPath($p?->getFilePath())];
 			$start = (new \DateTimeImmutable($start))->modify("-$days days")->format('Y-m-d');
 		}
 		return $out;
@@ -69,7 +70,12 @@ class ApprovalService {
 	}
 
 	private function endOf(Company $c, string $start): string {
-		return (new \DateTimeImmutable($start))->modify('+' . ((int)($c->getPayPeriodDays() ?: 7) - 1) . ' days')->format('Y-m-d');
+		return (new \DateTimeImmutable($start))->modify('+' . (EntryRules::companyDays($c) - 1) . ' days')->format('Y-m-d');
+	}
+
+	/** Stored paths are full ("/uid/files/CrewLedger/…"); show the part inside the user's Files. */
+	public static function displayPath(?string $path): ?string {
+		return $path === null ? null : (string)preg_replace('#^/[^/]+/files/#', '', $path);
 	}
 
 	/** @return list<Person> people paid by this company (active, or with time in the range) */
@@ -129,6 +135,9 @@ class ApprovalService {
 				$row['job'] = $job?->jsonSerialize();
 				$key = $e->getPersonId() . '|' . $e->getWorkDate();
 				$row['flags'] = $this->flags($e, $job, $dayTotals[$key]);
+				if ($p->getUid() !== null && $p->getUid() === $this->userId) {
+					$row['flags'][] = 'Your own time';
+				}
 				$row['crew'] = $e->getCrewDayId() !== null ? ($crewInfo[$e->getCrewDayId()] ?? null) : null;
 				if ($e->getCrewDayId() !== null && count($sheetsPerDay[$key] ?? []) > 1) {
 					$row['flags'][] = 'On ' . count($sheetsPerDay[$key]) . ' crew sheets this day';
@@ -153,7 +162,7 @@ class ApprovalService {
 			'start' => $start,
 			'end' => $end,
 			'status' => $period?->getStatus() ?? 'open',
-			'filePath' => $period?->getFilePath(),
+			'filePath' => self::displayPath($period?->getFilePath()),
 			'people' => $rows,
 			'counts' => [
 				'submitted' => count(array_filter($entries, fn (Entry $e) => $e->getStatus() === 'submitted')),
@@ -328,6 +337,9 @@ class ApprovalService {
 	 * @return array{errors: list<string>, filePath: ?string}
 	 */
 	public function close(Company $c, string $start, string $uid): array {
+		if (!EntryRules::isPeriodStart($start, $c)) {
+			return ['errors' => ['That isn’t the first day of one of this company’s pay periods.'], 'filePath' => null];
+		}
 		$review = $this->review($c, $start);
 		if ($review['status'] === 'closed') {
 			return ['errors' => ['This pay period is already closed.'], 'filePath' => null];
@@ -337,15 +349,21 @@ class ApprovalService {
 			return ['errors' => ["$open entries still need approval before this period can close."], 'filePath' => null];
 		}
 		$end = $review['end'];
-		$name = "{$c->getCode()} payroll {$start} to {$end}.ods";
-		$folder = $this->folder($uid, 'CrewLedger/Payroll');
+		// Company codes are limited to letters, numbers, - and _ on save; strip anything else here too.
+		$code = (string)preg_replace('/[^A-Za-z0-9_-]/', '', (string)$c->getCode()) ?: 'company';
+		$name = "{$code} payroll {$start} to {$end}.ods";
+		try {
+			$folder = $this->folder($uid, 'CrewLedger/Payroll');
+		} catch (\RuntimeException $ex) {
+			return ['errors' => [$ex->getMessage()], 'filePath' => null];
+		}
 		$content = $this->sheet($c, $review)->toString();
 		if ($folder->nodeExists($name)) {
 			$folder->get($name)->putContent($content);
 		} else {
 			$folder->newFile($name, $content);
 		}
-		$path = 'CrewLedger/Payroll/' . $name;
+		$path = $folder->getPath() . '/' . $name;
 
 		$p = $this->period($c, $start);
 		$isNew = $p === null;
@@ -358,16 +376,19 @@ class ApprovalService {
 		$p->setFilePath($path);
 		$p = $isNew ? $this->periods->insert($p) : $this->periods->update($p);
 		$this->log('period', $p->getId(), 'close', null, $uid, $path);
-		return ['errors' => [], 'filePath' => $path];
+		return ['errors' => [], 'filePath' => self::displayPath($path)];
 	}
 
 	/**
 	 * @return list<string> errors
 	 */
 	public function reopen(Company $c, string $start, string $reason, string $uid): array {
-		$reason = trim($reason);
+		$reason = (string)EntryRules::cleanText($reason, 500);
 		if ($reason === '') {
 			return ['Give a reason for reopening.'];
+		}
+		if (!EntryRules::isPeriodStart($start, $c)) {
+			return ['That isn’t the first day of one of this company’s pay periods.'];
 		}
 		$p = $this->period($c, $start);
 		if ($p === null || $p->getStatus() !== 'closed') {
@@ -376,11 +397,12 @@ class ApprovalService {
 		$old = $p->getFilePath();
 		if ($old) {
 			try {
-				$node = $this->root->getUserFolder($uid)->get($old);
+				// The sheet lives in the Files of whoever closed the period, which may not be this approver.
+				$node = $this->root->get($old);
 				$replaced = preg_replace('/\.ods$/', ' (replaced ' . $this->entryService->today() . ').ods', $node->getName());
-				$node->move($node->getParent()->getPath() . '/' . $replaced);
-				$p->setFilePath(dirname($old) . '/' . $replaced);
-			} catch (NotFoundException) {
+				$node = $node->move($node->getParent()->getPath() . '/' . $replaced);
+				$p->setFilePath($node->getPath());
+			} catch (NotFoundException|NotPermittedException) {
 				// the sheet was moved or deleted; nothing to mark
 			}
 		}
@@ -390,10 +412,20 @@ class ApprovalService {
 		return [];
 	}
 
+	/**
+	 * The approver's own folder for payroll sheets. Refuses folders shared in from someone else,
+	 * so payroll never lands in another person's storage.
+	 *
+	 * @throws \RuntimeException
+	 */
 	private function folder(string $uid, string $path): Folder {
 		$folder = $this->root->getUserFolder($uid);
 		foreach (explode('/', $path) as $part) {
-			$folder = $folder->nodeExists($part) ? $folder->get($part) : $folder->newFolder($part);
+			$node = $folder->nodeExists($part) ? $folder->get($part) : $folder->newFolder($part);
+			if (!$node instanceof Folder || $node->isShared() || $node->getOwner()?->getUID() !== $uid) {
+				throw new \RuntimeException("Your “{$part}” folder is shared from someone else or isn’t a folder. Rename it in Files, then close again.");
+			}
+			$folder = $node;
 		}
 		return $folder;
 	}

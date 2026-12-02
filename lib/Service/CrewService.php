@@ -98,10 +98,11 @@ class CrewService {
 		/** @var ?Job $job */
 		$job = isset($data['jobId']) ? $this->jobs->getById((int)$data['jobId']) : null;
 		$location = (string)($data['location'] ?? 'site');
-		$note = trim((string)($data['note'] ?? ''));
+		$note = (string)EntryRules::cleanText(is_string($data['note'] ?? null) ? $data['note'] : '', 100000);
 		$tag = $data['tag'] ?? null;
 
 		$sheet = null;
+		$before = null;
 		if (!empty($data['id'])) {
 			/** @var ?CrewDay $sheet */
 			$sheet = $this->days->getById((int)$data['id']);
@@ -109,6 +110,7 @@ class CrewService {
 				return $fail(['That crew sheet isn’t yours to change.']);
 			}
 			$old = $this->entries->findWhere(['crew_day_id' => $sheet->getId()]);
+			$before = $this->serialize($sheet);
 			if (array_filter($old, fn (Entry $e) => $e->getStatus() === 'approved')) {
 				return $fail(['Part of this sheet is already approved. Ask the office to change it.']);
 			}
@@ -143,13 +145,13 @@ class CrewService {
 		foreach ($members as $pid => $h) {
 			/** @var ?Person $p */
 			$p = $this->people->getById($pid);
-			if ($p === null || !$p->getActive()) {
-				$errors[] = 'Unknown crew member.';
+			if ($p === null || !$p->getActive() || (!$p->getCanBeCrew() && !$p->getIsForeman())) {
+				$errors[] = 'Someone on this sheet isn’t set up to be on a crew. Ask the office.';
 				continue;
 			}
 			$people[$pid] = $p;
 			$closed = $this->entryService->isPeriodClosed($this->entryService->company($p->getCompanyId()), $date);
-			foreach (EntryRules::validate($job, $date, $h, $note, $location, $tag, $today, $closed) as $err) {
+			foreach (EntryRules::validate($job, $date, $h, $note, $location, $tag, $today, $closed, $p->getCompanyId()) as $err) {
 				$errors[] = in_array($err, ['Hours must be more than 0 and at most 24.', 'Hours must be in quarter hours.', 'That pay period is closed.'], true)
 					? $p->getDisplayName() . ': ' . lcfirst($err) : $err;
 			}
@@ -170,8 +172,7 @@ class CrewService {
 		$sheet->setLunch(filter_var($data['lunch'] ?? true, FILTER_VALIDATE_BOOLEAN));
 		$sheet->setWeatherDelay(filter_var($data['weatherDelay'] ?? false, FILTER_VALIDATE_BOOLEAN));
 		$sheet->setEquipment(json_encode(self::cleanEquipment((array)($data['equipment'] ?? []))) ?: '[]');
-		$extra = trim((string)($data['extraNote'] ?? ''));
-		$sheet->setExtraNote($extra === '' ? null : mb_substr($extra, 0, 1000));
+		$sheet->setExtraNote(EntryRules::cleanText(is_string($data['extraNote'] ?? null) ? $data['extraNote'] : null, 1000));
 		$sheet->setEnteredBy($uid);
 		$sheet->setUpdatedAt($now);
 		if ($isNew) {
@@ -204,7 +205,7 @@ class CrewService {
 			$e->setUpdatedAt($now);
 			$this->entries->insert($e);
 		}
-		$this->log($sheet->getId(), $isNew ? 'create' : 'update', $uid);
+		$this->log($sheet->getId(), $isNew ? 'create' : 'update', $uid, $isNew ? null : (json_encode($before) ?: null));
 		return ['sheet' => $this->serialize($sheet), 'errors' => [], 'warnings' => $this->duplicates($sheet, $people)];
 	}
 
@@ -266,11 +267,14 @@ class CrewService {
 	public static function cleanEquipment(array $items): array {
 		$out = [];
 		foreach ($items as $it) {
-			$name = trim((string)($it['name'] ?? ''));
+			if (!is_array($it)) {
+				continue;
+			}
+			$name = (string)EntryRules::cleanText(is_string($it['name'] ?? null) ? $it['name'] : '', 80);
 			if ($name === '') {
 				continue;
 			}
-			$hours = isset($it['hours']) && $it['hours'] !== '' ? max(0.0, (float)$it['hours']) : null;
+			$hours = isset($it['hours']) && is_numeric($it['hours']) ? min(24.0, max(0.0, (float)$it['hours'])) : null;
 			$out[] = ['name' => mb_substr($name, 0, 80), 'kind' => ($it['kind'] ?? '') === 'rental' ? 'rental' : 'owned', 'hours' => $hours];
 		}
 		return array_slice($out, 0, 20);

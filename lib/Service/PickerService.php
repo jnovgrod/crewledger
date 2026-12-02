@@ -25,7 +25,8 @@ class PickerService {
 	public function forPerson(Person $person, string $today, string $query = ''): array {
 		$companyId = $person->getCompanyId();
 		$query = trim($query);
-		$map = fn (array $list) => array_values(array_map(fn (Job $j) => $j->jsonSerialize(), $list));
+		// Office-only fields (internal notes) are left out of what crews see.
+		$map = fn (array $list) => array_values(array_map(fn (Job $j) => array_diff_key($j->jsonSerialize(), ['notes' => true]), $list));
 
 		if ($query !== '') {
 			$open = $this->jobs->search($query, ['open'], 60);

@@ -17,6 +17,8 @@ class EntryRules {
 	/**
 	 * @return list<string> human-readable problems; empty when the entry is valid
 	 */
+	public const MAX_NOTE = 500;
+
 	public static function validate(
 		?Job $job,
 		string $workDate,
@@ -26,12 +28,13 @@ class EntryRules {
 		?string $tag,
 		string $today,
 		bool $periodClosed,
+		?int $employerId = null,
 	): array {
 		$errors = [];
 		if ($job === null) {
 			$errors[] = 'Pick a job.';
 		}
-		if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $workDate)) {
+		if (!self::isDate($workDate)) {
 			$errors[] = 'Date is not valid.';
 		} elseif ($workDate > $today) {
 			$errors[] = 'Time can’t be logged for a future day.';
@@ -43,6 +46,12 @@ class EntryRules {
 		}
 		if (trim($note) === '') {
 			$errors[] = 'Say what you worked on.';
+		} elseif (mb_strlen(trim($note)) > self::MAX_NOTE) {
+			$errors[] = 'Keep the note under ' . self::MAX_NOTE . ' characters.';
+		}
+		if ($job !== null && $employerId !== null && in_array($job->getKind(), ['overhead', 'timeoff'], true) && $job->getCompanyId() !== $employerId) {
+			// Cross-company work goes on the other company's jobs, but overhead, vacation and holiday stay with the employer.
+			$errors[] = 'Use your own company’s ' . ($job->getKind() === 'timeoff' ? 'vacation and holiday codes.' : 'overhead codes.');
 		}
 		if (!in_array($location, ['shop', 'site'], true)) {
 			$errors[] = 'Where must be shop or site.';
@@ -87,6 +96,44 @@ class EntryRules {
 	/**
 	 * Start (inclusive) of the pay period containing $date.
 	 */
+	/** Fallback anchor (a Monday) for a company with no pay-period start set. */
+	public const DEFAULT_ANCHOR = '2024-01-01';
+
+	/** Strict Y-m-d check: a real calendar date and nothing else. */
+	public static function isDate(string $s): bool {
+		$d = \DateTimeImmutable::createFromFormat('!Y-m-d', $s);
+		return $d !== false && $d->format('Y-m-d') === $s;
+	}
+
+	/** Pay period length for a company: 7 or 14 days. */
+	public static function companyDays(?Company $c): int {
+		$days = (int)($c?->getPayPeriodDays() ?? 7);
+		return in_array($days, [7, 14], true) ? $days : 7;
+	}
+
+	/** First day of the company's pay period that contains $date. */
+	public static function companyPeriodStart(string $date, ?Company $c): string {
+		$anchor = $c?->getPayPeriodAnchor();
+		if ($anchor === null || !self::isDate($anchor)) {
+			$anchor = self::DEFAULT_ANCHOR;
+		}
+		return self::periodStart($date, $anchor, self::companyDays($c));
+	}
+
+	/** True when $start is exactly the first day of one of the company's pay periods. */
+	public static function isPeriodStart(string $start, Company $c): bool {
+		return self::isDate($start) && self::companyPeriodStart($start, $c) === $start;
+	}
+
+	/** Remove control characters (they break exports) and trim. */
+	public static function cleanText(?string $s, int $max): ?string {
+		if ($s === null) {
+			return null;
+		}
+		$s = trim((string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $s));
+		return $s === '' ? null : mb_substr($s, 0, $max);
+	}
+
 	public static function periodStart(string $date, string $anchor, int $days): string {
 		$d = new \DateTimeImmutable($date);
 		$a = new \DateTimeImmutable($anchor);

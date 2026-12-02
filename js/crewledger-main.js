@@ -384,12 +384,14 @@
 		const jobMissing = state.tried && !job
 		const total = sum(state.entries)
 		const sentBack = (state.me.sentBack || []).filter((d) => d !== state.date)
+		const canEnter = state.me.person.entryMode === 'self' || state.me.person.isForeman
 		return [
 			sentBack.length ? h('div', { class: 'cl-note warn', style: 'margin-bottom:10px' },
 				'The office sent back time to fix on ',
 				sentBack.map((d, i) => [i ? ', ' : '', h('a', { class: 'cl-link', href: '#', onclick: async (ev) => { ev.preventDefault(); state.date = d; cancelEdit(); await loadDay(); render() } }, fmtDay(d))]),
 				'.') : null,
 			dateBar(loadDay),
+			...(canEnter ? [
 			h('div', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'Job'),
 				h('button', { class: 'cl-jobbtn' + (job ? ' picked' : ''), onclick: () => { state.pickerFor = 'self'; state.picker = true; state.sections = null; loadPicker(); render() } },
@@ -432,6 +434,7 @@
 			h('button', { class: 'cl-save', disabled: state.saving, onclick: save }, state.saving ? 'Saving…' : (state.editingId ? 'Save changes' : 'Save entry')),
 			state.editingId ? h('button', { class: 'cl-chip', style: 'width:100%;margin-top:8px', onclick: cancelEdit }, 'Cancel changes') : null,
 			state.flash && h('p', { class: 'cl-muted', style: 'text-align:center' }, state.flash),
+			] : [h('div', { class: 'cl-note info', style: 'margin-bottom:10px' }, 'Your time is entered by your foreman on the crew sheet. It shows here once it’s in.')]),
 			h('div', { class: 'cl-head', style: 'margin-top:18px' },
 				h('span', { class: 'cl-label' }, `Logged · ${total.toFixed(1)} h`)),
 			h('div', { class: 'cl-list' }, state.entries.length === 0
