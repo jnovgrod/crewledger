@@ -12,8 +12,8 @@
 
 - Phone time entry by each worker or by a foreman for a whole crew
 - Job, quote and overhead codes, with work location recorded on every hour
-- Approvals, pay-period close and payroll export
-- Works alongside Deck, Talk and Files]]></description>
+- Approvals, pay-period close and payroll spreadsheet export
+- Office page for companies, people and jobs]]></description>
 	<version>0.1.2</version>
 	<licence>agpl</licence>
 	<author mail="362876789+jnovgrod@users.noreply.github.com" homepage="https://github.com/jnovgrod">Jordan Novgrod</author>
@@ -23,6 +23,7 @@
 	<bugs>https://github.com/jnovgrod/crewledger/issues</bugs>
 	<repository type="git">https://github.com/jnovgrod/crewledger.git</repository>
 	<dependencies>
+		<php min-version="8.2"/>
 		<nextcloud min-version="32" max-version="36"/>
 	</dependencies>
 	<commands>
