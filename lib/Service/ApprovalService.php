@@ -39,6 +39,7 @@ class ApprovalService {
 		private AuditMapper $audit,
 		private EntryService $entryService,
 		private CrewService $crew,
+		private TalkService $talk,
 		private IRootFolder $root,
 		private ITimeFactory $time,
 		private ?string $userId,
@@ -322,7 +323,8 @@ class ApprovalService {
 			return 0;
 		}
 		$job->setStatus('open');
-		$this->jobs->update($job);
+		$job = $this->jobs->update($job);
+		$this->talk->jobChanged($job);
 		$n = 0;
 		foreach ($this->entries->findWhere(['job_id' => $jobId, 'status' => 'pending_reopen']) as $e) {
 			$e->setStatus('submitted');

@@ -20,6 +20,12 @@ use OCP\AppFramework\Db\Entity;
  * @method void setPayPeriodDays(?int $payPeriodDays)
  * @method ?string getPayPeriodAnchor()
  * @method void setPayPeriodAnchor(?string $payPeriodAnchor)
+ * @method ?string getCrewGroup()
+ * @method void setCrewGroup(?string $crewGroup)
+ * @method ?string getJobsFolder()
+ * @method void setJobsFolder(?string $jobsFolder)
+ * @method ?bool getTalkAuto()
+ * @method void setTalkAuto(?bool $talkAuto)
  */
 class Company extends Entity implements JsonSerializable {
 	protected $code = null;
@@ -28,6 +34,9 @@ class Company extends Entity implements JsonSerializable {
 	protected $shopState = null;
 	protected $payPeriodDays = null;
 	protected $payPeriodAnchor = null;
+	protected $crewGroup = null;
+	protected $jobsFolder = null;
+	protected $talkAuto = null;
 
 	public function __construct() {
 		$this->addType('code', 'string');
@@ -36,6 +45,9 @@ class Company extends Entity implements JsonSerializable {
 		$this->addType('shopState', 'string');
 		$this->addType('payPeriodDays', 'integer');
 		$this->addType('payPeriodAnchor', 'string');
+		$this->addType('crewGroup', 'string');
+		$this->addType('jobsFolder', 'string');
+		$this->addType('talkAuto', 'boolean');
 	}
 
 	public function jsonSerialize(): array {
@@ -47,6 +59,9 @@ class Company extends Entity implements JsonSerializable {
 			'shopState' => $this->shopState,
 			'payPeriodDays' => $this->payPeriodDays,
 			'payPeriodAnchor' => $this->payPeriodAnchor,
+			'crewGroup' => $this->crewGroup,
+			'jobsFolder' => $this->jobsFolder,
+			'talkAuto' => $this->talkAuto,
 		];
 	}
 }

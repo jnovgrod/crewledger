@@ -64,6 +64,9 @@
 			['shopState', 'Shop state', 'text', 'Two letters'],
 			['payPeriodDays', 'Pay period', 'select', [[7, 'Weekly'], [14, 'Every 2 weeks']]],
 			['payPeriodAnchor', 'First day of any pay period', 'date', 'Any past period start; the rest follow from it'],
+			['jobsFolder', 'Job folders location (in your Files)', 'text', 'e.g. LT Engineering/Jobs. Each job gets a folder here with a “Crew” folder shared into its chat.'],
+			['crewGroup', 'Crew group', 'text', 'Nextcloud group kept in step with this company’s people; everyone in it joins each job chat. Leave empty for the default.'],
+			['talkAuto', 'Make a Talk chat for each new job automatically', 'check'],
 		],
 	}
 
@@ -301,12 +304,51 @@
 			type !== 'select' && extra ? h('span', { class: 'clo-hint' }, extra) : null)
 	}
 
+	const chatUrl = (token) => OC.generateUrl('/call/' + token)
+
+	async function jobChat(mode, token) {
+		state.saving = true
+		state.errors = []
+		render()
+		const r = await api('POST', '/office-job-chat', { jobId: state.draft.id, mode, token: token || '' })
+		state.saving = false
+		if (!r.ok) {
+			state.errors = (r.data && (r.data.errors || [r.data.message])) || ['Talk didn’t answer.']
+		} else {
+			const i = state.data.jobs.findIndex((x) => x.id === r.data.id)
+			if (i >= 0) state.data.jobs[i] = r.data
+			Object.assign(state.draft, { talkToken: r.data.talkToken, folderPath: r.data.folderPath })
+			state.flash = mode === 'unlink' ? 'Chat unlinked' : 'Job chat ready'
+			setTimeout(() => { state.flash = ''; render() }, 2500)
+		}
+		render()
+	}
+
+	function chatSection() {
+		const d = state.draft
+		if (state.editing !== 'job' || !d.id || !state.data.talk) return null
+		return h('div', { class: 'clo-chat' },
+			h('h4', {}, 'Job chat'),
+			d.talkToken
+				? [h('p', {}, h('a', { class: 'clo-back', href: chatUrl(d.talkToken), target: '_blank', rel: 'noopener' }, 'Open the Talk chat ↗')),
+					d.folderPath ? h('p', { class: 'clo-hint' }, 'Files: ', h('a', { class: 'clo-back', href: OC.generateUrl('/apps/files/?dir=/' + encodeURIComponent(d.folderPath).replace(/%2F/g, '/')), target: '_blank', rel: 'noopener' }, d.folderPath)) : null,
+					h('div', { class: 'clo-actions' },
+						h('button', { disabled: state.saving, onclick: () => jobChat('create') }, 'Fix members and folder'),
+						h('button', { disabled: state.saving, onclick: () => jobChat('unlink') }, 'Unlink'))]
+				: [h('p', { class: 'clo-hint' }, 'No chat yet. Make one, or link a chat you already have (paste its link).'),
+					h('div', { class: 'clo-actions' },
+						h('button', { class: 'primary', disabled: state.saving, onclick: () => jobChat('create') }, 'Make job chat'),
+						h('input', { id: 'clo-link', type: 'text', placeholder: 'Paste chat link', style: 'flex:1;margin:0' }),
+						h('button', { disabled: state.saving, onclick: () => jobChat('link', document.getElementById('clo-link').value) }, 'Link'))])
+	}
+
 	function panel() {
 		if (!state.editing) return null
 		const title = { job: 'job', person: 'person', company: 'company' }[state.editing]
 		return h('aside', { class: 'clo-panel', 'aria-label': 'Edit ' + title },
 			h('h3', {}, (state.draft.id ? 'Edit ' : 'New ') + title),
 			FORMS[state.editing]().map(field),
+			chatSection(),
 			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
 			h('div', { class: 'clo-actions' },
 				h('button', { class: 'primary', disabled: state.saving, onclick: save }, state.saving ? 'Saving…' : 'Save'),
@@ -340,6 +382,17 @@
 					[['open', 'Open'], ['done', 'Closed, won or lost'], ['all', 'All']].map(([v, l]) => h('option', { value: v, selected: f.status === v }, l))),
 				h('input', { type: 'search', placeholder: 'Search number, customer, part', value: f.q, 'aria-label': 'Search jobs', oninput: (e) => { f.q = e.target.value; render() } }),
 				h('span', { class: 'clo-count' }, `${rows.length} shown`),
+				state.data.talk && f.company ? h('button', {
+					disabled: state.saving,
+					onclick: async () => {
+						state.saving = true
+						render()
+						const r = await api('POST', '/office-chat-sync', { companyId: Number(f.company) })
+						state.saving = false
+						state.flash = r.ok ? `Made ${r.data.created} job chats${r.data.errors.length ? '; ' + r.data.errors.length + ' failed' : ''}` : 'Talk didn’t answer.'
+						await load()
+					},
+				}, 'Make chats for open jobs') : null,
 				h('button', { class: 'primary', onclick: () => edit('job') }, '+ New job')),
 			table([
 				['Co', (j) => companyName(j.companyId)],
@@ -350,6 +403,7 @@
 				['Site', (j) => j.siteState ? `${j.sitePlace}, ${j.siteState}` : ''],
 				['PW', (j) => yesNo(j.prevailing)],
 				['Status', (j) => j.status],
+				['Chat', (j) => (j.talkToken ? h('a', { class: 'clo-back', href: chatUrl(j.talkToken), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : '')],
 			], rows, (j) => edit('job', j), state.editing === 'job' && state.draft.id),
 		]
 	}

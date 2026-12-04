@@ -55,3 +55,5 @@
 .clo-closebar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;margin-bottom:14px;border-radius:var(--border-radius-large);background:var(--color-background-hover)}
 .clo-closebar.closed{background:var(--color-primary-element-light)}
 .clo-root button.clo-danger{background:var(--color-error);color:#fff;border-color:var(--color-error)}
+.clo-chat{border-top:1px solid var(--color-border);margin-top:12px;padding-top:10px}
+.clo-chat h4{margin:0 0 6px;font-size:15px}

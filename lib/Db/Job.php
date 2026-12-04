@@ -34,6 +34,10 @@ use OCP\AppFramework\Db\Entity;
  * @method void setPrevailing(?bool $prevailing)
  * @method ?string getNotes()
  * @method void setNotes(?string $notes)
+ * @method ?string getTalkToken()
+ * @method void setTalkToken(?string $talkToken)
+ * @method ?string getFolderPath()
+ * @method void setFolderPath(?string $folderPath)
  */
 class Job extends Entity implements JsonSerializable {
 	protected $companyId = null;
@@ -49,6 +53,8 @@ class Job extends Entity implements JsonSerializable {
 	protected $wonJobId = null;
 	protected $prevailing = null;
 	protected $notes = null;
+	protected $talkToken = null;
+	protected $folderPath = null;
 
 	public function __construct() {
 		$this->addType('companyId', 'integer');
@@ -64,6 +70,8 @@ class Job extends Entity implements JsonSerializable {
 		$this->addType('wonJobId', 'integer');
 		$this->addType('prevailing', 'boolean');
 		$this->addType('notes', 'string');
+		$this->addType('talkToken', 'string');
+		$this->addType('folderPath', 'string');
 	}
 
 	public function jsonSerialize(): array {
@@ -82,6 +90,8 @@ class Job extends Entity implements JsonSerializable {
 			'wonJobId' => $this->wonJobId,
 			'prevailing' => $this->prevailing,
 			'notes' => $this->notes,
+			'talkToken' => $this->talkToken,
+			'folderPath' => $this->folderPath,
 		];
 	}
 }

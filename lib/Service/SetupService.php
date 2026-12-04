@@ -26,6 +26,7 @@ class SetupService {
 		'company' => [
 			'code' => 's', 'name' => 's', 'shopPlace' => 's', 'shopState' => 's',
 			'payPeriodDays' => 'i', 'payPeriodAnchor' => 's',
+			'crewGroup' => 's', 'jobsFolder' => 's', 'talkAuto' => 'b',
 		],
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
@@ -40,7 +41,7 @@ class SetupService {
 
 	/** Longest text each field may hold (matches the database columns). */
 	private const MAX = [
-		'company' => ['code' => 16, 'name' => 128, 'shopPlace' => 128, 'shopState' => 2, 'payPeriodAnchor' => 10],
+		'company' => ['code' => 16, 'name' => 128, 'shopPlace' => 128, 'shopState' => 2, 'payPeriodAnchor' => 10, 'crewGroup' => 64, 'jobsFolder' => 255],
 		'person' => ['uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8],
 		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000],
 	];
@@ -60,6 +61,7 @@ class SetupService {
 		private IUserManager $users,
 		private IGroupManager $groups,
 		private ITimeFactory $time,
+		private TalkService $talk,
 	) {
 	}
 
@@ -131,7 +133,46 @@ class SetupService {
 		}
 		$entity = $id === null ? $mapper->insert($entity) : $mapper->update($entity);
 		$this->log($kind, $entity->getId(), $id === null ? 'create' : 'update', $byUid, $before);
-		return ['row' => $entity->jsonSerialize(), 'errors' => []];
+		$notes = $this->afterSave($kind, $entity, $before, $byUid);
+		return ['row' => $entity->jsonSerialize(), 'errors' => [], 'notes' => $notes];
+	}
+
+	/**
+	 * Keep Talk in step: crew groups follow the People list, and jobs get or update their conversation.
+	 *
+	 * @param array<string, mixed>|null $before
+	 * @return list<string>
+	 */
+	private function afterSave(string $kind, Entity $e, ?array $before, string $byUid): array {
+		if (!$this->talk->available()) {
+			return [];
+		}
+		$notes = [];
+		try {
+			if ($e instanceof Company) {
+				$this->talk->syncCrewGroup($e);
+			} elseif ($e instanceof Person) {
+				foreach (array_unique(array_filter([$e->getCompanyId(), $before['companyId'] ?? null])) as $cid) {
+					$c = $this->companies->getById((int)$cid);
+					if ($c !== null) {
+						$this->talk->syncCrewGroup($c);
+					}
+				}
+			} elseif ($e instanceof Job) {
+				$company = $this->companies->getById((int)$e->getCompanyId());
+				$wantsRoom = $company !== null && $company->getTalkAuto() && $e->getTalkToken() === null
+					&& $e->getStatus() === 'open' && in_array($e->getKind(), ['job', 'standing'], true) && $byUid !== 'occ';
+				if ($wantsRoom) {
+					$r = $this->talk->ensureJobRoom($e, $byUid);
+					$notes = $r['errors'];
+				} else {
+					$this->talk->jobChanged($e);
+				}
+			}
+		} catch (\Throwable $ex) {
+			$notes[] = 'Talk: ' . $ex->getMessage();
+		}
+		return $notes;
 	}
 
 	private function defaults(string $kind, Entity $e): void {
@@ -149,6 +190,7 @@ class SetupService {
 			$e->setPrevailing(false);
 		} elseif ($e instanceof Company) {
 			$e->setPayPeriodDays(7);
+			$e->setTalkAuto(false);
 		}
 	}
 
@@ -206,6 +248,12 @@ class SetupService {
 			}
 		}
 		if ($e instanceof Company) {
+			if ($e->getCrewGroup() !== null && !preg_match('/^[A-Za-z0-9 ._@-]{1,64}$/', $e->getCrewGroup())) {
+				$errors[] = 'The crew group name can only use letters, numbers, spaces and . _ @ -';
+			}
+			if ($e->getJobsFolder() !== null && (str_contains($e->getJobsFolder(), '..') || preg_match('#[\\\\:*?"<>|]#', $e->getJobsFolder()))) {
+				$errors[] = 'The job folder location can’t contain .. or \\ : * ? " < > |';
+			}
 			if (!$e->getCode() || !$e->getName()) {
 				$errors[] = 'A company needs a short code and a name.';
 			} elseif (!preg_match('/^[A-Z0-9_-]{1,16}$/', $e->getCode())) {

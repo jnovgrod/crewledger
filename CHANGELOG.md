@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 – unreleased
+- Talk chats for jobs: one chat per job with the company's crew group in it, a "<job> - Crew" folder shared into it, read-only once the job is closed
+- Companies: job folders location, crew group, and an option to make a chat for each new job automatically
+- Office: make, link or unlink a job's chat; make chats for all open jobs; chat column on the Jobs list
+- Phone: "Open job chat" link on the picked job
+- tools/teams2talk.py: move Microsoft Teams channels into Talk and CrewLedger job chats
+
 ## 0.1.2 – 2026-12-02
 - Phone time entry with job picker, shop or job-site location, day and week views
 - Edit your own entries until approved; sent-back time shows the office's note

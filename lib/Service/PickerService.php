@@ -26,7 +26,7 @@ class PickerService {
 		$companyId = $person->getCompanyId();
 		$query = trim($query);
 		// Office-only fields (internal notes) are left out of what crews see.
-		$map = fn (array $list) => array_values(array_map(fn (Job $j) => array_diff_key($j->jsonSerialize(), ['notes' => true]), $list));
+		$map = fn (array $list) => array_values(array_map(fn (Job $j) => array_diff_key($j->jsonSerialize(), ['notes' => true, 'folderPath' => true]), $list));
 
 		if ($query !== '') {
 			$open = $this->jobs->search($query, ['open'], 60);
