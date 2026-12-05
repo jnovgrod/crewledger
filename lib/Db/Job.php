@@ -38,6 +38,14 @@ use OCP\AppFramework\Db\Entity;
  * @method void setTalkToken(?string $talkToken)
  * @method ?string getFolderPath()
  * @method void setFolderPath(?string $folderPath)
+ * @method ?string getDueDate()
+ * @method void setDueDate(?string $dueDate)
+ * @method ?int getEstimatorId()
+ * @method void setEstimatorId(?int $estimatorId)
+ * @method ?string getWorkType()
+ * @method void setWorkType(?string $workType)
+ * @method ?int getCreatedAt()
+ * @method void setCreatedAt(?int $createdAt)
  */
 class Job extends Entity implements JsonSerializable {
 	protected $companyId = null;
@@ -55,6 +63,10 @@ class Job extends Entity implements JsonSerializable {
 	protected $notes = null;
 	protected $talkToken = null;
 	protected $folderPath = null;
+	protected $dueDate = null;
+	protected $estimatorId = null;
+	protected $workType = null;
+	protected $createdAt = null;
 
 	public function __construct() {
 		$this->addType('companyId', 'integer');
@@ -72,6 +84,10 @@ class Job extends Entity implements JsonSerializable {
 		$this->addType('notes', 'string');
 		$this->addType('talkToken', 'string');
 		$this->addType('folderPath', 'string');
+		$this->addType('dueDate', 'string');
+		$this->addType('estimatorId', 'integer');
+		$this->addType('workType', 'string');
+		$this->addType('createdAt', 'integer');
 	}
 
 	public function jsonSerialize(): array {
@@ -92,6 +108,10 @@ class Job extends Entity implements JsonSerializable {
 			'notes' => $this->notes,
 			'talkToken' => $this->talkToken,
 			'folderPath' => $this->folderPath,
+			'dueDate' => $this->dueDate,
+			'estimatorId' => $this->estimatorId,
+			'workType' => $this->workType,
+			'createdAt' => $this->createdAt,
 		];
 	}
 }

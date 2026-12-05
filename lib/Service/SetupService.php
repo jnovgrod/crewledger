@@ -27,6 +27,7 @@ class SetupService {
 			'code' => 's', 'name' => 's', 'shopPlace' => 's', 'shopState' => 's',
 			'payPeriodDays' => 'i', 'payPeriodAnchor' => 's',
 			'crewGroup' => 's', 'jobsFolder' => 's', 'talkAuto' => 'b',
+			'quotePrefix' => 's', 'quotesFolder' => 's', 'estimateTemplate' => 's', 'quoteSubfolders' => 's',
 		],
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
@@ -36,14 +37,16 @@ class SetupService {
 		'job' => [
 			'companyId' => 'i', 'number' => 's', 'kind' => 's', 'status' => 's', 'customer' => 's', 'description' => 's',
 			'sitePlace' => 's', 'siteState' => 's', 'salesRef' => 's', 'pinned' => 'b', 'prevailing' => 'b', 'notes' => 's',
+			'dueDate' => 's', 'estimatorId' => 'i', 'workType' => 's',
 		],
 	];
 
 	/** Longest text each field may hold (matches the database columns). */
 	private const MAX = [
-		'company' => ['code' => 16, 'name' => 128, 'shopPlace' => 128, 'shopState' => 2, 'payPeriodAnchor' => 10, 'crewGroup' => 64, 'jobsFolder' => 255],
+		'company' => ['code' => 16, 'name' => 128, 'shopPlace' => 128, 'shopState' => 2, 'payPeriodAnchor' => 10, 'crewGroup' => 64, 'jobsFolder' => 255,
+			'quotePrefix' => 4, 'quotesFolder' => 255, 'estimateTemplate' => 512, 'quoteSubfolders' => 255],
 		'person' => ['uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8],
-		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000],
+		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16],
 	];
 
 	private const ENUMS = [
@@ -51,6 +54,7 @@ class SetupService {
 		'person.payType' => ['hourly', 'salary', ''],
 		'job.kind' => ['job', 'standing', 'quote', 'overhead', 'timeoff'],
 		'job.status' => ['open', 'closed', 'won', 'lost'],
+		'job.workType' => ['fab', 'mach', 'mix', 'field'],
 	];
 
 	public function __construct(
@@ -138,6 +142,27 @@ class SetupService {
 	}
 
 	/**
+	 * Check a new row without saving it.
+	 *
+	 * @param array<string, mixed> $data
+	 * @return list<string> errors
+	 */
+	public function validate(string $kind, array $data): array {
+		$entity = match ($kind) {
+			'company' => new Company(),
+			'person' => new Person(),
+			'job' => new Job(),
+			default => null,
+		};
+		if ($entity === null) {
+			return ['Unknown record type.'];
+		}
+		$this->defaults($kind, $entity);
+		$this->apply($kind, $entity, $data);
+		return $this->check($kind, $entity);
+	}
+
+	/**
 	 * Keep Talk in step: crew groups follow the People list, and jobs get or update their conversation.
 	 *
 	 * @param array<string, mixed>|null $before
@@ -188,6 +213,7 @@ class SetupService {
 			$e->setStatus('open');
 			$e->setPinned(false);
 			$e->setPrevailing(false);
+			$e->setCreatedAt($this->time->getTime());
 		} elseif ($e instanceof Company) {
 			$e->setPayPeriodDays(7);
 			$e->setTalkAuto(false);
@@ -226,6 +252,9 @@ class SetupService {
 		if ($e instanceof Company && $e->getCode() !== null) {
 			$e->setCode(strtoupper($e->getCode()));
 		}
+		if ($e instanceof Company && $e->getQuotePrefix() !== null) {
+			$e->setQuotePrefix(strtoupper($e->getQuotePrefix()));
+		}
 	}
 
 	/** @return list<string> */
@@ -253,6 +282,18 @@ class SetupService {
 			}
 			if ($e->getJobsFolder() !== null && (str_contains($e->getJobsFolder(), '..') || preg_match('#[\\\\:*?"<>|]#', $e->getJobsFolder()))) {
 				$errors[] = 'The job folder location can’t contain .. or \\ : * ? " < > |';
+			}
+			foreach (['quotesFolder' => 'quotes folder', 'estimateTemplate' => 'estimate template'] as $f => $label) {
+				$v = $e->{'get' . ucfirst($f)}();
+				if ($v !== null && !QuoteService::safePath($v)) {
+					$errors[] = "The {$label} location can’t contain .. or \\ : * ? \" < > |";
+				}
+			}
+			if ($e->getQuoteSubfolders() !== null && QuoteService::subfolderNames($e->getQuoteSubfolders()) === null) {
+				$errors[] = 'Quote subfolders are names separated by commas, without / \\ : * ? " < > |';
+			}
+			if ($e->getQuotePrefix() !== null && !preg_match('/^[A-Z]{1,4}$/', $e->getQuotePrefix())) {
+				$errors[] = 'The quote letter must be 1 to 4 letters, e.g. L.';
 			}
 			if (!$e->getCode() || !$e->getName()) {
 				$errors[] = 'A company needs a short code and a name.';
@@ -308,6 +349,12 @@ class SetupService {
 			}
 			if ($e->getSiteState() !== null && !preg_match('/^[A-Z]{2}$/', $e->getSiteState())) {
 				$errors[] = 'Job site state must be two letters, e.g. VA.';
+			}
+			if ($e->getDueDate() !== null && !EntryRules::isDate($e->getDueDate())) {
+				$errors[] = 'Due date must be a date.';
+			}
+			if ($e->getEstimatorId() !== null && $this->people->getById($e->getEstimatorId()) === null) {
+				$errors[] = 'Pick the estimator from the People list.';
 			}
 			if (($e->getSitePlace() === null) !== ($e->getSiteState() === null)) {
 				$errors[] = 'Give the job site both a town and a state, or leave both empty.';

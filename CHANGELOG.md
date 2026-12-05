@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 – unreleased
+- Quotes tab on the office page: add a quote with company and customer (description, due date, quoted by, type of work, job site and sales rep's number optional)
+- Quote numbers handed out by the app, one counter per company per year (L26-0412); the office can set where a year's numbering continues
+- Each new quote gets a folder in the company's quotes folder, filed by year, with optional subfolders and a copy of the estimate template
+- The estimate copy gets the quote number, company, customer, dates and estimator written into named cells
+- Companies: quote letter, quotes folder, estimate template and quote subfolders
+- Jobs tab no longer lists quotes
+
 ## 0.2.0 – unreleased
 - Talk chats for jobs: one chat per job with the company's crew group in it, a "<job> - Crew" folder shared into it, read-only once the job is closed
 - Companies: job folders location, crew group, and an option to make a chat for each new job automatically

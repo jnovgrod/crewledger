@@ -12,11 +12,14 @@
 	const KIND_LABEL = { job: 'Job', standing: 'Standing job', quote: 'Quote', overhead: 'Overhead', timeoff: 'Time off' }
 	const ENTRY_LABEL = { self: 'Enters own time', crew: 'Foreman sheet', none: 'Crew only, no login' }
 	const yesNo = (v) => (v ? 'Yes' : '')
+	const WORK_LABEL = { fab: 'Fabrication', mach: 'Machining', mix: 'Fab and machining', field: 'Field' }
+	const QUOTE_STATUS = { open: 'Open', won: 'Won', lost: 'Lost' }
 
 	const state = {
 		appr: { companyId: null, periods: [], start: null, review: null, busy: false, msg: '', err: '', backId: null, backNote: '', confirm: null, reason: '' },
 		tab: 'approve', data: null, error: '', editing: null, draft: null, errors: [], saving: false, flash: '',
 		filter: { company: '', status: 'open', q: '' }, file: null, fileName: '', result: null,
+		qfilter: { company: '', status: 'open', q: '' }, notes: [], counterEdit: null, counterValue: '',
 	}
 
 	const companyName = (id) => {
@@ -24,6 +27,15 @@
 		return c ? c.code : '—'
 	}
 	const companyOptions = () => state.data.companies.map((c) => [c.id, `${c.code} · ${c.name}`])
+	const personName = (id) => {
+		const p = state.data.people.find((x) => x.id === Number(id))
+		return p ? p.displayName : ''
+	}
+	const estimatorOptions = () => [['', '—']].concat(state.data.people
+		.filter((p) => p.active || p.id === Number(state.draft && state.draft.estimatorId))
+		.map((p) => [p.id, p.displayName]))
+	const fmtDay = (iso) => (iso ? new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '')
+	const filesUrl = (path) => OC.generateUrl('/apps/files/?dir=/' + encodeURIComponent(path).replace(/%2F/g, '/'))
 
 	// Form definitions: [field, label, type, options|hint]
 	const FORMS = {
@@ -41,6 +53,20 @@
 			['pinned', 'Pin to top of job picker', 'check'],
 			['notes', 'Notes', 'textarea'],
 		],
+		quote: () => [
+			['companyId', 'Company', 'select', companyOptions()],
+			['customer', 'Customer', 'text'],
+			['description', 'Description or part', 'text', 'Part number, scope or building'],
+			['dueDate', 'Due', 'date'],
+			['estimatorId', 'Quoted by', 'select', estimatorOptions()],
+			['workType', 'Type of work', 'select', [['', '—']].concat(Object.entries(WORK_LABEL))],
+			['sitePlace', 'Job site town', 'text', 'Leave empty for shop work'],
+			['siteState', 'Job site state', 'text', 'Two letters, e.g. VA'],
+			['salesRef', 'Sales rep’s number', 'text', 'If a sales rep brought it in'],
+			['notes', 'Notes', 'textarea'],
+		].concat(state.draft && state.draft.id ? [
+			['status', 'Status', 'select', state.draft.status === 'won' ? [['won', 'Won']] : [['open', 'Open'], ['lost', 'Lost (or no response)']]],
+		] : []),
 		person: () => [
 			['firstName', 'First name', 'text'],
 			['lastName', 'Last name', 'text'],
@@ -67,6 +93,10 @@
 			['jobsFolder', 'Job folders location (in your Files)', 'text', 'e.g. LT Engineering/Jobs. Each job gets a folder here with a “Crew” folder shared into its chat.'],
 			['crewGroup', 'Crew group', 'text', 'Nextcloud group kept in step with this company’s people; everyone in it joins each job chat. Leave empty for the default.'],
 			['talkAuto', 'Make a Talk chat for each new job automatically', 'check'],
+			['quotePrefix', 'Quote letter', 'text', 'Quote numbers look like L26-0412. Leave empty to use the first letter of the short code.'],
+			['quotesFolder', 'Quotes folder (in your Files)', 'text', 'e.g. Estimating/Quotes. Each quote gets a folder under its year here.'],
+			['estimateTemplate', 'Estimate template (in your Files)', 'text', 'e.g. Estimating/Quoting Tools/Estimate_Template.ods. Copied into each new quote folder.'],
+			['quoteSubfolders', 'Subfolders in each quote folder', 'text', 'Optional, separated by commas, e.g. Drawings, Pictures'],
 		],
 	}
 
@@ -84,12 +114,14 @@
 	function edit(kind, row) {
 		state.editing = kind
 		state.errors = []
+		state.notes = []
 		if (row) {
 			state.draft = { ...row }
 		} else {
 			const firstCo = state.data.companies[0] ? state.data.companies[0].id : null
 			state.draft = {
 				job: { companyId: firstCo, kind: 'job', status: 'open', pinned: false, prevailing: false },
+				quote: { companyId: state.qfilter.company ? Number(state.qfilter.company) : firstCo, estimatorId: '', workType: '' },
 				person: { companyId: firstCo, entryMode: 'self', onPayroll: true, active: true, uid: '' },
 				company: { payPeriodDays: 7 },
 			}[kind]
@@ -102,18 +134,34 @@
 	async function save() {
 		state.saving = true
 		render()
-		const r = await api('POST', '/office/' + state.editing, { data: state.draft })
+		const kind = state.editing
+		const newQuote = kind === 'quote' && !state.draft.id
+		const r = newQuote
+			? await api('POST', '/office-quote', { data: state.draft })
+			: await api('POST', '/office/' + (kind === 'quote' ? 'job' : kind), { data: state.draft })
 		state.saving = false
 		if (!r.ok) {
 			state.errors = (r.data && (r.data.errors || [r.data.message])) || ['Could not save.']
 			render()
 			return
 		}
-		const list = { job: 'jobs', person: 'people', company: 'companies' }[state.editing]
-		const i = state.data[list].findIndex((x) => x.id === r.data.id)
-		if (i >= 0) state.data[list][i] = r.data
-		else state.data[list].push(r.data)
-		state.flash = 'Saved ' + (r.data.number || r.data.displayName || r.data.code)
+		const row = newQuote ? r.data.row : r.data
+		const list = { job: 'jobs', quote: 'jobs', person: 'people', company: 'companies' }[kind]
+		const i = state.data[list].findIndex((x) => x.id === row.id)
+		if (i >= 0) state.data[list][i] = row
+		else state.data[list].push(row)
+		if (r.data.quoteNext) state.data.quoteNext = r.data.quoteNext
+		if (newQuote) {
+			// Keep the new quote open so its number and any folder notes are seen.
+			state.flash = 'Added quote ' + row.number
+			state.draft = { ...row, estimatorId: row.estimatorId ?? '', workType: row.workType ?? '' }
+			state.notes = r.data.notes || []
+			render()
+			setTimeout(() => { state.flash = ''; render() }, 4000)
+			return
+		}
+		if (kind === 'company') refreshNext()
+		state.flash = 'Saved ' + (row.number || row.displayName || row.code)
 		state.editing = null
 		render()
 		setTimeout(() => { state.flash = ''; render() }, 2500)
@@ -292,7 +340,7 @@
 		}
 		let input
 		if (type === 'select') {
-			input = h('select', { id, onchange: (e) => set(e.target.value) },
+			input = h('select', { id, onchange: (e) => { set(e.target.value); render() } },
 				extra.map(([val, text]) => h('option', { value: String(val), selected: String(v ?? '') === String(val) }, text)))
 		} else if (type === 'textarea') {
 			input = h('textarea', { id, rows: 3, oninput: (e) => set(e.target.value) }, v || '')
@@ -342,12 +390,59 @@
 						h('button', { disabled: state.saving, onclick: () => jobChat('link', document.getElementById('clo-link').value) }, 'Link'))])
 	}
 
+	async function refreshNext() {
+		const r = await api('GET', '/office/setup')
+		if (r.ok) {
+			state.data.quoteNext = r.data.quoteNext
+			render()
+		}
+	}
+
+	async function quoteFolder() {
+		state.saving = true
+		state.errors = []
+		render()
+		const r = await api('POST', '/office-quote-folder', { jobId: state.draft.id })
+		state.saving = false
+		if (!r.ok) {
+			state.errors = (r.data && (r.data.errors || [r.data.message])) || ['Could not make the folder.']
+		} else {
+			const i = state.data.jobs.findIndex((x) => x.id === r.data.row.id)
+			if (i >= 0) state.data.jobs[i] = r.data.row
+			state.draft.folderPath = r.data.row.folderPath
+			state.notes = r.data.notes || []
+			state.flash = 'Folder ready'
+			setTimeout(() => { state.flash = ''; render() }, 2500)
+		}
+		render()
+	}
+
+	function quoteSection() {
+		const d = state.draft
+		if (state.editing !== 'quote') return null
+		if (!d.id) {
+			const next = state.data.quoteNext && state.data.quoteNext[d.companyId]
+			return h('p', { class: 'clo-hint' }, next ? `Gets the next number, ${next}, and a folder with a copy of the estimate template.` : '')
+		}
+		return h('div', { class: 'clo-chat' },
+			h('h4', {}, 'Quote folder'),
+			d.folderPath
+				? h('p', {}, h('a', { class: 'clo-back', href: filesUrl(d.folderPath), target: '_blank', rel: 'noopener' }, d.folderPath + ' ↗'))
+				: h('p', { class: 'clo-hint' }, 'No folder yet.'),
+			h('div', { class: 'clo-actions' },
+				h('button', { disabled: state.saving, onclick: quoteFolder }, d.folderPath ? 'Add anything missing (estimate, subfolders)' : 'Make folder')),
+			h('p', { class: 'clo-hint' }, 'Changing the customer or description later doesn’t rename the folder.'))
+	}
+
 	function panel() {
 		if (!state.editing) return null
-		const title = { job: 'job', person: 'person', company: 'company' }[state.editing]
+		const title = { job: 'job', quote: 'quote', person: 'person', company: 'company' }[state.editing]
 		return h('aside', { class: 'clo-panel', 'aria-label': 'Edit ' + title },
-			h('h3', {}, (state.draft.id ? 'Edit ' : 'New ') + title),
+			h('h3', {}, state.editing === 'quote' && state.draft.id ? 'Quote ' + state.draft.number : (state.draft.id ? 'Edit ' : 'New ') + title),
+			state.notes.length ? h('div', { class: 'clo-note', role: 'status' }, state.notes.map((n) => h('div', {}, n))) : null,
+			state.editing === 'quote' && state.draft.id ? quoteSection() : null,
 			FORMS[state.editing]().map(field),
+			state.editing === 'quote' && !state.draft.id ? quoteSection() : null,
 			chatSection(),
 			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
 			h('div', { class: 'clo-actions' },
@@ -369,8 +464,8 @@
 	function viewJobs() {
 		const f = state.filter
 		const q = f.q.trim().toLowerCase()
-		const rows = state.data.jobs.filter((j) =>
-			(!f.company || String(j.companyId) === f.company)
+		const rows = state.data.jobs.filter((j) => j.kind !== 'quote'
+			&& (!f.company || String(j.companyId) === f.company)
 			&& (f.status === 'all' || (f.status === 'open' ? j.status === 'open' : j.status !== 'open'))
 			&& (!q || [j.number, j.customer, j.description].some((s) => s && s.toLowerCase().includes(q))))
 		return [
@@ -405,6 +500,70 @@
 				['Status', (j) => j.status],
 				['Chat', (j) => (j.talkToken ? h('a', { class: 'clo-back', href: chatUrl(j.talkToken), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : '')],
 			], rows, (j) => edit('job', j), state.editing === 'job' && state.draft.id),
+		]
+	}
+
+	function nextNumbers() {
+		return h('div', { class: 'clo-next' }, state.data.companies.map((c) => {
+			const next = state.data.quoteNext && state.data.quoteNext[c.id]
+			if (state.counterEdit === c.id) {
+				return h('span', { class: 'clo-next-item' }, `${c.code} next quote number: `,
+					h('input', { id: 'clo-counter', type: 'number', min: 1, style: 'width:7em;margin:0', value: state.counterValue, oninput: (e) => { state.counterValue = e.target.value } }),
+					h('button', { class: 'primary', disabled: state.saving, onclick: async () => {
+						state.saving = true
+						const r = await api('POST', '/office-quote-counter', { companyId: c.id, next: Number(state.counterValue) })
+						state.saving = false
+						if (r.ok) {
+							state.data.quoteNext = r.data.quoteNext
+							state.counterEdit = null
+							state.error = ''
+						} else {
+							state.error = (r.data && ((r.data.errors && r.data.errors.join(' ')) || r.data.message)) || 'Could not change it.'
+						}
+						render()
+					} }, 'Set'),
+					h('button', { onclick: () => { state.counterEdit = null; state.error = ''; render() } }, 'Cancel'))
+			}
+			return h('span', { class: 'clo-next-item' }, `${c.code} next: `, h('strong', {}, next || '—'), ' ',
+				h('button', { class: 'clo-link', title: 'Continue numbering from a different number this year', onclick: () => {
+					state.counterEdit = c.id
+					state.counterValue = next ? String(Number(next.split('-').pop())) : '1'
+					render()
+				} }, 'change'))
+		}), state.error && state.counterEdit ? h('div', { class: 'clo-err' }, state.error) : null)
+	}
+
+	function viewQuotes() {
+		const f = state.qfilter
+		const q = f.q.trim().toLowerCase()
+		const rows = state.data.jobs.filter((j) => j.kind === 'quote'
+			&& (!f.company || String(j.companyId) === f.company)
+			&& (f.status === 'all' || j.status === f.status)
+			&& (!q || [j.number, j.customer, j.description, j.salesRef].some((s) => s && s.toLowerCase().includes(q))))
+			.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.number || '').localeCompare(a.number || ''))
+		const today = new Date().toISOString().slice(0, 10)
+		return [
+			h('div', { class: 'clo-toolbar' },
+				h('select', { 'aria-label': 'Company', onchange: (e) => { f.company = e.target.value; render() } },
+					h('option', { value: '' }, 'All companies'),
+					state.data.companies.map((c) => h('option', { value: String(c.id), selected: f.company === String(c.id) }, c.code))),
+				h('select', { 'aria-label': 'Quote status', onchange: (e) => { f.status = e.target.value; render() } },
+					[['open', 'Open'], ['won', 'Won'], ['lost', 'Lost'], ['all', 'All']].map(([v, l]) => h('option', { value: v, selected: f.status === v }, l))),
+				h('input', { type: 'search', placeholder: 'Search number, customer, part', value: f.q, 'aria-label': 'Search quotes', oninput: (e) => { f.q = e.target.value; render() } }),
+				h('span', { class: 'clo-count' }, `${rows.length} shown`),
+				h('button', { class: 'primary', disabled: !state.data.companies.length, onclick: () => edit('quote') }, '+ New quote')),
+			nextNumbers(),
+			table([
+				['Co', (j) => companyName(j.companyId)],
+				['Number', (j) => h('strong', {}, j.number)],
+				['Customer', (j) => j.customer || ''],
+				['Description', (j) => j.description || ''],
+				['Type', (j) => WORK_LABEL[j.workType] || ''],
+				['Quoted by', (j) => personName(j.estimatorId)],
+				['Due', (j) => (j.dueDate ? h('span', { class: j.status === 'open' && j.dueDate < today ? 'clo-warn' : '' }, fmtDay(j.dueDate)) : '')],
+				['Status', (j) => QUOTE_STATUS[j.status] || j.status],
+				['Folder', (j) => (j.folderPath ? h('a', { class: 'clo-back', href: filesUrl(j.folderPath), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : h('span', { class: 'clo-warn' }, 'none'))],
+			], rows, (j) => edit('quote', { ...j, estimatorId: j.estimatorId ?? '', workType: j.workType ?? '' }), state.editing === 'quote' && state.draft.id),
 		]
 	}
 
@@ -497,14 +656,14 @@
 				noCompanies && !['load', 'companies'].includes(state.tab)
 					? h('div', { class: 'clo-note' }, 'Start by adding your companies, or load a setup file.') : null,
 				h('div', { class: 'clo-main' + (state.editing ? ' with-panel' : '') },
-					h('section', {}, ({ approve: viewApprove, jobs: viewJobs, people: viewPeople, companies: viewCompanies, load: viewLoad })[state.tab]()),
+					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, people: viewPeople, companies: viewCompanies, load: viewLoad })[state.tab]()),
 					panel()),
 			]
 		}
 		const active = document.activeElement
 		const focusKey = active && root.contains(active) ? (active.id || active.getAttribute('aria-label')) : null
 		const caret = focusKey && active.selectionStart !== undefined ? active.selectionStart : null
-		const tabs = [['approve', 'Approve time'], ['jobs', 'Jobs'], ['people', 'People'], ['companies', 'Companies'], ['load', 'Load setup file']]
+		const tabs = [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['people', 'People'], ['companies', 'Companies'], ['load', 'Load setup file']]
 		root.replaceChildren(...[
 			h('header', { class: 'clo-head' },
 				h('h2', {}, 'CrewLedger office'),

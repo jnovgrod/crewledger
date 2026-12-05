@@ -26,6 +26,14 @@ use OCP\AppFramework\Db\Entity;
  * @method void setJobsFolder(?string $jobsFolder)
  * @method ?bool getTalkAuto()
  * @method void setTalkAuto(?bool $talkAuto)
+ * @method ?string getQuotePrefix()
+ * @method void setQuotePrefix(?string $quotePrefix)
+ * @method ?string getQuotesFolder()
+ * @method void setQuotesFolder(?string $quotesFolder)
+ * @method ?string getEstimateTemplate()
+ * @method void setEstimateTemplate(?string $estimateTemplate)
+ * @method ?string getQuoteSubfolders()
+ * @method void setQuoteSubfolders(?string $quoteSubfolders)
  */
 class Company extends Entity implements JsonSerializable {
 	protected $code = null;
@@ -37,6 +45,10 @@ class Company extends Entity implements JsonSerializable {
 	protected $crewGroup = null;
 	protected $jobsFolder = null;
 	protected $talkAuto = null;
+	protected $quotePrefix = null;
+	protected $quotesFolder = null;
+	protected $estimateTemplate = null;
+	protected $quoteSubfolders = null;
 
 	public function __construct() {
 		$this->addType('code', 'string');
@@ -48,6 +60,10 @@ class Company extends Entity implements JsonSerializable {
 		$this->addType('crewGroup', 'string');
 		$this->addType('jobsFolder', 'string');
 		$this->addType('talkAuto', 'boolean');
+		$this->addType('quotePrefix', 'string');
+		$this->addType('quotesFolder', 'string');
+		$this->addType('estimateTemplate', 'string');
+		$this->addType('quoteSubfolders', 'string');
 	}
 
 	public function jsonSerialize(): array {
@@ -62,6 +78,10 @@ class Company extends Entity implements JsonSerializable {
 			'crewGroup' => $this->crewGroup,
 			'jobsFolder' => $this->jobsFolder,
 			'talkAuto' => $this->talkAuto,
+			'quotePrefix' => $this->quotePrefix,
+			'quotesFolder' => $this->quotesFolder,
+			'estimateTemplate' => $this->estimateTemplate,
+			'quoteSubfolders' => $this->quoteSubfolders,
 		];
 	}
 }

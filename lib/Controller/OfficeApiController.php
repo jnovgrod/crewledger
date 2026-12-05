@@ -8,6 +8,7 @@ use OCA\CrewLedger\AppInfo\Application;
 use OCA\CrewLedger\Db\CompanyMapper;
 use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Db\JobMapper;
+use OCA\CrewLedger\Service\QuoteService;
 use OCA\CrewLedger\Service\SetupService;
 use OCA\CrewLedger\Service\TalkService;
 use OCP\AppFramework\Http;
@@ -25,6 +26,7 @@ class OfficeApiController extends OCSController {
 		IRequest $request,
 		private SetupService $setup,
 		private TalkService $talk,
+		private QuoteService $quotes,
 		private JobMapper $jobs,
 		private CompanyMapper $companies,
 		private ?string $userId,
@@ -42,7 +44,20 @@ class OfficeApiController extends OCSController {
 		if (!$this->setup->canManage($this->userId)) {
 			return $this->denied();
 		}
-		return new DataResponse($this->setup->all() + ['accounts' => $this->setup->accounts($this->userId), 'talk' => $this->talk->available()]);
+		return new DataResponse($this->setup->all() + [
+			'accounts' => $this->setup->accounts($this->userId),
+			'talk' => $this->talk->available(),
+			'quoteNext' => $this->quoteNext(),
+		]);
+	}
+
+	/** @return array<int, string> company id => next quote number */
+	private function quoteNext(): array {
+		$out = [];
+		foreach ($this->companies->findWhere([], 'code') as $c) {
+			$out[$c->getId()] = $this->quotes->peekNext($c);
+		}
+		return $out;
 	}
 
 	/**
@@ -174,5 +189,64 @@ class OfficeApiController extends OCSController {
 			$out[$c->getCode()] = $g?->getGID();
 		}
 		return new DataResponse($out);
+	}
+
+	/**
+	 * Add a quote: next number, quote folder in Estimating, copy of the estimate template.
+	 *
+	 * @param array<string, mixed> $data companyId and customer required
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote')]
+	public function addQuote(array $data): DataResponse {
+		if (!$this->setup->canManage($this->userId)) {
+			return $this->denied();
+		}
+		$r = $this->quotes->create($data, (string)$this->userId);
+		if ($r['errors'] !== []) {
+			return new DataResponse(['errors' => $r['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		return new DataResponse(['row' => $r['row'], 'notes' => $r['notes'], 'quoteNext' => $this->quoteNext()]);
+	}
+
+	/**
+	 * Make (or find again) a quote's folder and estimate, e.g. after setting the quotes folder.
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote-folder')]
+	public function quoteFolder(int $jobId): DataResponse {
+		if (!$this->setup->canManage($this->userId)) {
+			return $this->denied();
+		}
+		/** @var ?Job $job */
+		$job = $this->jobs->getById($jobId);
+		if ($job === null || $job->getKind() !== 'quote') {
+			return new DataResponse(['message' => 'Unknown quote.'], Http::STATUS_NOT_FOUND);
+		}
+		$r = $this->quotes->ensureFolder($job, (string)$this->userId);
+		if ($r['errors'] !== []) {
+			return new DataResponse(['errors' => $r['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		return new DataResponse(['row' => $r['job']?->jsonSerialize(), 'notes' => $r['notes']]);
+	}
+
+	/**
+	 * Set where this year's quote numbers continue from.
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote-counter')]
+	public function quoteCounter(int $companyId, int $next): DataResponse {
+		if (!$this->setup->canManage($this->userId)) {
+			return $this->denied();
+		}
+		$c = $this->companies->getById($companyId);
+		if ($c === null) {
+			return new DataResponse(['message' => 'Unknown company.'], Http::STATUS_NOT_FOUND);
+		}
+		$errors = $this->quotes->setNext($c, $next);
+		if ($errors !== []) {
+			return new DataResponse(['errors' => $errors], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		return new DataResponse(['quoteNext' => $this->quoteNext()]);
 	}
 }
