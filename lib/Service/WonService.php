@@ -58,10 +58,10 @@ class WonService {
 	 *
 	 * @return array{job: ?Job, errors: list<string>}
 	 */
-	public function markWon(Job $quote, string $uid, string $via): array {
+	public function markWon(Job $quote, string $uid, string $via, ?string $salesNumber = null): array {
 		// The database may be briefly locked by someone else winning a quote at the same moment.
 		for ($try = 1; ; $try++) {
-			$r = $this->markWonOnce($quote, $uid, $via);
+			$r = $this->markWonOnce($quote, $uid, $via, $salesNumber);
 			if (!($r['retry'] ?? false) || $try >= 5) {
 				unset($r['retry']);
 				return $r;
@@ -71,7 +71,7 @@ class WonService {
 	}
 
 	/** @return array{job: ?Job, errors: list<string>, retry?: bool} */
-	private function markWonOnce(Job $quote, string $uid, string $via): array {
+	private function markWonOnce(Job $quote, string $uid, string $via, ?string $salesNumber): array {
 		if ($quote->getKind() !== 'quote') {
 			return ['job' => null, 'errors' => ['That isn’t a quote.']];
 		}
@@ -85,6 +85,21 @@ class WonService {
 		$year = (int)$this->time->getDateTime()->format('Y');
 		$now = $this->time->getTime();
 
+		// A sales rep's quote takes his job number, typed in now or kept on the quote.
+		$sales = null;
+		if (JobNumbers::isSalesRepJob($c, $quote)) {
+			$typed = $salesNumber !== null && trim($salesNumber) !== '' ? $salesNumber : $quote->getSalesRef();
+			$s = JobNumbers::salesRefNumber($c, $typed);
+			if ($s['number'] === null) {
+				return ['job' => null, 'errors' => [(string)$s['error']]];
+			}
+			if ($this->quotes->numberUsed($c, $s['number'])) {
+				return ['job' => null, 'errors' => ["Job {$s['number']} already exists. Check the sales rep’s job number."]];
+			}
+			$sales = $s['number'];
+			$quote->setSalesRef(substr($sales, strlen(strtoupper(trim((string)$c->getSalesRefPrefix())))));
+		}
+
 		$this->db->beginTransaction();
 		try {
 			// Re-read inside the transaction so two people pressing Won get one job.
@@ -93,15 +108,16 @@ class WonService {
 				$this->db->rollBack();
 				return ['job' => $fresh?->getWonJobId() ? $this->jobs->getById((int)$fresh->getWonJobId()) : null, 'errors' => []];
 			}
+			$fresh->setSalesRef($quote->getSalesRef());
 			$quote = $fresh;
-			$number = JobNumbers::isSalesRepJob($c, $quote) ? $this->numbers->allocateSales($c, $year) : $this->numbers->allocate($c, $year);
+			$number = $sales ?? $this->numbers->allocate($c, $year);
 
 			$job = new Job();
 			$job->setCompanyId((int)$c->getId());
 			$job->setNumber($number);
 			$job->setKind('job');
 			$job->setStatus('open');
-			foreach (['Customer', 'Description', 'SitePlace', 'SiteState', 'SalesRef', 'WorkType', 'EstimatorId'] as $f) {
+			foreach (['Customer', 'Description', 'SitePlace', 'SiteState', 'SalesRef', 'SalesRep', 'WorkType', 'EstimatorId'] as $f) {
 				$job->{'set' . $f}($quote->{'get' . $f}());
 			}
 			$job->setPrevailing((bool)$quote->getPrevailing());

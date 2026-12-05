@@ -90,7 +90,7 @@ class OfficeApiController extends OCSController {
 
 	/** @return array<string, mixed> */
 	private function forFollowUp(Job $j): array {
-		$keep = ['id', 'companyId', 'number', 'kind', 'status', 'customer', 'description', 'sitePlace', 'siteState', 'salesRef',
+		$keep = ['id', 'companyId', 'number', 'kind', 'status', 'customer', 'description', 'sitePlace', 'siteState', 'salesRef', 'salesRep',
 			'wonJobId', 'quoteId', 'folderPath', 'crewFolders', 'dueDate', 'estimatorId', 'workType', 'createdAt', 'followupDate',
 			'followupNotes', 'wonSteps', 'wonAt', 'talkToken', 'soldValue'];
 		return array_intersect_key($j->jsonSerialize(), array_flip($keep));
@@ -106,13 +106,13 @@ class OfficeApiController extends OCSController {
 		return (int)$this->time->getDateTime()->format('Y');
 	}
 
-	/** @return array<int, array{job: string, sales: ?string}> company id => next job numbers */
+	/** @return array<int, array{job: string, salesPrefix: ?string}> company id => next job number */
 	private function jobNext(): array {
 		$out = [];
 		foreach ($this->companies->findWhere([], 'code') as $c) {
 			$out[$c->getId()] = [
 				'job' => $this->numbers->peekNext($c, $this->year()),
-				'sales' => trim((string)$c->getSalesRefPrefix()) !== '' ? $this->numbers->peekSales($c, $this->year()) : null,
+				'salesPrefix' => trim((string)$c->getSalesRefPrefix()) ?: null,
 			];
 		}
 		return $out;
@@ -366,7 +366,7 @@ class OfficeApiController extends OCSController {
 	 */
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote-won')]
-	public function markWon(int $jobId): DataResponse {
+	public function markWon(int $jobId, ?string $salesNumber = null): DataResponse {
 		$q = $this->quoteFor($jobId);
 		if ($q === null) {
 			return new DataResponse(['message' => 'Unknown quote.'], Http::STATUS_NOT_FOUND);
@@ -374,7 +374,7 @@ class OfficeApiController extends OCSController {
 		if (!$this->canFollowUp($q)) {
 			return $this->denied();
 		}
-		$r = $this->won->markWon($q, (string)$this->userId, 'quotes tab');
+		$r = $this->won->markWon($q, (string)$this->userId, 'quotes tab', $salesNumber);
 		if ($r['job'] === null) {
 			return new DataResponse(['errors' => $r['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
@@ -425,13 +425,11 @@ class OfficeApiController extends OCSController {
 	}
 
 	/**
-	 * Set where a company's job numbers (or its sales rep's numbers) continue from.
-	 *
-	 * @param string $kind job or sales
+	 * Set where a company's job numbers continue from. (Sales rep job numbers are typed in at Won.)
 	 */
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-job-counter')]
-	public function jobCounter(int $companyId, int $next, string $kind = 'job'): DataResponse {
+	public function jobCounter(int $companyId, int $next): DataResponse {
 		if (!$this->setup->canManage($this->userId)) {
 			return $this->denied();
 		}
@@ -439,7 +437,7 @@ class OfficeApiController extends OCSController {
 		if ($c === null) {
 			return new DataResponse(['message' => 'Unknown company.'], Http::STATUS_NOT_FOUND);
 		}
-		$errors = $kind === 'sales' ? $this->numbers->setNextSales($c, $next, $this->year()) : $this->numbers->setNext($c, $next, $this->year());
+		$errors = $this->numbers->setNext($c, $next, $this->year());
 		if ($errors !== []) {
 			return new DataResponse(['errors' => $errors], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}

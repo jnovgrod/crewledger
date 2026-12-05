@@ -53,14 +53,24 @@ class QuoteService {
 		return $p;
 	}
 
-	/** L + 26 + - + 0412 */
-	public static function format(string $prefix, int $year, int $n): string {
-		return sprintf('%s%02d-%04d', $prefix, $year % 100, $n);
+	/** Digits in the count: a company setting, 3 to 6 (default 4). */
+	public static function digits(Company $c): int {
+		$d = (int)$c->getQuoteDigits();
+		return $d >= 3 && $d <= 6 ? $d : 4;
+	}
+
+	/** L + 26 + - + 0412, or LT + 26 + - + 201 with 3 digits */
+	public static function format(string $prefix, int $year, int $n, int $digits = 4): string {
+		return sprintf('%s%02d-%0' . $digits . 'd', $prefix, $year % 100, $n);
+	}
+
+	private static function fmt(Company $c, int $year, int $n): string {
+		return self::format(self::prefix($c), $year, $n, self::digits($c));
 	}
 
 	/** @return array{prefix: string, yy: int, n: int}|null */
 	public static function parse(string $number): ?array {
-		if (!preg_match('/^([A-Z]{1,4})(\d{2})-(\d{4,6})$/', $number, $m)) {
+		if (!preg_match('/^([A-Z]{1,4})(\d{2})-(\d{3,6})$/', $number, $m)) {
 			return null;
 		}
 		return ['prefix' => $m[1], 'yy' => (int)$m[2], 'n' => (int)$m[3]];
@@ -74,17 +84,17 @@ class QuoteService {
 	public function peekNext(Company $c, ?int $year = null): string {
 		$year ??= $this->year();
 		$n = $this->counterValue((int)$c->getId(), $year) ?? ($this->highestUsed($c, $year) + 1);
-		while ($this->numberUsed($c, self::format(self::prefix($c), $year, $n))) {
+		while ($this->numberUsed($c, self::fmt($c, $year, $n))) {
 			$n++;
 		}
-		return self::format(self::prefix($c), $year, $n);
+		return self::fmt($c, $year, $n);
 	}
 
 	/** Hand out the next quote number. Safe when two people add quotes at the same moment. */
 	public function allocate(Company $c, ?int $year = null): string {
 		$year ??= $this->year();
 		$this->ensureCounter($c, $year);
-		return $this->take($c, $year, 'quote', fn (int $v) => self::format(self::prefix($c), $year, $v));
+		return $this->take($c, $year, 'quote', fn (int $v) => self::fmt($c, $year, $v));
 	}
 
 	/**
@@ -124,8 +134,8 @@ class QuoteService {
 		if ($next < 1 || $next > 999999) {
 			return ['The next quote number must be between 1 and 999999.'];
 		}
-		if ($this->numberUsed($c, self::format(self::prefix($c), $year, $next))) {
-			return [self::format(self::prefix($c), $year, $next) . ' is already used.'];
+		if ($this->numberUsed($c, self::fmt($c, $year, $next))) {
+			return [self::fmt($c, $year, $next) . ' is already used.'];
 		}
 		$this->writeCounter($c, $year, 'quote', $next);
 		return [];
@@ -209,7 +219,7 @@ class QuoteService {
 	 * @return array{row: ?array<string, mixed>, errors: list<string>, notes: list<string>}
 	 */
 	public function create(array $data, string $uid): array {
-		$allowed = ['companyId', 'customer', 'description', 'dueDate', 'estimatorId', 'workType', 'sitePlace', 'siteState', 'salesRef', 'notes', 'prevailing'];
+		$allowed = ['companyId', 'customer', 'description', 'dueDate', 'estimatorId', 'workType', 'sitePlace', 'siteState', 'salesRef', 'salesRep', 'notes', 'prevailing'];
 		$data = array_intersect_key($data, array_flip($allowed));
 		$data += ['kind' => 'quote', 'status' => 'open'];
 		$company = isset($data['companyId']) && $data['companyId'] !== '' ? $this->companies->getById((int)$data['companyId']) : null;

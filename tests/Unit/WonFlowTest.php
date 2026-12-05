@@ -81,13 +81,20 @@ class WonFlowTest extends TestCase {
 
 	public function testSalesRepNumbers(): void {
 		$c = $this->company('serial', 'SP');
-		$this->assertSame('SP26-821', JobNumbers::salesFormat($c, 2026, 821));
-		$this->assertSame('SP26-999', JobNumbers::salesFormat($c, 2026, 999));
-		// The count starts again after 999.
-		$this->assertSame('SP27-001', JobNumbers::salesFormat($c, 2027, 1000));
-		$q = $this->job('L26-0001', 'Acme', null);
+		// Typed in by the office at Won; the prefix is added once.
+		$this->assertSame('SP1234', JobNumbers::salesRefNumber($c, '1234')['number']);
+		$this->assertSame('SP26-1234', JobNumbers::salesRefNumber($c, '26-1234')['number']);
+		$this->assertSame('SP26-1234', JobNumbers::salesRefNumber($c, 'sp 26-1234')['number']);
+		$this->assertSame('SP26-821', JobNumbers::salesRefNumber($c, 'SP26-821')['number']);
+		$this->assertNull(JobNumbers::salesRefNumber($c, '')['number']);
+		$this->assertNotEmpty(JobNumbers::salesRefNumber($c, null)['error']);
+		$this->assertNull(JobNumbers::salesRefNumber($c, 'abc')['number']);
+		$this->assertNull(JobNumbers::salesRefNumber($c, '26-12')['number']);
+		// A sales rep's quote is marked on the quote; a number alone doesn't make it one.
+		$q = $this->job('LT26-201', 'Acme', null);
+		$q->setSalesRef('1234');
 		$this->assertFalse(JobNumbers::isSalesRepJob($c, $q));
-		$q->setSalesRef('26-555');
+		$q->setSalesRep(true);
 		$this->assertTrue(JobNumbers::isSalesRepJob($c, $q));
 		$this->assertFalse(JobNumbers::isSalesRepJob($this->company('serial'), $q));
 	}

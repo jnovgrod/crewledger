@@ -49,8 +49,9 @@ Open a quote on the Quotes tab and press **Won**, or drag its Deck card into the
 CrewLedger then:
 
 1. gives the job the company's next job number (4 digits that continue, e.g. 8866, or year-count,
-   e.g. 26-101; a quote with a sales rep's number takes the rep's own count, e.g. SP26-821, when
-   the company has a sales rep job prefix);
+   e.g. 26-101). A quote ticked "Sales rep's quote" takes the sales rep's own job number instead,
+   with the company's prefix (SP26-1234): it's typed on the quote if known, or asked for when Won
+   is pressed. Dragging such a card to Won without a number leaves it open and says why on the card;
 2. links quote and job both ways (searching either number finds the other);
 3. moves the quoting hours logged to the quote onto the job (only the job changes; pay and approvals don't);
 4. moves the quote folder to `<Jobs folder>/<year won>/<job> <customer> <description> (<quote>)`
@@ -70,6 +71,9 @@ stays as it was.
 **Quote follow-up** (People tab): someone with this setting sees their own company's quotes on the
 Quotes tab, sets follow-up dates and notes ("Follow-up due" filter), and marks quotes won or lost.
 They can't add quotes or change their details.
+
+Quote numbers: "Quote letters" (e.g. LT) and "Quote number digits" (3 gives LT26-201, default 4
+gives L26-0412) per company.
 
 Company settings: Jobs folder, Crew folders (`fab: Welding; mach: Shop Files`, or one folder; fab and
 machining goes with machining), Job numbers, Sales rep job prefix, Deck boards (same form as crew

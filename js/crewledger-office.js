@@ -73,7 +73,8 @@
 			['workType', 'Type of work', 'select', [['', '—']].concat(Object.entries(WORK_LABEL))],
 			['sitePlace', 'Job site town', 'text', 'Leave empty for shop work'],
 			['siteState', 'Job site state', 'text', 'Two letters, e.g. VA'],
-			['salesRef', 'Sales rep’s number', 'text', 'If a sales rep brought it in. When the company has a sales rep job prefix, the won job is numbered from the rep’s count (e.g. SP26-822).'],
+			['salesRep', 'Sales rep’s quote (the job takes the sales rep’s own job number, e.g. SP26-1234)', 'check'],
+			['salesRef', 'Sales rep’s job number', 'text', 'Only for a sales rep’s quote, and only if you already have it; otherwise you’re asked for it when the quote is won.'],
 			['notes', 'Notes', 'textarea'],
 		].concat(state.draft && state.draft.id ? [
 			['status', 'Status', 'select', state.draft.status === 'won' ? [['won', 'Won']] : [['open', 'Open'], ['lost', 'Lost (or no response)']], 'Use the Won button below to win a quote.'],
@@ -105,12 +106,13 @@
 			['jobsFolder', 'Jobs folder, office side (in your Files)', 'text', 'e.g. Data/Jobs. A won quote’s folder moves to <this>/<year won>/.'],
 			['crewFolders', 'Crew folders', 'text', 'Where the crew-side job folder goes, shared into the job chat. One folder, or by type of work: “fab: Welding; mach: Shop Files”. Fab and machining goes with machining.'],
 			['jobNumbering', 'Job numbers', 'select', [['serial', '4 digits, continuing (8866)'], ['yearly', 'Year and count (26-101)']]],
-			['salesRefPrefix', 'Sales rep job prefix', 'text', 'e.g. SP. Quotes with a sales rep’s number become jobs like SP26-821, from the rep’s own count. Leave empty if none.'],
+			['salesRefPrefix', 'Sales rep job prefix', 'text', 'e.g. SP. A quote marked “sales rep’s quote” becomes job SP + the rep’s job number, typed in when it’s won. Leave empty if none.'],
 			['deckBoards', 'Deck boards', 'text', 'Board for this company’s quote cards, or by type of work: “fab: Fabrication; mach: Machining”.'],
 			['deckStacks', 'Deck stacks', 'text', 'New quotes, won, lost, separated by commas. Empty = Quoted, Won, Lost. Missing stacks are added.'],
 			['crewGroup', 'Crew group', 'text', 'Nextcloud group kept in step with this company’s people; everyone in it joins each job chat. Leave empty for the default.'],
 			['talkAuto', 'Make a Talk chat for each new job automatically', 'check'],
-			['quotePrefix', 'Quote letter', 'text', 'Quote numbers look like L26-0412. Leave empty to use the first letter of the short code.'],
+			['quotePrefix', 'Quote letters', 'text', 'Quote numbers look like L26-0412 or LT26-201. Leave empty to use the first letter of the short code.'],
+			['quoteDigits', 'Quote number digits', 'select', [['', '4 (L26-0412)'], [3, '3 (LT26-201)'], [5, '5'], [6, '6']]],
 			['quotesFolder', 'Quotes folder (in your Files)', 'text', 'e.g. Estimating/Quotes. Each quote gets a folder under its year here.'],
 			['estimateTemplate', 'Estimate template (in your Files)', 'text', 'e.g. Estimating/Quoting Tools/Estimate_Template.ods. Copied into each new quote folder.'],
 			['quoteSubfolders', 'Subfolders in each quote folder', 'text', 'Optional, separated by commas, e.g. Drawings, Pictures'],
@@ -139,7 +141,7 @@
 			const firstCo = state.data.companies[0] ? state.data.companies[0].id : null
 			state.draft = {
 				job: { companyId: firstCo, kind: 'job', status: 'open', pinned: false, prevailing: false },
-				quote: { companyId: state.qfilter.company ? Number(state.qfilter.company) : firstCo, estimatorId: '', workType: '' },
+				quote: { companyId: state.qfilter.company ? Number(state.qfilter.company) : firstCo, estimatorId: '', workType: '', salesRep: false },
 				person: { companyId: firstCo, entryMode: 'self', onPayroll: true, active: true, uid: '' },
 				company: { payPeriodDays: 7, jobNumbering: 'serial' },
 			}[kind]
@@ -519,14 +521,18 @@
 					: h('p', { class: 'clo-hint' }, 'Won.'))
 		} else {
 			const next = state.data.jobNext && state.data.jobNext[d.companyId]
-			const sales = !!(d.salesRef && next && next.sales)
+			const sales = !!(d.salesRep && next && next.salesPrefix)
 			close = h('div', { class: 'clo-chat' }, h('h4', {}, 'Close out'),
 				flag,
-				next ? h('p', { class: 'clo-hint' }, `Won makes job ${sales ? next.sales : next.job}, moves the quote folder into Jobs, makes the crew folder and job chat, and moves the quoting hours.`) : null,
+				next ? h('p', { class: 'clo-hint' }, `Won makes job ${sales ? next.salesPrefix + (d.salesRef || ' + the sales rep’s job number') : next.job}, moves the quote folder into Jobs, makes the crew folder and job chat, and moves the quoting hours.`) : null,
 				h('div', { class: 'clo-actions' },
 					h('button', { class: 'primary', disabled: state.saving, onclick: () => {
-						if (!window.confirm(`Mark ${d.number} won and make the job?`)) return
-						quoteAction('/office-quote-won', { jobId: d.id }, (r) => 'Won: job ' + r.job.number)
+						let salesNumber = null
+						if (sales) {
+							salesNumber = window.prompt(`${d.number} is a sales rep’s quote. His job number (e.g. 1234 or 26-1234):`, d.salesRef || '')
+							if (salesNumber === null || !salesNumber.trim()) return
+						} else if (!window.confirm(`Mark ${d.number} won and make the job?`)) return
+						quoteAction('/office-quote-won', { jobId: d.id, salesNumber }, (r) => 'Won: job ' + r.job.number)
 					} }, state.saving ? 'Working…' : 'Won'),
 					d.status !== 'lost' ? h('button', { disabled: state.saving, onclick: () => quoteAction('/office-quote-lost', { jobId: d.id }, () => d.number + ' marked lost') }, 'Lost') : null))
 		}
@@ -554,6 +560,7 @@
 			state.notes.length ? h('div', { class: 'clo-note', role: 'status' }, state.notes.map((n) => h('div', {}, n))) : null,
 			line('Customer', d.customer), line('Description', d.description), line('Quoted by', personName(d.estimatorId)),
 			line('Due', fmtDay(d.dueDate)), line('Type of work', WORK_LABEL[d.workType]), line('Status', QUOTE_STATUS[d.status]),
+			d.salesRep ? line('Sales rep’s quote', d.salesRef ? 'job number ' + d.salesRef : 'job number asked for at Won') : null,
 			d.folderPath ? h('p', {}, h('a', { class: 'clo-back', href: filesUrl(d.folderPath), target: '_blank', rel: 'noopener' }, 'Quote folder ↗')) : null,
 			wonSection(),
 			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
@@ -661,16 +668,15 @@
 					state.counterValue = next ? String(Number(next.split('-').pop())) : '1'
 					render()
 				} }, 'change'),
-				jn ? [' · job ', h('strong', {}, jn.job), ' ', jobCounterButton(c, 'job', jn.job)] : null,
-				jn && jn.sales ? [' · sales rep ', h('strong', {}, jn.sales), ' ', jobCounterButton(c, 'sales', jn.sales)] : null)
+				jn ? [' · job ', h('strong', {}, jn.job), ' ', jobCounterButton(c, jn.job)] : null)
 		}), state.error && state.counterEdit ? h('div', { class: 'clo-err' }, state.error) : null)
 	}
 
-	function jobCounterButton(c, kind, current) {
+	function jobCounterButton(c, current) {
 		return h('button', { class: 'clo-link', title: 'Continue job numbering from a different number', onclick: async () => {
-			const n = window.prompt(`${c.code}: next ${kind === 'sales' ? 'sales rep job' : 'job'} number (just the count, e.g. ${Number(current.split('-').pop())})`, String(Number(current.split('-').pop())))
+			const n = window.prompt(`${c.code}: next job number (just the count, e.g. ${Number(current.split('-').pop())})`, String(Number(current.split('-').pop())))
 			if (n === null) return
-			const r = await api('POST', '/office-job-counter', { companyId: c.id, kind, next: Number(n) })
+			const r = await api('POST', '/office-job-counter', { companyId: c.id, next: Number(n) })
 			if (r.ok) {
 				state.data.jobNext = r.data.jobNext
 				state.flash = 'Next number set'

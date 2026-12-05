@@ -35,6 +35,16 @@ class QuoteTest extends TestCase {
 		$this->assertSame('E27-0001', QuoteService::format('E', 2027, 1));
 		$this->assertSame('L26-10000', QuoteService::format('L', 2026, 10000));
 		$this->assertSame(['prefix' => 'L', 'yy' => 26, 'n' => 412], QuoteService::parse('L26-0412'));
+		// Three digits, two letters: LT26-201 (keeps quotes apart from 4-digit sales rep job numbers)
+		$this->assertSame('LT26-201', QuoteService::format('LT', 2026, 201, 3));
+		$this->assertSame('LT26-1000', QuoteService::format('LT', 2026, 1000, 3));
+		$this->assertSame(['prefix' => 'LT', 'yy' => 26, 'n' => 201], QuoteService::parse('LT26-201'));
+		$lt = $this->company('LT', 'LT');
+		$this->assertSame(4, QuoteService::digits($lt));
+		$lt->setQuoteDigits(3);
+		$this->assertSame(3, QuoteService::digits($lt));
+		$lt->setQuoteDigits(9);
+		$this->assertSame(4, QuoteService::digits($lt));
 		$this->assertNull(QuoteService::parse('Q26087'));
 		$this->assertNull(QuoteService::parse('260310-02-NM'));
 		$this->assertSame(2026, QuoteService::yearOf($this->quote('E26-0087', null, null), 2030));

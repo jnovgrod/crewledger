@@ -28,7 +28,7 @@ class SetupService {
 			'payPeriodDays' => 'i', 'payPeriodAnchor' => 's',
 			'crewGroup' => 's', 'jobsFolder' => 's', 'talkAuto' => 'b',
 			'quotePrefix' => 's', 'quotesFolder' => 's', 'estimateTemplate' => 's', 'quoteSubfolders' => 's',
-			'jobNumbering' => 's', 'salesRefPrefix' => 's', 'crewFolders' => 's', 'deckBoards' => 's', 'deckStacks' => 's',
+			'jobNumbering' => 's', 'salesRefPrefix' => 's', 'quoteDigits' => 'i', 'crewFolders' => 's', 'deckBoards' => 's', 'deckStacks' => 's',
 		],
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
@@ -37,7 +37,7 @@ class SetupService {
 		],
 		'job' => [
 			'companyId' => 'i', 'number' => 's', 'kind' => 's', 'status' => 's', 'customer' => 's', 'description' => 's',
-			'sitePlace' => 's', 'siteState' => 's', 'salesRef' => 's', 'pinned' => 'b', 'prevailing' => 'b', 'notes' => 's',
+			'sitePlace' => 's', 'siteState' => 's', 'salesRef' => 's', 'salesRep' => 'b', 'pinned' => 'b', 'prevailing' => 'b', 'notes' => 's',
 			'dueDate' => 's', 'estimatorId' => 'i', 'workType' => 's', 'followupDate' => 's', 'followupNotes' => 's',
 		],
 	];
@@ -240,6 +240,7 @@ class SetupService {
 			$e->setStatus('open');
 			$e->setPinned(false);
 			$e->setPrevailing(false);
+			$e->setSalesRep(false);
 			$e->setCreatedAt($this->time->getTime());
 		} elseif ($e instanceof Company) {
 			$e->setPayPeriodDays(7);
@@ -321,6 +322,9 @@ class SetupService {
 			}
 			if ($e->getQuoteSubfolders() !== null && QuoteService::subfolderNames($e->getQuoteSubfolders()) === null) {
 				$errors[] = 'Quote subfolders are names separated by commas, without / \\ : * ? " < > |';
+			}
+			if ($e->getQuoteDigits() !== null && ($e->getQuoteDigits() < 3 || $e->getQuoteDigits() > 6)) {
+				$errors[] = 'Quote number digits must be 3 to 6.';
 			}
 			if ($e->getSalesRefPrefix() !== null && !preg_match('/^[A-Z]{1,8}$/', $e->getSalesRefPrefix())) {
 				$errors[] = 'The sales rep job prefix must be letters only, e.g. SP.';

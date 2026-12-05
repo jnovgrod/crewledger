@@ -79,6 +79,7 @@ class Job extends Entity implements JsonSerializable {
 	protected $soldValue = null;
 	protected $targetMargin = null;
 	protected $estimateTotals = null;
+	protected $salesRep = null;
 
 	public function __construct() {
 		$this->addType('companyId', 'integer');
@@ -112,6 +113,7 @@ class Job extends Entity implements JsonSerializable {
 		$this->addType('soldValue', 'float');
 		$this->addType('targetMargin', 'float');
 		$this->addType('estimateTotals', 'string');
+		$this->addType('salesRep', 'boolean');
 	}
 
 	public function jsonSerialize(): array {
@@ -148,6 +150,7 @@ class Job extends Entity implements JsonSerializable {
 			'soldValue' => $this->soldValue,
 			'targetMargin' => $this->targetMargin,
 			'estimateTotals' => $this->estimateTotals,
+			'salesRep' => $this->salesRep,
 		];
 	}
 }

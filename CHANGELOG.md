@@ -1,13 +1,13 @@
 # Changelog
 
 ## 0.4.0 – unreleased
-- Won flow: Won button on a quote, or its Deck card moved to the won stack, makes the job: next job number (serial 8866, yearly 26-101, or the sales rep's SP26-821), quote ↔ job link, quoting hours moved, quote folder moved into Jobs with a note left behind, estimate totals read into hour budget / sold value / target margin, crew-side folder, Talk job chat, Deck card retitled
+- Won flow: Won button on a quote, or its Deck card moved to the won stack, makes the job: next job number (serial 8866, yearly 26-101), or for a quote ticked "Sales rep's quote" the rep's own job number typed in at Won (SP26-1234), quote ↔ job link, quoting hours moved, quote folder moved into Jobs with a note left behind, estimate totals read into hour budget / sold value / target margin, crew-side folder, Talk job chat, Deck card retitled
 - Each Won step's result is kept; failed steps can be retried on their own; the folder move is checked file by file and a partial copy is cleaned up
 - Lost button and Deck lost stack
 - Quote follow-up role (per person): Quotes tab for their company, follow-up date and notes, Won and Lost; no adding or editing quotes
 - Follow-up date and notes on quotes, "Follow-up due" filter
 - Deck card per quote ("number · customer · description · $") on the company's board for the type of work; Quoted/Won/Lost stacks added if missing; hourly check for cards moved without CrewLedger seeing it
-- Companies: jobs folder (office side, by year won), crew folders, job numbering, sales rep job prefix, Deck boards, Deck stacks
+- Companies: quote number digits (LT26-201 with 3), jobs folder (office side, by year won), crew folders, job numbering, sales rep job prefix, Deck boards, Deck stacks
 - Quotes tab shows and changes the next job numbers; Jobs tab shows each job's quote; searching a quote number finds its job, also in the phone job picker
 - Talk job chats now share the crew-side folder instead of making "<job> - Crew" folders
 

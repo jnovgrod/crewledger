@@ -12,8 +12,8 @@ use OCA\CrewLedger\Db\JobMapper;
  * Job numbers handed out when a quote is won. A company setting picks the style:
  * - serial: 4 digits that continue forever (8866, 8867…), like a sales-order log;
  * - yearly: yy-### that restarts each year (26-101, then 27-001).
- * A sales rep's quote (sales rep's number filled in, company prefix set) gets the next number from the
- * rep's own count instead: SP26-821, running 001–999 and then starting again.
+ * A sales rep's quote (marked on the quote, company prefix set) takes the rep's own job number,
+ * typed in when it's won: SP + his number.
  * The office sets where each counter continues; numbers already used are skipped.
  */
 class JobNumbers {
@@ -46,43 +46,31 @@ class JobNumbers {
 		return preg_match('/^\d{4,6}$/', $number) ? (int)$number : null;
 	}
 
-	/** Kind of the sales rep's counter (e.g. SP26-821). */
-	public const SALES_KIND = 'sales';
-
-	/** A quote with a sales rep's number becomes a sales rep job when the company sets a prefix. */
+	/** A quote marked "sales rep's quote" becomes a sales rep job when the company sets a prefix. */
 	public static function isSalesRepJob(Company $c, Job $quote): bool {
-		return trim((string)$c->getSalesRefPrefix()) !== '' && trim((string)$quote->getSalesRef()) !== '';
+		return trim((string)$c->getSalesRefPrefix()) !== '' && (bool)$quote->getSalesRep();
 	}
 
-	/** SP + yy + 3-digit count; the count runs on across years and goes back to 001 after 999. */
-	public static function salesFormat(Company $c, int $year, int $v): string {
-		$n = (($v - 1) % 999) + 1;
-		return sprintf('%s%02d-%03d', strtoupper(trim((string)$c->getSalesRefPrefix())), $year % 100, $n);
-	}
-
-	public function peekSales(Company $c, int $year): string {
-		$v = $this->quotes->counterValue((int)$c->getId(), 0, self::SALES_KIND) ?? 1;
-		for ($i = 0; $i < 999 && $this->quotes->numberUsed($c, self::salesFormat($c, $year, $v)); $i++) {
-			$v++;
+	/**
+	 * The sales rep's job number, typed in by the office (he numbers jobs, not quotes; CrewLedger
+	 * doesn't know his latest number). "1234", "26-1234", "SP26-1234" and "sp 26-1234" all give
+	 * the prefix plus the number as typed.
+	 *
+	 * @return array{number: ?string, error: ?string}
+	 */
+	public static function salesRefNumber(Company $c, ?string $typed): array {
+		$prefix = strtoupper(trim((string)$c->getSalesRefPrefix()));
+		$ref = (string)preg_replace('/\s+/', '', strtoupper(trim((string)$typed)));
+		if ($ref === '') {
+			return ['number' => null, 'error' => 'This is a sales rep’s quote: enter the sales rep’s job number to mark it won.'];
 		}
-		return self::salesFormat($c, $year, $v);
-	}
-
-	public function allocateSales(Company $c, int $year): string {
-		$this->quotes->ensureCounter($c, 0, self::SALES_KIND, 1);
-		return $this->quotes->take($c, 0, self::SALES_KIND, fn (int $v) => self::salesFormat($c, $year, $v));
-	}
-
-	/** @return list<string> errors */
-	public function setNextSales(Company $c, int $next, int $year): array {
-		if ($next < 1 || $next > 999) {
-			return ['The next sales rep job number must be between 1 and 999.'];
+		if ($prefix !== '' && str_starts_with($ref, $prefix)) {
+			$ref = substr($ref, strlen($prefix));
 		}
-		if ($this->quotes->numberUsed($c, self::salesFormat($c, $year, $next))) {
-			return [self::salesFormat($c, $year, $next) . ' is already used.'];
+		if (!preg_match('/^(\d{2}-)?\d{3,5}$/', $ref)) {
+			return ['number' => null, 'error' => "The sales rep’s job number “{$typed}” should be digits, e.g. 1234 or 26-1234."];
 		}
-		$this->quotes->writeCounter($c, 0, self::SALES_KIND, $next);
-		return [];
+		return ['number' => $prefix . $ref, 'error' => null];
 	}
 
 	/** Highest number of this style already in use (e.g. jobs loaded from the setup file). */
