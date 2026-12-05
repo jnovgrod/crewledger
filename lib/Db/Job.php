@@ -67,6 +67,18 @@ class Job extends Entity implements JsonSerializable {
 	protected $estimatorId = null;
 	protected $workType = null;
 	protected $createdAt = null;
+	protected $quoteId = null;
+	protected $followupDate = null;
+	protected $followupNotes = null;
+	protected $deckCardId = null;
+	protected $crewFolders = null;
+	protected $wonSteps = null;
+	protected $wonAt = null;
+	protected $wonBy = null;
+	protected $budgetHours = null;
+	protected $soldValue = null;
+	protected $targetMargin = null;
+	protected $estimateTotals = null;
 
 	public function __construct() {
 		$this->addType('companyId', 'integer');
@@ -88,6 +100,18 @@ class Job extends Entity implements JsonSerializable {
 		$this->addType('estimatorId', 'integer');
 		$this->addType('workType', 'string');
 		$this->addType('createdAt', 'integer');
+		$this->addType('quoteId', 'integer');
+		$this->addType('followupDate', 'string');
+		$this->addType('followupNotes', 'string');
+		$this->addType('deckCardId', 'integer');
+		$this->addType('crewFolders', 'string');
+		$this->addType('wonSteps', 'string');
+		$this->addType('wonAt', 'integer');
+		$this->addType('wonBy', 'string');
+		$this->addType('budgetHours', 'float');
+		$this->addType('soldValue', 'float');
+		$this->addType('targetMargin', 'float');
+		$this->addType('estimateTotals', 'string');
 	}
 
 	public function jsonSerialize(): array {
@@ -112,6 +136,18 @@ class Job extends Entity implements JsonSerializable {
 			'estimatorId' => $this->estimatorId,
 			'workType' => $this->workType,
 			'createdAt' => $this->createdAt,
+			'quoteId' => $this->quoteId,
+			'followupDate' => $this->followupDate,
+			'followupNotes' => $this->followupNotes,
+			'deckCardId' => $this->deckCardId,
+			'crewFolders' => $this->crewFolders,
+			'wonSteps' => $this->wonSteps,
+			'wonAt' => $this->wonAt,
+			'wonBy' => $this->wonBy,
+			'budgetHours' => $this->budgetHours,
+			'soldValue' => $this->soldValue,
+			'targetMargin' => $this->targetMargin,
+			'estimateTotals' => $this->estimateTotals,
 		];
 	}
 }

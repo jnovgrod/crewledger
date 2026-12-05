@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\CrewLedger\AppInfo;
 
+use OCA\CrewLedger\Listener\DeckCardListener;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -17,6 +18,8 @@ class Application extends App implements IBootstrap {
 	}
 
 	public function register(IRegistrationContext $context): void {
+		// Deck is optional; when it isn't installed this event never fires.
+		$context->registerEventListener('OCA\\Deck\\Event\\CardUpdatedEvent', DeckCardListener::class);
 	}
 
 	public function boot(IBootContext $context): void {

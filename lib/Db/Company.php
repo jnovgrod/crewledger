@@ -49,6 +49,11 @@ class Company extends Entity implements JsonSerializable {
 	protected $quotesFolder = null;
 	protected $estimateTemplate = null;
 	protected $quoteSubfolders = null;
+	protected $jobNumbering = null;
+	protected $salesRefPrefix = null;
+	protected $crewFolders = null;
+	protected $deckBoards = null;
+	protected $deckStacks = null;
 
 	public function __construct() {
 		$this->addType('code', 'string');
@@ -64,6 +69,11 @@ class Company extends Entity implements JsonSerializable {
 		$this->addType('quotesFolder', 'string');
 		$this->addType('estimateTemplate', 'string');
 		$this->addType('quoteSubfolders', 'string');
+		$this->addType('jobNumbering', 'string');
+		$this->addType('salesRefPrefix', 'string');
+		$this->addType('crewFolders', 'string');
+		$this->addType('deckBoards', 'string');
+		$this->addType('deckStacks', 'string');
 	}
 
 	public function jsonSerialize(): array {
@@ -82,6 +92,11 @@ class Company extends Entity implements JsonSerializable {
 			'quotesFolder' => $this->quotesFolder,
 			'estimateTemplate' => $this->estimateTemplate,
 			'quoteSubfolders' => $this->quoteSubfolders,
+			'jobNumbering' => $this->jobNumbering,
+			'salesRefPrefix' => $this->salesRefPrefix,
+			'crewFolders' => $this->crewFolders,
+			'deckBoards' => $this->deckBoards,
+			'deckStacks' => $this->deckStacks,
 		];
 	}
 }

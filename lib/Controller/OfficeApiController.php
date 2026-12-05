@@ -8,9 +8,13 @@ use OCA\CrewLedger\AppInfo\Application;
 use OCA\CrewLedger\Db\CompanyMapper;
 use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Db\JobMapper;
+use OCA\CrewLedger\Service\DeckService;
+use OCA\CrewLedger\Service\JobNumbers;
 use OCA\CrewLedger\Service\QuoteService;
 use OCA\CrewLedger\Service\SetupService;
 use OCA\CrewLedger\Service\TalkService;
+use OCA\CrewLedger\Service\WonService;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\ApiRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -19,7 +23,8 @@ use OCP\AppFramework\OCSController;
 use OCP\IRequest;
 
 /**
- * Office setup API. Approvers and Nextcloud admins only.
+ * Office API. Approvers and Nextcloud admins for everything; people with the quote follow-up
+ * setting for their own company's quotes only (follow-up, Won, Lost).
  */
 class OfficeApiController extends OCSController {
 	public function __construct(
@@ -29,6 +34,10 @@ class OfficeApiController extends OCSController {
 		private QuoteService $quotes,
 		private JobMapper $jobs,
 		private CompanyMapper $companies,
+		private WonService $won,
+		private JobNumbers $numbers,
+		private DeckService $deck,
+		private ITimeFactory $time,
 		private ?string $userId,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -42,13 +51,71 @@ class OfficeApiController extends OCSController {
 	#[ApiRoute(verb: 'GET', url: '/api/v1/office/setup')]
 	public function setup(): DataResponse {
 		if (!$this->setup->canManage($this->userId)) {
-			return $this->denied();
+			$co = $this->setup->followUpCompany($this->userId);
+			if ($co === null) {
+				return $this->denied();
+			}
+			return new DataResponse($this->followUpView($co));
 		}
 		return new DataResponse($this->setup->all() + [
+			'role' => 'office',
 			'accounts' => $this->setup->accounts($this->userId),
 			'talk' => $this->talk->available(),
+			'deck' => $this->deck->available(),
 			'quoteNext' => $this->quoteNext(),
+			'jobNext' => $this->jobNext(),
 		]);
+	}
+
+	/**
+	 * What the follow-up role sees: their company's quotes and the jobs won from them;
+	 * people's names only (for "quoted by"); no setup, pay or other companies' quotes.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function followUpView(int $companyId): array {
+		$c = $this->companies->getById($companyId);
+		$quotes = $this->jobs->findWhere(['company_id' => $companyId, 'kind' => 'quote'], 'number');
+		$jobIds = array_filter(array_map(fn (Job $q) => $q->getWonJobId(), $quotes));
+		$jobs = array_values(array_filter($this->jobs->findWhere(['company_id' => $companyId, 'kind' => 'job'], 'number'),
+			fn (Job $j) => in_array($j->getId(), $jobIds, true)));
+		$people = $this->setup->peopleNames();
+		return [
+			'role' => 'followup',
+			'companies' => $c === null ? [] : [['id' => $c->getId(), 'code' => $c->getCode(), 'name' => $c->getName()]],
+			'people' => $people,
+			'jobs' => array_map(fn (Job $j) => $this->forFollowUp($j), array_merge($quotes, $jobs)),
+		];
+	}
+
+	/** @return array<string, mixed> */
+	private function forFollowUp(Job $j): array {
+		$keep = ['id', 'companyId', 'number', 'kind', 'status', 'customer', 'description', 'sitePlace', 'siteState', 'salesRef',
+			'wonJobId', 'quoteId', 'folderPath', 'crewFolders', 'dueDate', 'estimatorId', 'workType', 'createdAt', 'followupDate',
+			'followupNotes', 'wonSteps', 'wonAt', 'talkToken', 'soldValue'];
+		return array_intersect_key($j->jsonSerialize(), array_flip($keep));
+	}
+
+	/** Approver/admin, or the follow-up role for this job's company. */
+	private function canFollowUp(Job $j): bool {
+		return $this->setup->canManage($this->userId)
+			|| ($this->setup->followUpCompany($this->userId) !== null && $this->setup->followUpCompany($this->userId) === $j->getCompanyId());
+	}
+
+	private function year(): int {
+		return (int)$this->time->getDateTime()->format('Y');
+	}
+
+	/** @return array<int, array{job: string, sales: ?string}> company id => next job numbers */
+	private function jobNext(): array {
+		$out = [];
+		foreach ($this->companies->findWhere([], 'code') as $c) {
+			$out[$c->getId()] = [
+				'job' => $this->numbers->peekNext($c, $this->year()),
+				'sales' => trim((string)$c->getSalesRefPrefix()) !== '' ? $this->numbers->peekSales($c, $this->year()) : null,
+			];
+		}
+		return $out;
 	}
 
 	/** @return array<int, string> company id => next quote number */
@@ -70,9 +137,21 @@ class OfficeApiController extends OCSController {
 		if (!$this->setup->canManage($this->userId)) {
 			return $this->denied();
 		}
+		if ($kind === 'job' && ($data['status'] ?? null) === 'won') {
+			$old = isset($data['id']) ? $this->jobs->getById((int)$data['id']) : null;
+			if ($old === null || $old->getStatus() !== 'won') {
+				return new DataResponse(['errors' => ['Use “Won” on the Quotes tab (or move the Deck card) so the job, folders and chat are made.']], Http::STATUS_UNPROCESSABLE_ENTITY);
+			}
+		}
 		$r = $this->setup->save($kind, $data, (string)$this->userId);
 		if ($r['errors'] !== []) {
 			return new DataResponse(['errors' => $r['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		if ($kind === 'job' && in_array($r['row']['kind'] ?? '', ['quote', 'job'], true) && ($r['row']['deckCardId'] ?? null)) {
+			$j = $this->jobs->getById((int)$r['row']['id']);
+			if ($j !== null) {
+				$this->deck->ensureCard($j, (string)$this->userId);
+			}
 		}
 		return new DataResponse($r['row']);
 	}
@@ -145,7 +224,7 @@ class OfficeApiController extends OCSController {
 		}
 		$job = $r['job'];
 		return new DataResponse($job->jsonSerialize() + [
-			'crewFolder' => rtrim((string)$job->getFolderPath(), '/') . '/' . TalkService::crewFolderName($job),
+			'crewFolder' => explode("\n", (string)$job->getCrewFolders())[0] ?: null,
 		]);
 	}
 
@@ -206,7 +285,14 @@ class OfficeApiController extends OCSController {
 		if ($r['errors'] !== []) {
 			return new DataResponse(['errors' => $r['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
-		return new DataResponse(['row' => $r['row'], 'notes' => $r['notes'], 'quoteNext' => $this->quoteNext()]);
+		$notes = $r['notes'];
+		$row = $r['row'];
+		$q = $this->jobs->getById((int)$row['id']);
+		if ($q !== null && $this->deck->available()) {
+			$notes = array_merge($notes, $this->deck->ensureCard($q, (string)$this->userId));
+			$row = ($this->jobs->getById((int)$row['id']) ?? $q)->jsonSerialize();
+		}
+		return new DataResponse(['row' => $row, 'notes' => $notes, 'quoteNext' => $this->quoteNext()]);
 	}
 
 	/**
@@ -248,5 +334,138 @@ class OfficeApiController extends OCSController {
 			return new DataResponse(['errors' => $errors], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
 		return new DataResponse(['quoteNext' => $this->quoteNext()]);
+	}
+
+	private function quoteFor(int $jobId): ?Job {
+		$j = $this->jobs->getById($jobId);
+		return $j !== null && $j->getKind() === 'quote' ? $j : null;
+	}
+
+	/**
+	 * Save a quote's follow-up date and notes. Approvers and the follow-up role.
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote-followup')]
+	public function followUp(int $jobId, ?string $followupDate = null, ?string $followupNotes = null): DataResponse {
+		$q = $this->quoteFor($jobId);
+		if ($q === null) {
+			return new DataResponse(['message' => 'Unknown quote.'], Http::STATUS_NOT_FOUND);
+		}
+		if (!$this->canFollowUp($q)) {
+			return $this->denied();
+		}
+		$r = $this->setup->save('job', ['id' => $jobId, 'followupDate' => $followupDate === '' ? null : $followupDate, 'followupNotes' => $followupNotes], (string)$this->userId);
+		if ($r['errors'] !== []) {
+			return new DataResponse(['errors' => $r['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		return new DataResponse(['row' => $this->forFollowUp($this->jobs->getById($jobId))]);
+	}
+
+	/**
+	 * Won: make the job, then do the folder, estimate, crew folder, chat and card steps.
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote-won')]
+	public function markWon(int $jobId): DataResponse {
+		$q = $this->quoteFor($jobId);
+		if ($q === null) {
+			return new DataResponse(['message' => 'Unknown quote.'], Http::STATUS_NOT_FOUND);
+		}
+		if (!$this->canFollowUp($q)) {
+			return $this->denied();
+		}
+		$r = $this->won->markWon($q, (string)$this->userId, 'quotes tab');
+		if ($r['job'] === null) {
+			return new DataResponse(['errors' => $r['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		@set_time_limit(0);
+		$f = $this->won->finish($r['job'], (string)$this->userId);
+		return new DataResponse([
+			'quote' => $this->forFollowUp($this->jobs->getById($jobId)),
+			'job' => $this->forFollowUp($f['job']),
+			'steps' => $f['steps'],
+		]);
+	}
+
+	/**
+	 * Retry the Won steps that didn't work (e.g. after fixing a folder setting).
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-job-finish')]
+	public function finishWon(int $jobId): DataResponse {
+		$job = $this->jobs->getById($jobId);
+		if ($job === null || $job->getKind() !== 'job' || !$job->getQuoteId()) {
+			return new DataResponse(['message' => 'Unknown won job.'], Http::STATUS_NOT_FOUND);
+		}
+		if (!$this->canFollowUp($job)) {
+			return $this->denied();
+		}
+		@set_time_limit(0);
+		$f = $this->won->finish($job, (string)$this->userId);
+		return new DataResponse(['job' => $this->forFollowUp($f['job']), 'steps' => $f['steps']]);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote-lost')]
+	public function markLost(int $jobId): DataResponse {
+		$q = $this->quoteFor($jobId);
+		if ($q === null) {
+			return new DataResponse(['message' => 'Unknown quote.'], Http::STATUS_NOT_FOUND);
+		}
+		if (!$this->canFollowUp($q)) {
+			return $this->denied();
+		}
+		$err = $this->won->markLost($q, (string)$this->userId, 'quotes tab');
+		if ($err !== null) {
+			return new DataResponse(['errors' => [$err]], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		$q = $this->jobs->getById($jobId);
+		$notes = $this->deck->ensureCard($q, (string)$this->userId);
+		return new DataResponse(['row' => $this->forFollowUp($q), 'notes' => $notes]);
+	}
+
+	/**
+	 * Set where a company's job numbers (or its sales rep's numbers) continue from.
+	 *
+	 * @param string $kind job or sales
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-job-counter')]
+	public function jobCounter(int $companyId, int $next, string $kind = 'job'): DataResponse {
+		if (!$this->setup->canManage($this->userId)) {
+			return $this->denied();
+		}
+		$c = $this->companies->getById($companyId);
+		if ($c === null) {
+			return new DataResponse(['message' => 'Unknown company.'], Http::STATUS_NOT_FOUND);
+		}
+		$errors = $kind === 'sales' ? $this->numbers->setNextSales($c, $next, $this->year()) : $this->numbers->setNext($c, $next, $this->year());
+		if ($errors !== []) {
+			return new DataResponse(['errors' => $errors], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		return new DataResponse(['jobNext' => $this->jobNext()]);
+	}
+
+	/**
+	 * Give every open quote of a company a Deck card (e.g. quotes added before Deck was set up).
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-deck-cards')]
+	public function deckCards(int $companyId): DataResponse {
+		if (!$this->setup->canManage($this->userId)) {
+			return $this->denied();
+		}
+		$made = 0;
+		$notes = [];
+		foreach ($this->jobs->findWhere(['company_id' => $companyId, 'kind' => 'quote', 'status' => 'open'], 'number') as $q) {
+			$had = $q->getDeckCardId();
+			$n = $this->deck->ensureCard($q, (string)$this->userId);
+			if ($n !== []) {
+				$notes = array_merge($notes, [$q->getNumber() . ': ' . implode(' ', $n)]);
+			} elseif (!$had) {
+				$made++;
+			}
+		}
+		return new DataResponse(['created' => $made, 'notes' => array_values(array_unique($notes))]);
 	}
 }

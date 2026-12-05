@@ -55,6 +55,7 @@ class Person extends Entity implements JsonSerializable {
 	protected $canBeCrew = null;
 	protected $isApprover = null;
 	protected $active = null;
+	protected $quoteFollowup = null;
 
 	public function __construct() {
 		$this->addType('uid', 'string');
@@ -72,6 +73,7 @@ class Person extends Entity implements JsonSerializable {
 		$this->addType('canBeCrew', 'boolean');
 		$this->addType('isApprover', 'boolean');
 		$this->addType('active', 'boolean');
+		$this->addType('quoteFollowup', 'boolean');
 	}
 
 	public function jsonSerialize(): array {
@@ -92,6 +94,7 @@ class Person extends Entity implements JsonSerializable {
 			'canBeCrew' => $this->canBeCrew,
 			'isApprover' => $this->isApprover,
 			'active' => $this->active,
+			'quoteFollowup' => $this->quoteFollowup,
 		];
 	}
 }

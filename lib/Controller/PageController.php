@@ -37,7 +37,7 @@ class PageController extends Controller {
 	#[NoCSRFRequired]
 	#[FrontpageRoute(verb: 'GET', url: '/office')]
 	public function office(): TemplateResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOpenOffice($this->userId)) {
 			return new TemplateResponse(Application::APP_ID, 'denied');
 		}
 		Util::addScript(Application::APP_ID, 'crewledger-common');

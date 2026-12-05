@@ -26,8 +26,8 @@ use Psr\Log\LoggerInterface;
  * Talk conversations for jobs.
  *
  * Each job can have one Talk conversation. Everyone in the company's crew group is in it,
- * and the job's "Crew" folder is shared into it for photos, drawings and scope. Closed jobs
- * become read-only. Talk is optional: when it isn't installed, these calls do nothing.
+ * and the job's crew-side folder(s) (see JobFolders) are shared into it for photos, drawings
+ * and scope. Closed jobs become read-only. Talk is optional: when it isn't installed, these calls do nothing.
  *
  * Talk has no public API for adding groups or making conversations read-only, so this uses
  * Talk's own services, looked up by name and wrapped so a Talk change can't break time entry.
@@ -51,6 +51,7 @@ class TalkService {
 		private CompanyMapper $companies,
 		private JobMapper $jobs,
 		private PersonMapper $people,
+		private JobFolders $folders,
 		private LoggerInterface $logger,
 	) {
 	}
@@ -63,24 +64,10 @@ class TalkService {
 		return $token ? $this->urls->linkToRouteAbsolute('spreed.Page.showCall', ['token' => $token]) : null;
 	}
 
-	/** Conversation name: "8861 · IMSC · HE10108rA qty 36". */
+	/** Conversation name: "8861 · Acme · HX-100 qty 36". */
 	public static function roomName(Job $job): string {
 		$name = implode(' · ', array_filter([$job->getNumber(), $job->getCustomer(), $job->getDescription()]));
 		return mb_substr($name, 0, 250);
-	}
-
-	/** Folder name for a job: "8861 IMSC", with characters Files doesn't allow removed. */
-	public static function folderName(Job $job): string {
-		$name = trim($job->getNumber() . ' ' . ($job->getCustomer() ?? ''));
-		$name = (string)preg_replace('#[\\\\/:*?"<>|\x00-\x1F]+#', ' ', $name);
-		$name = (string)preg_replace('/\.{2,}/', ' ', $name);
-		$name = trim((string)preg_replace('/\s+/', ' ', $name), ' .');
-		return mb_substr($name !== '' ? $name : 'job', 0, 120);
-	}
-
-	/** The subfolder shared into the chat: "8861 IMSC - Crew". */
-	public static function crewFolderName(Job $job): string {
-		return self::folderName($job) . ' - Crew';
 	}
 
 	public static function defaultGroupId(Company $c): string {
@@ -173,14 +160,20 @@ class TalkService {
 				}
 			}
 
-			$folder = $this->jobFolder($company, $job, $uid);
-			// Named with the job so it's recognisable in everyone's Talk folder.
-			$crewName = self::crewFolderName($job);
-			$crew = $folder->nodeExists($crewName) ? $folder->get($crewName) : $folder->newFolder($crewName);
-			if ($crew instanceof Folder) {
-				$this->shareIntoRoom($crew, $room->getToken(), $uid);
+			// The crew-side folder(s) from the company settings, never a private copy.
+			$crew = $this->folders->ensureCrewFolders($company, $job, $uid);
+			if ($crew['paths'] === []) {
+				$job = $this->jobs->update($job);
+				return ['job' => $job, 'errors' => $crew['errors'] ?: ['No crew folder to share into the chat.']];
 			}
-			$job->setFolderPath($this->root->getUserFolder($uid)->getRelativePath($folder->getPath()));
+			$job->setCrewFolders(implode("\n", $crew['paths']));
+			$home = $this->root->getUserFolder($uid);
+			foreach ($crew['paths'] as $p) {
+				$f = $home->get($p);
+				if ($f instanceof Folder) {
+					$this->shareIntoRoom($f, $room->getToken(), $uid);
+				}
+			}
 			$job = $this->jobs->update($job);
 			return ['job' => $job, 'errors' => []];
 		} catch (\Throwable $e) {
@@ -250,38 +243,10 @@ class TalkService {
 			: trim(implode("\n", array_filter([
 				$job->getCustomer() ? 'Customer: ' . $job->getCustomer() : null,
 				$job->getSiteState() ? 'Site: ' . $job->getSitePlace() . ', ' . $job->getSiteState() : null,
-				'Photos, drawings and scope go in the shared “' . self::crewFolderName($job) . '” folder.',
+				'Photos, drawings and scope go in the shared “' . JobFolders::crewName($job) . '” folder.',
 			])));
 		$svc->setDescription($room, mb_substr($desc, 0, 2000));
 		$svc->setReadOnly($room, $closed ? self::READ_ONLY : self::READ_WRITE);
-	}
-
-	/** "<jobs folder>/<number customer>", created in the acting approver's Files. */
-	private function jobFolder(Company $c, Job $job, string $uid): Folder {
-		$base = trim((string)($c->getJobsFolder() ?: 'CrewLedger Jobs/' . $c->getCode()), '/');
-		$folder = $this->root->getUserFolder($uid);
-		if ($job->getFolderPath()) {
-			try {
-				$existing = $folder->get($job->getFolderPath());
-				if ($existing instanceof Folder) {
-					return $existing;
-				}
-			} catch (\Throwable) {
-				// moved or deleted: make it again below
-			}
-		}
-		foreach (array_merge(explode('/', $base), [self::folderName($job)]) as $part) {
-			$part = trim($part);
-			if ($part === '' || $part === '.' || $part === '..') {
-				continue;
-			}
-			$next = $folder->nodeExists($part) ? $folder->get($part) : $folder->newFolder($part);
-			if (!$next instanceof Folder) {
-				throw new \RuntimeException("“{$part}” exists but isn’t a folder.");
-			}
-			$folder = $next;
-		}
-		return $folder;
 	}
 
 	private function shareIntoRoom(Folder $folder, string $token, string $uid): void {

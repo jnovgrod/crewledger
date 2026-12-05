@@ -557,7 +557,7 @@ def import_row(nc, r, st, args, checkpoint):
                     return
                 raise
             # Into the folder shared with the chat, so everyone in it can open the old files.
-            token, target = job['talkToken'], job['crewFolder'].strip('/') + '/Teams'
+            token, target = job['talkToken'], (job.get('crewFolder') or '').strip('/') + '/Teams'
         else:
             name = (r.get('room_name') or '').strip() or f"{company} {r['channel']}"
             base = args.archive_folder if action == 'archive' else args.rooms_folder

@@ -85,6 +85,69 @@ class OdsTemplate {
 	}
 
 	/**
+	 * Read the numbers in named cells, e.g. an estimate's totals (est_sell_total…).
+	 * Uses the values the spreadsheet saved with its formulas, so the estimate must have been
+	 * saved in LibreOffice or Collabora after its last change (they always do). Names the file
+	 * doesn't have, and cells that aren't numbers, come back as null.
+	 *
+	 * @param list<string> $names
+	 * @return array<string, ?float>
+	 */
+	public static function read(string $bytes, array $names, string $tmpFile): array {
+		if (file_put_contents($tmpFile, $bytes) === false) {
+			throw new \RuntimeException('Could not write a temporary file.');
+		}
+		$zip = new ZipArchive();
+		if ($zip->open($tmpFile) !== true) {
+			throw new \RuntimeException('The estimate isn’t a valid .ods file.');
+		}
+		$xml = $zip->getFromName('content.xml');
+		$zip->close();
+		if ($xml === false) {
+			throw new \RuntimeException('The estimate isn’t a valid .ods file.');
+		}
+		return self::readContent($xml, $names);
+	}
+
+	/**
+	 * @param list<string> $names
+	 * @return array<string, ?float>
+	 */
+	public static function readContent(string $xml, array $names): array {
+		$out = array_fill_keys($names, null);
+		$doc = new DOMDocument();
+		if (!$doc->loadXML($xml, LIBXML_NONET)) {
+			throw new \RuntimeException('The estimate’s content can’t be read.');
+		}
+		$xp = new DOMXPath($doc);
+		$xp->registerNamespace('table', self::NS_TABLE);
+		$refs = [];
+		foreach ($xp->query('//table:named-range') as $nr) {
+			/** @var DOMElement $nr */
+			$refs[$nr->getAttributeNS(self::NS_TABLE, 'name')] ??= $nr->getAttributeNS(self::NS_TABLE, 'cell-range-address');
+		}
+		foreach ($xp->query('//table:named-expression') as $ne) {
+			/** @var DOMElement $ne */
+			// A name defined as a single cell, e.g. of:=[$Estimate.$F$40]
+			$expr = (string)preg_replace('/^(of:)?=?\[?|\]$/', '', $ne->getAttributeNS(self::NS_TABLE, 'expression'));
+			$refs[$ne->getAttributeNS(self::NS_TABLE, 'name')] ??= $expr;
+		}
+		foreach ($names as $name) {
+			$ref = isset($refs[$name]) ? self::parseAddress($refs[$name]) : null;
+			$cell = $ref === null ? null : self::cell($xp, $ref['sheet'], $ref['row'], $ref['col']);
+			if ($cell === null) {
+				continue;
+			}
+			$type = $cell->getAttributeNS(self::NS_OFFICE, 'value-type');
+			$v = $cell->getAttributeNS(self::NS_OFFICE, 'value');
+			if (in_array($type, ['float', 'currency', 'percentage'], true) && is_numeric($v)) {
+				$out[$name] = (float)$v;
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * "$Estimate.$B$2", "$'Cost Build-up'.$C$10" or a range "…$B$2:.$D$4" (first cell is used).
 	 *
 	 * @return array{sheet: string, col: int, row: int}|null zero-based column and row

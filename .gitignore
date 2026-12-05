@@ -4,3 +4,4 @@ composer.lock
 *.csr
 seed*.json
 .phpunit.cache/
+__pycache__/

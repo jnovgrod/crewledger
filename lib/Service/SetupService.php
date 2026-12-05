@@ -28,25 +28,27 @@ class SetupService {
 			'payPeriodDays' => 'i', 'payPeriodAnchor' => 's',
 			'crewGroup' => 's', 'jobsFolder' => 's', 'talkAuto' => 'b',
 			'quotePrefix' => 's', 'quotesFolder' => 's', 'estimateTemplate' => 's', 'quoteSubfolders' => 's',
+			'jobNumbering' => 's', 'salesRefPrefix' => 's', 'crewFolders' => 's', 'deckBoards' => 's', 'deckStacks' => 's',
 		],
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
 			'companyId' => 'i', 'role' => 's', 'isForeman' => 'b', 'payType' => 's', 'onPayroll' => 'b',
-			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b',
+			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b',
 		],
 		'job' => [
 			'companyId' => 'i', 'number' => 's', 'kind' => 's', 'status' => 's', 'customer' => 's', 'description' => 's',
 			'sitePlace' => 's', 'siteState' => 's', 'salesRef' => 's', 'pinned' => 'b', 'prevailing' => 'b', 'notes' => 's',
-			'dueDate' => 's', 'estimatorId' => 'i', 'workType' => 's',
+			'dueDate' => 's', 'estimatorId' => 'i', 'workType' => 's', 'followupDate' => 's', 'followupNotes' => 's',
 		],
 	];
 
 	/** Longest text each field may hold (matches the database columns). */
 	private const MAX = [
 		'company' => ['code' => 16, 'name' => 128, 'shopPlace' => 128, 'shopState' => 2, 'payPeriodAnchor' => 10, 'crewGroup' => 64, 'jobsFolder' => 255,
-			'quotePrefix' => 4, 'quotesFolder' => 255, 'estimateTemplate' => 512, 'quoteSubfolders' => 255],
+			'quotePrefix' => 4, 'quotesFolder' => 255, 'estimateTemplate' => 512, 'quoteSubfolders' => 255,
+			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255],
 		'person' => ['uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8],
-		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16],
+		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000],
 	];
 
 	private const ENUMS = [
@@ -55,6 +57,7 @@ class SetupService {
 		'job.kind' => ['job', 'standing', 'quote', 'overhead', 'timeoff'],
 		'job.status' => ['open', 'closed', 'won', 'lost'],
 		'job.workType' => ['fab', 'mach', 'mix', 'field'],
+		'company.jobNumbering' => ['serial', 'yearly'],
 	];
 
 	public function __construct(
@@ -81,6 +84,29 @@ class SetupService {
 		}
 		$p = $this->people->findOneWhere(['uid' => $uid, 'active' => true]);
 		return $p !== null && (bool)$p->getIsApprover();
+	}
+
+	/**
+	 * Quote follow-up role: the company whose quotes this person follows up, or null.
+	 * A per-person setting, separate from approver rights.
+	 */
+	public function followUpCompany(?string $uid): ?int {
+		if ($uid === null) {
+			return null;
+		}
+		$p = $this->people->findOneWhere(['uid' => $uid, 'active' => true]);
+		return $p !== null && $p->getQuoteFollowup() ? (int)$p->getCompanyId() : null;
+	}
+
+	/** Office page: approvers and admins see everything; the follow-up role sees the Quotes tab only. */
+	public function canOpenOffice(?string $uid): bool {
+		return $this->canManage($uid) || $this->followUpCompany($uid) !== null;
+	}
+
+	/** @return list<array{id: int, displayName: ?string, companyId: ?int, active: ?bool}> names only, for pickers */
+	public function peopleNames(): array {
+		return array_map(fn (Person $p) => ['id' => (int)$p->getId(), 'displayName' => $p->getDisplayName(), 'companyId' => $p->getCompanyId(), 'active' => $p->getActive()],
+			$this->people->findWhere([], 'last_name'));
 	}
 
 	/** @return array<string, list<array<string, mixed>>> */
@@ -208,6 +234,7 @@ class SetupService {
 			$e->setIsForeman(false);
 			$e->setCanBeCrew(false);
 			$e->setIsApprover(false);
+			$e->setQuoteFollowup(false);
 		} elseif ($e instanceof Job) {
 			$e->setKind('job');
 			$e->setStatus('open');
@@ -255,6 +282,9 @@ class SetupService {
 		if ($e instanceof Company && $e->getQuotePrefix() !== null) {
 			$e->setQuotePrefix(strtoupper($e->getQuotePrefix()));
 		}
+		if ($e instanceof Company && $e->getSalesRefPrefix() !== null) {
+			$e->setSalesRefPrefix(strtoupper($e->getSalesRefPrefix()));
+		}
 	}
 
 	/** @return list<string> */
@@ -291,6 +321,18 @@ class SetupService {
 			}
 			if ($e->getQuoteSubfolders() !== null && QuoteService::subfolderNames($e->getQuoteSubfolders()) === null) {
 				$errors[] = 'Quote subfolders are names separated by commas, without / \\ : * ? " < > |';
+			}
+			if ($e->getSalesRefPrefix() !== null && !preg_match('/^[A-Z]{1,8}$/', $e->getSalesRefPrefix())) {
+				$errors[] = 'The sales rep job prefix must be letters only, e.g. SP.';
+			}
+			if ($e->getCrewFolders() !== null && JobFolders::parseMap($e->getCrewFolders()) === null) {
+				$errors[] = 'Crew folders: folder names, or “fab: folder; mach: folder”, without .. \\ : * ? " < > |';
+			}
+			if ($e->getDeckBoards() !== null && JobFolders::parseMap($e->getDeckBoards()) === null) {
+				$errors[] = 'Deck boards: a board name, or “fab: board; mach: board”.';
+			}
+			if ($e->getDeckStacks() !== null && count(DeckService::stackNames($e)) !== 3) {
+				$errors[] = 'Deck stacks: three names separated by commas — new quotes, won, lost.';
 			}
 			if ($e->getQuotePrefix() !== null && !preg_match('/^[A-Z]{1,4}$/', $e->getQuotePrefix())) {
 				$errors[] = 'The quote letter must be 1 to 4 letters, e.g. L.';
@@ -352,6 +394,9 @@ class SetupService {
 			}
 			if ($e->getDueDate() !== null && !EntryRules::isDate($e->getDueDate())) {
 				$errors[] = 'Due date must be a date.';
+			}
+			if ($e->getFollowupDate() !== null && !EntryRules::isDate($e->getFollowupDate())) {
+				$errors[] = 'Follow-up date must be a date.';
 			}
 			if ($e->getEstimatorId() !== null && $this->people->getById($e->getEstimatorId()) === null) {
 				$errors[] = 'Pick the estimator from the People list.';

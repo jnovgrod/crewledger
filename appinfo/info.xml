@@ -16,7 +16,7 @@
 - Quotes with automatic numbering, a quote folder and a filled-in copy of your estimate template
 - Office page for companies, people and jobs
 - A Talk chat for each job, with the crew and a shared folder for photos and drawings]]></description>
-	<version>0.3.0</version>
+	<version>0.4.0</version>
 	<licence>agpl</licence>
 	<author mail="362876789+jnovgrod@users.noreply.github.com" homepage="https://github.com/jnovgrod">Jordan Novgrod</author>
 	<namespace>CrewLedger</namespace>
@@ -28,6 +28,9 @@
 		<php min-version="8.2"/>
 		<nextcloud min-version="32" max-version="36"/>
 	</dependencies>
+	<background-jobs>
+		<job>OCA\CrewLedger\BackgroundJob\DeckSync</job>
+	</background-jobs>
 	<commands>
 		<command>OCA\CrewLedger\Command\Import</command>
 	</commands>

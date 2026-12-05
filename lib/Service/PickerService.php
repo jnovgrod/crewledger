@@ -31,6 +31,19 @@ class PickerService {
 		if ($query !== '') {
 			$open = $this->jobs->search($query, ['open'], 60);
 			$closed = $this->jobs->search($query, ['closed'], 20);
+			// A won quote's number finds its job ("L26-0412" → 8699).
+			$seen = array_flip(array_map(fn (Job $j) => $j->getId(), array_merge($open, $closed)));
+			foreach ($this->jobs->search($query, ['won'], 20) as $q) {
+				$j = $q->getWonJobId() ? $this->jobs->getById((int)$q->getWonJobId()) : null;
+				if ($j !== null && !isset($seen[$j->getId()])) {
+					$seen[$j->getId()] = true;
+					if ($j->getStatus() === 'open') {
+						$open[] = $j;
+					} else {
+						$closed[] = $j;
+					}
+				}
+			}
 			return [
 				'active' => $map(array_filter($open, fn (Job $j) => in_array($j->getKind(), ['job', 'standing', 'overhead', 'timeoff'], true))),
 				'quotes' => $map(array_filter($open, fn (Job $j) => $j->getKind() === 'quote')),

@@ -84,24 +84,34 @@ class QuoteService {
 	public function allocate(Company $c, ?int $year = null): string {
 		$year ??= $this->year();
 		$this->ensureCounter($c, $year);
+		return $this->take($c, $year, 'quote', fn (int $v) => self::format(self::prefix($c), $year, $v));
+	}
+
+	/**
+	 * Take the next value of a counter and return it formatted, skipping numbers already in use.
+	 * Two people taking at once each get their own number: the update only succeeds on the value read.
+	 *
+	 * @param callable(int): string $format
+	 */
+	public function take(Company $c, int $year, string $kind, callable $format): string {
 		for ($i = 0; $i < 200; $i++) {
-			$v = (int)$this->counterValue((int)$c->getId(), $year);
+			$v = (int)$this->counterValue((int)$c->getId(), $year, $kind);
 			$qb = $this->db->getQueryBuilder();
 			$qb->update('cl_counters')
 				->set('next_value', $qb->createNamedParameter($v + 1, IQueryBuilder::PARAM_INT))
 				->where($qb->expr()->eq('company_id', $qb->createNamedParameter($c->getId(), IQueryBuilder::PARAM_INT)))
-				->andWhere($qb->expr()->eq('kind', $qb->createNamedParameter('quote')))
+				->andWhere($qb->expr()->eq('kind', $qb->createNamedParameter($kind)))
 				->andWhere($qb->expr()->eq('year', $qb->createNamedParameter($year, IQueryBuilder::PARAM_INT)))
 				->andWhere($qb->expr()->eq('next_value', $qb->createNamedParameter($v, IQueryBuilder::PARAM_INT)));
 			if ($qb->executeStatement() !== 1) {
 				continue; // someone else took it; try again
 			}
-			$number = self::format(self::prefix($c), $year, $v);
+			$number = $format($v);
 			if (!$this->numberUsed($c, $number)) {
 				return $number;
 			}
 		}
-		throw new \RuntimeException('Could not get a free quote number.');
+		throw new \RuntimeException('Could not get a free ' . $kind . ' number.');
 	}
 
 	/**
@@ -117,22 +127,27 @@ class QuoteService {
 		if ($this->numberUsed($c, self::format(self::prefix($c), $year, $next))) {
 			return [self::format(self::prefix($c), $year, $next) . ' is already used.'];
 		}
-		$this->ensureCounter($c, $year);
+		$this->writeCounter($c, $year, 'quote', $next);
+		return [];
+	}
+
+	/** Set a counter's next value, creating the counter if needed. */
+	public function writeCounter(Company $c, int $year, string $kind, int $next): void {
+		$this->ensureCounter($c, $year, $kind, $next);
 		$qb = $this->db->getQueryBuilder();
 		$qb->update('cl_counters')
 			->set('next_value', $qb->createNamedParameter($next, IQueryBuilder::PARAM_INT))
 			->where($qb->expr()->eq('company_id', $qb->createNamedParameter($c->getId(), IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->eq('kind', $qb->createNamedParameter('quote')))
+			->andWhere($qb->expr()->eq('kind', $qb->createNamedParameter($kind)))
 			->andWhere($qb->expr()->eq('year', $qb->createNamedParameter($year, IQueryBuilder::PARAM_INT)));
 		$qb->executeStatement();
-		return [];
 	}
 
-	private function counterValue(int $companyId, int $year): ?int {
+	public function counterValue(int $companyId, int $year, string $kind = 'quote'): ?int {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('next_value')->from('cl_counters')
 			->where($qb->expr()->eq('company_id', $qb->createNamedParameter($companyId, IQueryBuilder::PARAM_INT)))
-			->andWhere($qb->expr()->eq('kind', $qb->createNamedParameter('quote')))
+			->andWhere($qb->expr()->eq('kind', $qb->createNamedParameter($kind)))
 			->andWhere($qb->expr()->eq('year', $qb->createNamedParameter($year, IQueryBuilder::PARAM_INT)));
 		$r = $qb->executeQuery();
 		$v = $r->fetchOne();
@@ -140,16 +155,16 @@ class QuoteService {
 		return $v === false ? null : (int)$v;
 	}
 
-	private function ensureCounter(Company $c, int $year): void {
-		if ($this->counterValue((int)$c->getId(), $year) !== null) {
+	public function ensureCounter(Company $c, int $year, string $kind = 'quote', ?int $first = null): void {
+		if ($this->counterValue((int)$c->getId(), $year, $kind) !== null) {
 			return;
 		}
 		$qb = $this->db->getQueryBuilder();
 		$qb->insert('cl_counters')->values([
 			'company_id' => $qb->createNamedParameter($c->getId(), IQueryBuilder::PARAM_INT),
-			'kind' => $qb->createNamedParameter('quote'),
+			'kind' => $qb->createNamedParameter($kind),
 			'year' => $qb->createNamedParameter($year, IQueryBuilder::PARAM_INT),
-			'next_value' => $qb->createNamedParameter($this->highestUsed($c, $year) + 1, IQueryBuilder::PARAM_INT),
+			'next_value' => $qb->createNamedParameter($first ?? ($this->highestUsed($c, $year) + 1), IQueryBuilder::PARAM_INT),
 		]);
 		try {
 			$qb->executeStatement();
@@ -179,7 +194,7 @@ class QuoteService {
 		return $max;
 	}
 
-	private function numberUsed(Company $c, string $number): bool {
+	public function numberUsed(Company $c, string $number): bool {
 		return $this->jobs->findOneWhere(['company_id' => (int)$c->getId(), 'number' => $number]) !== null;
 	}
 
