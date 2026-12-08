@@ -8,6 +8,8 @@ use JsonSerializable;
 use OCP\AppFramework\Db\Entity;
 
 /**
+ * @method ?bool getMultiCompany()
+ * @method void setMultiCompany(?bool $multiCompany)
  * @method ?string getUid()
  * @method void setUid(?string $uid)
  * @method ?string getEmail()
@@ -56,6 +58,7 @@ class Person extends Entity implements JsonSerializable {
 	protected $isApprover = null;
 	protected $active = null;
 	protected $quoteFollowup = null;
+	protected $multiCompany = null;
 
 	public function __construct() {
 		$this->addType('uid', 'string');
@@ -74,6 +77,7 @@ class Person extends Entity implements JsonSerializable {
 		$this->addType('isApprover', 'boolean');
 		$this->addType('active', 'boolean');
 		$this->addType('quoteFollowup', 'boolean');
+		$this->addType('multiCompany', 'boolean');
 	}
 
 	public function jsonSerialize(): array {
@@ -95,6 +99,7 @@ class Person extends Entity implements JsonSerializable {
 			'isApprover' => $this->isApprover,
 			'active' => $this->active,
 			'quoteFollowup' => $this->quoteFollowup,
+			'multiCompany' => $this->multiCompany,
 		];
 	}
 }

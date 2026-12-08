@@ -56,10 +56,12 @@
 			['kind', 'Type', 'select', Object.entries(KIND_LABEL)],
 			['status', 'Status', 'select', [['open', 'Open'], ['closed', 'Closed (invoiced)'], ['won', 'Quote won'], ['lost', 'Quote lost']]],
 			['customer', 'Customer', 'text'],
+			['jobCode', 'Job code', 'text', 'Type of work code from the company’s list, e.g. PM or SS. With the site’s state and county it makes the full number, e.g. 99-095-PM-12'],
+			['siteCounty', 'Site county or city', 'text', 'From the company’s locality list, e.g. South County'],
 			['description', 'Description', 'text', 'Part number, scope or building'],
 			['sitePlace', 'Job site town', 'text', 'Leave empty for shop-only work'],
 			['siteState', 'Job site state', 'text', 'Two letters, e.g. MD'],
-			['salesRef', 'Sales reference', 'text', 'Sales rep job number or customer PM'],
+			['salesRef', 'Sales reference', 'text', 'Sales rep’s job number'],
 			['prevailing', 'Prevailing wage job', 'check'],
 			['pinned', 'Pin to top of job picker', 'check'],
 			['folderPath', 'Office folder (in your Files)', 'text', 'Linked only; CrewLedger doesn’t move or rename it. Standing jobs: Data/Jobs/Standing/…'],
@@ -69,6 +71,8 @@
 		quote: () => [
 			['companyId', 'Company', 'select', companyOptions()],
 			['customer', 'Customer', 'text'],
+			['jobCode', 'Job code', 'text', 'Type of work code, e.g. PM or SS; it goes on the job when the quote is won'],
+			['siteCounty', 'Site county or city', 'text', 'From the company’s locality list'],
 			['description', 'Description or part', 'text', 'Part number, scope or building'],
 			['dueDate', 'Due', 'date'],
 			['estimatorId', 'Quoted by', 'select', estimatorOptions()],
@@ -96,6 +100,7 @@
 			['canBeCrew', 'Can be put on a crew sheet', 'check'],
 			['isApprover', 'Approves time and uses this office page', 'check'],
 			['quoteFollowup', 'Quote follow-up: sees their company’s quotes, sets follow-up, marks won or lost (can’t add or edit quotes)', 'check'],
+			['multiCompany', 'Works for both companies: their job picker shows every company’s jobs and overhead (pay, vacation and holiday stay with their employer)', 'check'],
 			['active', 'Active', 'check'],
 		],
 		company: () => [
@@ -111,6 +116,9 @@
 			['salesRefPrefix', 'Sales rep job prefix', 'text', 'e.g. SP. A quote marked “sales rep’s quote” becomes job SP + the rep’s job number, typed in when it’s won. Leave empty if none.'],
 			['deckBoards', 'Deck boards', 'text', 'Board for this company’s quote cards, or by type of work: “fab: Fabrication; mach: Machining”.'],
 			['deckStacks', 'Deck stacks', 'text', 'New quotes, won, lost, separated by commas. Empty = Quoted, Won, Lost. Missing stacks are added.'],
+			['jobCodes', 'Job codes (type of work)', 'text', 'e.g. SS = Structural steel; PM = Plant maintenance. Empty = any letters.'],
+			['stateCodes', 'State numbers (for the full job number)', 'text', 'e.g. VA = 1; MD = 2'],
+			['localityCodes', 'Locality numbers', 'text', 'e.g. 1 = Some City; 2 = Some County. A county not on the list is 0.'],
 			['lostCardDays', 'Archive lost Deck cards after (days)', 'text', 'Empty = 30. 0 = never. A closed job’s card is archived when it closes and comes back if it’s reopened.'],
 			['crewGroup', 'Crew group', 'text', 'Nextcloud group kept in step with this company’s people; everyone in it joins each job chat. Leave empty for the default.'],
 			['talkAuto', 'Make a Talk chat for each new job automatically', 'check'],
@@ -561,7 +569,7 @@
 		return h('aside', { class: 'clo-panel', 'aria-label': 'Quote ' + d.number },
 			h('h3', {}, 'Quote ' + d.number),
 			state.notes.length ? h('div', { class: 'clo-note', role: 'status' }, state.notes.map((n) => h('div', {}, n))) : null,
-			line('Customer', d.customer), line('Description', d.description), line('Quoted by', personName(d.estimatorId)),
+			line('Customer', d.customer), line('Job code', d.jobCode), line('Description', d.description), line('Quoted by', personName(d.estimatorId)),
 			line('Due', fmtDay(d.dueDate)), line('Type of work', WORK_LABEL[d.workType]), line('Status', QUOTE_STATUS[d.status]),
 			d.salesRep ? line('Sales rep’s quote', d.salesRef ? 'job number ' + d.salesRef : 'job number asked for at Won') : null,
 			d.folderPath ? h('p', {}, h('a', { class: 'clo-back', href: filesUrl(d.folderPath), target: '_blank', rel: 'noopener' }, 'Quote folder ↗')) : null,
@@ -634,6 +642,7 @@
 				['Type', (j) => KIND_LABEL[j.kind] || j.kind],
 				['Quote', (j) => (jobById(j.quoteId) || {}).number || ''],
 				['Customer', (j) => j.customer || ''],
+				['Code', (j) => j.jobCode || ''],
 				['Description', (j) => j.description || ''],
 				['Site', (j) => j.siteState ? `${j.sitePlace}, ${j.siteState}` : ''],
 				['PW', (j) => yesNo(j.prevailing)],
@@ -697,7 +706,7 @@
 		const rows = state.data.jobs.filter((j) => j.kind === 'quote'
 			&& (!f.company || String(j.companyId) === f.company)
 			&& (f.status === 'all' || (f.status === 'due' ? followUpDue(j) : j.status === f.status))
-			&& (!q || [j.number, j.customer, j.description, j.salesRef, (jobById(j.wonJobId) || {}).number].some((s) => s && s.toLowerCase().includes(q))))
+			&& (!q || [j.number, j.customer, j.description, j.salesRef, j.jobCode, (jobById(j.wonJobId) || {}).number].some((s) => s && s.toLowerCase().includes(q))))
 			.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.number || '').localeCompare(a.number || ''))
 		const day = today()
 		const due = state.data.jobs.filter((j) => followUpDue(j) && (!f.company || String(j.companyId) === f.company)).length
@@ -727,6 +736,7 @@
 				['Co', (j) => companyName(j.companyId)],
 				['Number', (j) => h('strong', {}, j.number)],
 				['Customer', (j) => j.customer || ''],
+				['Code', (j) => j.jobCode || ''],
 				['Description', (j) => j.description || ''],
 				['Type', (j) => WORK_LABEL[j.workType] || ''],
 				['Quoted by', (j) => personName(j.estimatorId)],

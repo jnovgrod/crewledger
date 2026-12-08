@@ -94,17 +94,17 @@ class EntryService {
 	/**
 	 * @return array{entry: ?Entry, errors: list<string>}
 	 */
-	public function create(Person $person, string $enteredBy, string $workDate, int $jobId, float $hours, string $note, string $location, ?string $tag): array {
+	public function create(Person $person, string $enteredBy, string $workDate, int $jobId, float $hours, string $note, string $location, ?string $tag, array $where = []): array {
 		if (!self::canSelfEnter($person)) {
 			return ['entry' => null, 'errors' => ['Your time is entered by your foreman.']];
 		}
 		$job = $this->job($jobId);
 		$employer = $this->company($person->getCompanyId());
-		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate), $person->getCompanyId());
+		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate), $person->getCompanyId(), (bool)$person->getMultiCompany(), $where['siteState'] ?? null);
 		if ($errors !== []) {
 			return ['entry' => null, 'errors' => $errors];
 		}
-		[$place, $state] = EntryRules::resolveLocation($location, $job, $employer);
+		[$place, $state] = $this->place($location, $job, $employer, $where);
 		$now = $this->time->getTime();
 		$e = new Entry();
 		$e->setPersonId($person->getId());
@@ -130,7 +130,7 @@ class EntryService {
 	 *
 	 * @return array{entry: ?Entry, errors: list<string>}
 	 */
-	public function update(Person $person, int $entryId, string $uid, string $workDate, int $jobId, float $hours, string $note, string $location, ?string $tag): array {
+	public function update(Person $person, int $entryId, string $uid, string $workDate, int $jobId, float $hours, string $note, string $location, ?string $tag, array $where = []): array {
 		/** @var ?Entry $e */
 		$e = $this->entries->getById($entryId);
 		if ($e === null || $e->getPersonId() !== $person->getId()) {
@@ -147,12 +147,12 @@ class EntryService {
 			return ['entry' => null, 'errors' => ['That pay period is closed.']];
 		}
 		$job = $this->job($jobId);
-		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate), $person->getCompanyId());
+		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate), $person->getCompanyId(), (bool)$person->getMultiCompany(), $where['siteState'] ?? null);
 		if ($errors !== []) {
 			return ['entry' => null, 'errors' => $errors];
 		}
 		$before = json_encode($e->jsonSerialize()) ?: null;
-		[$place, $state] = EntryRules::resolveLocation($location, $job, $employer);
+		[$place, $state] = $this->place($location, $job, $employer, $where);
 		$e->setWorkDate($workDate);
 		$e->setJobId($job->getId());
 		$e->setHours($hours);
@@ -206,6 +206,41 @@ class EntryService {
 			$out[] = $row;
 		}
 		return $out;
+	}
+
+	/** Every company's shop, for "where the work was done". @return list<array{id: int, code: string, name: string, place: ?string, state: string}> */
+	public function shops(): array {
+		$out = [];
+		foreach ($this->companies->findWhere([], 'code') as $c) {
+			if (($c->getShopState() ?? '') !== '') {
+				$out[] = ['id' => (int)$c->getId(), 'code' => (string)$c->getCode(), 'name' => (string)$c->getName(), 'place' => $c->getShopPlace(), 'state' => (string)$c->getShopState(),
+					'localities' => JobCode::names($c->getLocalityCodes())];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Town and state for an entry: the job site (typed on the phone when the job has none, and then
+	 * kept on the job), the employer's shop, or another company's shop picked on the phone.
+	 *
+	 * @param array{shopCompanyId?: ?int, sitePlace?: ?string, siteState?: ?string, siteCounty?: ?string} $where
+	 * @return array{0: ?string, 1: ?string}
+	 */
+	public function place(string $location, Job $job, ?Company $employer, array $where): array {
+		$shop = !empty($where['shopCompanyId']) ? $this->company((int)$where['shopCompanyId']) : null;
+		[$place, $state] = EntryRules::resolveLocation($location, $job, $employer, $shop, $where['sitePlace'] ?? null, $where['siteState'] ?? null);
+		if ($location === 'site' && ($job->getSiteState() ?? '') === '' && $state !== null) {
+			// Asked once: the typed site is kept on the job for the next entry and for prevailing wage.
+			$job->setSitePlace($place);
+			$job->setSiteState($state);
+			$county = EntryRules::cleanText($where['siteCounty'] ?? null, 64);
+			if ($county !== null && $county !== '' && ($job->getSiteCounty() ?? '') === '') {
+				$job->setSiteCounty($county);
+			}
+			$this->jobs->update($job);
+		}
+		return [$place, $state];
 	}
 
 	private function log(string $entity, int $id, string $action, ?string $reason, ?string $uid, ?string $data = null): void {

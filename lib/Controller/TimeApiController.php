@@ -45,6 +45,7 @@ class TimeApiController extends OCSController {
 		return new DataResponse([
 			'person' => $person->jsonSerialize(),
 			'company' => $this->entries->company($person->getCompanyId())?->jsonSerialize(),
+			'shops' => $this->entries->shops(),
 			'today' => $today,
 			'weekStart' => EntryRules::weekStart($today),
 			'canManage' => $this->setup->canManage($this->userId),
@@ -78,12 +79,12 @@ class TimeApiController extends OCSController {
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/entries')]
-	public function create(string $date, int $jobId, float $hours, string $note = '', string $location = 'shop', ?string $tag = null): DataResponse {
+	public function create(string $date, int $jobId, float $hours, string $note = '', string $location = 'shop', ?string $tag = null, ?int $shopCompanyId = null, ?string $sitePlace = null, ?string $siteState = null, ?string $siteCounty = null): DataResponse {
 		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
 		if ($person === null) {
 			return $this->notSetUp();
 		}
-		$result = $this->entries->create($person, $this->userId, $date, $jobId, $hours, $note, $location, $tag);
+		$result = $this->entries->create($person, $this->userId, $date, $jobId, $hours, $note, $location, $tag, ['shopCompanyId' => $shopCompanyId, 'sitePlace' => $sitePlace, 'siteState' => $siteState, 'siteCounty' => $siteCounty]);
 		if ($result['errors'] !== []) {
 			return new DataResponse(['errors' => $result['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
@@ -92,12 +93,12 @@ class TimeApiController extends OCSController {
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'PUT', url: '/api/v1/entries/{id}')]
-	public function update(int $id, string $date, int $jobId, float $hours, string $note = '', string $location = 'shop', ?string $tag = null): DataResponse {
+	public function update(int $id, string $date, int $jobId, float $hours, string $note = '', string $location = 'shop', ?string $tag = null, ?int $shopCompanyId = null, ?string $sitePlace = null, ?string $siteState = null, ?string $siteCounty = null): DataResponse {
 		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
 		if ($person === null) {
 			return $this->notSetUp();
 		}
-		$result = $this->entries->update($person, $id, $this->userId, $date, $jobId, $hours, $note, $location, $tag);
+		$result = $this->entries->update($person, $id, $this->userId, $date, $jobId, $hours, $note, $location, $tag, ['shopCompanyId' => $shopCompanyId, 'sitePlace' => $sitePlace, 'siteState' => $siteState, 'siteCounty' => $siteCounty]);
 		if ($result['errors'] !== []) {
 			return new DataResponse(['errors' => $result['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}

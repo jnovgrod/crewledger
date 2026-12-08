@@ -8,6 +8,12 @@ use JsonSerializable;
 use OCP\AppFramework\Db\Entity;
 
 /**
+ * @method ?string getLocalityCodes()
+ * @method void setLocalityCodes(?string $localityCodes)
+ * @method ?string getStateCodes()
+ * @method void setStateCodes(?string $stateCodes)
+ * @method ?string getJobCodes()
+ * @method void setJobCodes(?string $jobCodes)
  * @method ?int getLostCardDays()
  * @method void setLostCardDays(?int $lostCardDays)
  * @method ?string getCode()
@@ -58,6 +64,9 @@ class Company extends Entity implements JsonSerializable {
 	protected $deckStacks = null;
 	protected $quoteDigits = null;
 	protected $lostCardDays = null;
+	protected $jobCodes = null;
+	protected $stateCodes = null;
+	protected $localityCodes = null;
 
 	public function __construct() {
 		$this->addType('code', 'string');
@@ -80,6 +89,9 @@ class Company extends Entity implements JsonSerializable {
 		$this->addType('deckStacks', 'string');
 		$this->addType('quoteDigits', 'integer');
 		$this->addType('lostCardDays', 'integer');
+		$this->addType('jobCodes', 'string');
+		$this->addType('stateCodes', 'string');
+		$this->addType('localityCodes', 'string');
 	}
 
 	public function jsonSerialize(): array {
@@ -105,6 +117,9 @@ class Company extends Entity implements JsonSerializable {
 			'deckStacks' => $this->deckStacks,
 			'quoteDigits' => $this->quoteDigits,
 			'lostCardDays' => $this->lostCardDays,
+			'jobCodes' => $this->jobCodes,
+			'stateCodes' => $this->stateCodes,
+			'localityCodes' => $this->localityCodes,
 		];
 	}
 }

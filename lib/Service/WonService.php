@@ -121,6 +121,8 @@ class WonService {
 				$job->{'set' . $f}($quote->{'get' . $f}());
 			}
 			$job->setPrevailing((bool)$quote->getPrevailing());
+			$job->setJobCode($quote->getJobCode());
+			$job->setSiteCounty($quote->getSiteCounty());
 			$job->setPinned(false);
 			$job->setQuoteId((int)$quote->getId());
 			$job->setCreatedAt($now);

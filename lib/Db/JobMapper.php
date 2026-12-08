@@ -33,6 +33,7 @@ class JobMapper extends QBMapper {
 				$qb->expr()->iLike('number', $qb->createNamedParameter($like)),
 				$qb->expr()->iLike('customer', $qb->createNamedParameter($like)),
 				$qb->expr()->iLike('description', $qb->createNamedParameter($like)),
+				$qb->expr()->iLike('job_code', $qb->createNamedParameter($like)),
 			))
 			->orderBy('number')
 			->setMaxResults($limit);

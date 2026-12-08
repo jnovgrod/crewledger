@@ -29,6 +29,8 @@ class EntryRules {
 		string $today,
 		bool $periodClosed,
 		?int $employerId = null,
+		bool $multiCompany = false,
+		?string $typedSiteState = null,
 	): array {
 		$errors = [];
 		if ($job === null) {
@@ -49,14 +51,17 @@ class EntryRules {
 		} elseif (mb_strlen(trim($note)) > self::MAX_NOTE) {
 			$errors[] = 'Keep the note under ' . self::MAX_NOTE . ' characters.';
 		}
-		if ($job !== null && $employerId !== null && in_array($job->getKind(), ['overhead', 'timeoff'], true) && $job->getCompanyId() !== $employerId) {
+		// Someone who works for every company (multiCompany) may use the other company's overhead codes;
+		// vacation and holiday always stay with the employer.
+		$ownOnly = $multiCompany ? ['timeoff'] : ['overhead', 'timeoff'];
+		if ($job !== null && $employerId !== null && in_array($job->getKind(), $ownOnly, true) && $job->getCompanyId() !== $employerId) {
 			// Cross-company work goes on the other company's jobs, but overhead, vacation and holiday stay with the employer.
 			$errors[] = 'Use your own company’s ' . ($job->getKind() === 'timeoff' ? 'vacation and holiday codes.' : 'overhead codes.');
 		}
 		if (!in_array($location, ['shop', 'site'], true)) {
 			$errors[] = 'Where must be shop or site.';
-		} elseif ($location === 'site' && $job !== null && ($job->getSiteState() ?? '') === '') {
-			$errors[] = 'This job has no site location; log it as shop.';
+		} elseif ($location === 'site' && $job !== null && ($job->getSiteState() ?? '') === '' && !preg_match('/^[A-Z]{2}$/', strtoupper(trim((string)$typedSiteState)))) {
+			$errors[] = 'Type the job site’s town and state (two letters).';
 		}
 		if ($job !== null && self::isClosedJob($job) && !in_array($tag, self::TAGS, true)) {
 			$errors[] = 'Say whether this is added work, warranty or rework.';
@@ -86,11 +91,17 @@ class EntryRules {
 	 *
 	 * @return array{0: ?string, 1: ?string} [place, state]
 	 */
-	public static function resolveLocation(string $location, Job $job, ?Company $employer): array {
+	public static function resolveLocation(string $location, Job $job, ?Company $employer, ?Company $shop = null, ?string $typedPlace = null, ?string $typedState = null): array {
 		if ($location === 'site') {
+			if (($job->getSiteState() ?? '') === '' && $typedState !== null && trim($typedState) !== '') {
+				$place = self::cleanText($typedPlace, 128);
+				return [$place === '' ? null : $place, strtoupper(trim($typedState))];
+			}
 			return [$job->getSitePlace(), $job->getSiteState()];
 		}
-		return [$employer?->getShopPlace(), $employer?->getShopState()];
+		// "Shop" is the employer's shop unless another company's shop was picked.
+		$shop ??= $employer;
+		return [$shop?->getShopPlace(), $shop?->getShopState()];
 	}
 
 	/**

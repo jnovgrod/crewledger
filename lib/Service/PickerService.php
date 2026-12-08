@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\CrewLedger\Service;
 
+use OCA\CrewLedger\Db\CompanyMapper;
 use OCA\CrewLedger\Db\EntryMapper;
 use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Db\JobMapper;
@@ -16,6 +17,7 @@ class PickerService {
 	public function __construct(
 		private JobMapper $jobs,
 		private EntryMapper $entries,
+		private CompanyMapper $companies,
 	) {
 	}
 
@@ -26,11 +28,22 @@ class PickerService {
 		$companyId = $person->getCompanyId();
 		$query = trim($query);
 		// Office-only fields (internal notes) are left out of what crews see.
-		$map = fn (array $list) => array_values(array_map(fn (Job $j) => array_diff_key($j->jsonSerialize(), ['notes' => true, 'folderPath' => true]), $list));
+		$cos = [];
+		foreach ($this->companies->findWhere([]) as $c) {
+			$cos[(int)$c->getId()] = $c;
+		}
+		$map = fn (array $list) => array_values(array_map(fn (Job $j) => array_diff_key($j->jsonSerialize(), ['notes' => true, 'folderPath' => true])
+			+ ['companyCode' => ($cos[(int)$j->getCompanyId()] ?? null)?->getCode(), 'reference' => JobCode::reference($j, $cos[(int)$j->getCompanyId()] ?? null)], $list));
+		$multi = (bool)$person->getMultiCompany();
 
 		if ($query !== '') {
 			$open = $this->jobs->search($query, ['open'], 60);
 			$closed = $this->jobs->search($query, ['closed'], 20);
+			if ($open === [] && $closed === [] && JobCode::stripReference($query) !== $query) {
+				// A full reference typed as crews write it (99-095-PM-12) finds its job.
+				$open = $this->jobs->search(JobCode::stripReference($query), ['open'], 60);
+				$closed = $this->jobs->search(JobCode::stripReference($query), ['closed'], 20);
+			}
 			// A won quote's number finds its job ("L26-0412" → 8699).
 			$seen = array_flip(array_map(fn (Job $j) => $j->getId(), array_merge($open, $closed)));
 			foreach ($this->jobs->search($query, ['won'], 20) as $q) {
@@ -51,7 +64,14 @@ class PickerService {
 			];
 		}
 
-		$own = $companyId === null ? [] : $this->jobs->findWhere(['company_id' => $companyId, 'status' => 'open'], 'number');
+		if ($multi) {
+			// Works for every company: all companies' open jobs and overhead; vacation and holiday only the employer's.
+			$own = array_values(array_filter($this->jobs->findWhere(['status' => 'open'], 'number'),
+				fn (Job $j) => $j->getKind() !== 'timeoff' || $j->getCompanyId() === $companyId));
+			usort($own, fn (Job $a, Job $b) => [$a->getCompanyId() !== $companyId, $a->getNumber()] <=> [$b->getCompanyId() !== $companyId, $b->getNumber()]);
+		} else {
+			$own = $companyId === null ? [] : $this->jobs->findWhere(['company_id' => $companyId, 'status' => 'open'], 'number');
+		}
 		$since = (new \DateTimeImmutable($today))->modify('-14 days')->format('Y-m-d');
 		$recentIds = $this->entries->recentJobIds($person->getId(), $since);
 		$recent = [];

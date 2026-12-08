@@ -12,7 +12,7 @@
 
 	const state = {
 		me: null, tab: 'day', date: null, entries: [], week: [],
-		job: null, where: 'shop', hours: null, hoursText: '', note: '', tag: null,
+		job: null, where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' }, hours: null, hoursText: '', note: '', tag: null,
 		crew: { sheets: [], people: null, draft: null, adding: false, warnings: [], errors: [], tried: false, saving: false },
 		pickerFor: 'self',
 		tried: false, errors: [], editingId: null, picker: false, query: '', sections: null, closedPrompt: null, saving: false, flash: '',
@@ -27,7 +27,11 @@
 	}
 	const fmtDay = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
 	const sum = (list) => list.reduce((a, e) => a + Number(e.hours), 0)
-	const jobLabel = (j) => [j.customer, j.description].filter(Boolean).join(' · ')
+	// Another company's job shows its company code (people who work for both companies see both).
+	const otherCo = (j) => (j.companyCode && state.me && state.me.company && j.companyCode !== state.me.company.code ? j.companyCode : null)
+	const jobLabel = (j) => [otherCo(j), j.customer, j.description].filter(Boolean).join(' · ')
+	// The number crews write: with the job code, state and locality when the job has a code (99-095-PM-12).
+	const jobNum = (j) => j.reference || j.number
 
 	// --- data ----------------------------------------------------------------
 	async function loadDay() {
@@ -57,10 +61,10 @@
 		state.tried = true
 		state.errors = []
 		const hours = state.hours
-		if (!state.job || !(hours > 0) || !state.note.trim()) { render(); return }
+		if (!state.job || !(hours > 0) || !state.note.trim() || whereMissing(state.where, state.job)) { render(); return }
 		state.saving = true
 		render()
-		const body = { date: state.date, jobId: state.job.id, hours, note: state.note, location: state.where, tag: state.tag }
+		const body = { date: state.date, jobId: state.job.id, hours, note: state.note, tag: state.tag, ...whereBody(state.where) }
 		const r = state.editingId
 			? await api('PUT', '/entries/' + state.editingId, body)
 			: await api('POST', '/entries', body)
@@ -70,7 +74,7 @@
 			render()
 			return
 		}
-		Object.assign(state, { job: null, where: 'shop', hours: null, hoursText: '', note: '', tag: null, tried: false, editingId: null, flash: 'Saved' })
+		Object.assign(state, { job: null, where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' }, hours: null, hoursText: '', note: '', tag: null, tried: false, editingId: null, flash: 'Saved' })
 		await loadDay()
 		await refreshMe()
 		render()
@@ -79,7 +83,7 @@
 
 	function startEdit(e) {
 		Object.assign(state, {
-			editingId: e.id, job: e.job, where: e.location, hours: Number(e.hours),
+			editingId: e.id, job: e.job, where: whereFrom(e.location, e.locPlace, e.locState, e.job), hours: Number(e.hours),
 			hoursText: HOURS.includes(Number(e.hours)) ? '' : String(Number(e.hours)),
 			note: e.note, tag: e.tag, tried: false, errors: [],
 		})
@@ -88,7 +92,7 @@
 	}
 
 	function cancelEdit() {
-		Object.assign(state, { editingId: null, job: null, where: 'shop', hours: null, hoursText: '', note: '', tag: null, tried: false, errors: [] })
+		Object.assign(state, { editingId: null, job: null, where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' }, hours: null, hoursText: '', note: '', tag: null, tried: false, errors: [] })
 		render()
 	}
 
@@ -118,10 +122,11 @@
 
 	function choose(job) {
 		if (state.pickerFor === 'crew') {
-			const d = state.crew.draft
-			d.job = job
-			d.location = job.siteState ? 'site' : 'shop'
-			d.tag = job.status === 'closed' ? state.tag : null
+			const l = state.crew.draft.lines[state.pickerLine || 0]
+			l.job = job
+			// Crews work on site unless they say otherwise; overhead and time off are the shop.
+			Object.assign(l.where, { location: ['overhead', 'timeoff'].includes(job.kind) ? 'shop' : 'site', shopCompanyId: null })
+			l.tag = job.status === 'closed' ? state.tag : null
 			Object.assign(state, { picker: false, query: '', closedPrompt: null, tag: null })
 			render()
 			return
@@ -129,7 +134,7 @@
 		const timeoff = job.kind === 'timeoff'
 		Object.assign(state, {
 			job, picker: false, query: '', closedPrompt: null,
-			where: 'shop',
+			where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' },
 			tag: job.status === 'closed' ? state.tag : null,
 		})
 		if (timeoff) {
@@ -139,6 +144,57 @@
 		render()
 	}
 
+
+	// --- where the work was done ---------------------------------------------------
+	// w = { location: 'shop'|'site', shopCompanyId, sitePlace, siteState }. Shops: every company's shop.
+	const homeShopId = () => (state.me.company ? state.me.company.id : null)
+	function whereBody(w) {
+		return {
+			location: w.location,
+			shopCompanyId: w.location === 'shop' ? (w.shopCompanyId || null) : null,
+			sitePlace: w.location === 'site' ? (w.sitePlace || null) : null,
+			siteState: w.location === 'site' ? (w.siteState || null) : null,
+			siteCounty: w.location === 'site' ? (w.siteCounty || null) : null,
+		}
+	}
+	// Restore the chips from a saved entry's town and state.
+	function whereFrom(location, place, st, job) {
+		const w = { location: location || 'shop', shopCompanyId: null, sitePlace: '', siteState: '' }
+		if (w.location === 'shop') {
+			const s = (state.me.shops || []).find((x) => x.state === st && (x.place || '') === (place || ''))
+			w.shopCompanyId = s && s.id !== homeShopId() ? s.id : null
+		} else if (!(job && job.siteState)) {
+			w.sitePlace = place || ''
+			w.siteState = st || ''
+		}
+		return w
+	}
+	function whereMissing(w, job) {
+		return w.location === 'site' && !(job && job.siteState) && !/^[A-Za-z]{2}$/.test((w.siteState || '').trim())
+	}
+	function whereField(w, job, ro, label, tried) {
+		const shops = [...(state.me.shops || [])].sort((a, b) => (b.id === homeShopId()) - (a.id === homeShopId()))
+		const on = (k, id) => w.location === k && (k === 'site' || (w.shopCompanyId || homeShopId()) === id)
+		const chips = shops.map((s) => h('button', {
+			class: 'cl-chip' + (on('shop', s.id) ? ' on' : ''), disabled: ro,
+			onclick: () => { w.location = 'shop'; w.shopCompanyId = s.id === homeShopId() ? null : s.id; render() },
+		}, `${s.code} shop · ${s.place ? s.place + ', ' : ''}${s.state}`))
+		chips.push(h('button', {
+			class: 'cl-chip' + (on('site') ? ' on' : ''), disabled: ro,
+			onclick: () => { w.location = 'site'; render() },
+		}, job && job.siteState ? `Job site · ${job.sitePlace ? job.sitePlace + ', ' : ''}${job.siteState}` : 'Job site'))
+		const needSite = w.location === 'site' && !(job && job.siteState)
+		return h('div', { class: 'cl-field' },
+			h('span', { class: 'cl-label' }, label),
+			h('div', { class: 'cl-chips' }, chips),
+			needSite ? h('div', { class: 'cl-chips' },
+				h('input', { class: 'cl-input', style: 'flex:1;min-width:140px', value: w.sitePlace || '', disabled: ro, placeholder: 'Town', 'aria-label': 'Job site town', oninput: (e) => { w.sitePlace = e.target.value } }),
+				h('input', { class: 'cl-input' + (tried && whereMissing(w, job) ? ' err' : ''), style: 'width:64px;text-transform:uppercase', maxlength: '2', value: w.siteState || '', disabled: ro, placeholder: 'ST', 'aria-label': 'Job site state', oninput: (e) => { w.siteState = e.target.value } }),
+				h('input', { class: 'cl-input', style: 'flex:1;min-width:160px', value: w.siteCounty || '', disabled: ro, placeholder: 'County or city (if known)', 'aria-label': 'Job site county', list: 'cl-localities', oninput: (e) => { w.siteCounty = e.target.value } }),
+				h('datalist', { id: 'cl-localities' }, ((state.me.shops || []).find((x) => x.code === job.companyCode) || { localities: [] }).localities.map((n) => h('option', { value: n })))) : null,
+			needSite ? h('span', { class: 'cl-muted' }, 'This job has no site yet. The town and state you type are kept on the job.') : null,
+			tried && whereMissing(w, job) ? h('span', { class: 'cl-warn' }, 'Type the job site’s town and state.') : null)
+	}
 
 	// --- crew sheets (foremen) ---------------------------------------------------
 	const C = () => state.crew
@@ -152,12 +208,19 @@
 		}
 	}
 
+	const blankWhere = () => ({ location: 'site', shopCompanyId: null, sitePlace: '', siteState: '' })
+	const newLine = (prev) => ({
+		id: null, job: prev ? prev.job : null, note: '', tag: prev ? prev.tag : null, hours: {}, members: {},
+		where: prev ? { ...prev.where } : blankWhere(),
+	})
+
 	function newSheet() {
 		const me = state.me.person
 		Object.assign(C(), {
 			draft: {
-				id: null, job: null, location: 'site', note: '', lunch: true, weatherDelay: false, extraNote: '', tag: null, locked: false,
-				equipment: [], members: [{ personId: me.id, displayName: me.displayName, hours: '' }],
+				id: null, lunch: true, weatherDelay: false, extraNote: '', locked: false, equipment: [],
+				crew: [{ personId: me.id, displayName: me.displayName }],
+				lines: [newLine(null)],
 			},
 			warnings: [], errors: [], tried: false,
 		})
@@ -168,10 +231,15 @@
 	function openSheet(sh) {
 		Object.assign(C(), {
 			draft: {
-				id: sh.id, job: sh.job, location: sh.location, note: sh.note || '', lunch: !!sh.lunch, weatherDelay: !!sh.weatherDelay,
-				extraNote: sh.extraNote || '', tag: null, locked: sh.locked,
+				id: sh.id, lunch: !!sh.lunch, weatherDelay: !!sh.weatherDelay, extraNote: sh.extraNote || '', locked: sh.locked,
 				equipment: sh.equipment.map((e) => ({ ...e, hours: e.hours ?? '' })),
-				members: sh.members.map((m) => ({ ...m, hours: String(m.hours) })),
+				crew: sh.crew.map((m) => ({ personId: m.personId, displayName: m.displayName })),
+				lines: sh.lines.map((l) => ({
+					id: l.id, job: l.job, note: l.note || '', tag: null,
+					where: whereFrom(l.location, l.locPlace, l.locState, l.job),
+					hours: Object.fromEntries(l.members.map((m) => [m.personId, String(m.hours)])),
+					members: Object.fromEntries(l.members.map((m) => [m.personId, m])),
+				})),
 			},
 			warnings: [], errors: [], tried: false,
 		})
@@ -179,22 +247,27 @@
 		window.scrollTo({ top: 0 })
 	}
 
-	const crewTotal = (d) => d.members.reduce((a, m) => a + (parseFloat(m.hours) || 0), 0)
+	const fmtH = (n) => n.toFixed(2).replace(/\.?0+$/, '') || '0'
+	const lineTotal = (l) => Object.values(l.hours).reduce((a, v) => a + (parseFloat(v) || 0), 0)
+	const personTotal = (d, pid) => d.lines.reduce((a, l) => a + (parseFloat(l.hours[pid]) || 0), 0)
+	const lineBad = (l) => !l.job || !l.note.trim() || !(lineTotal(l) > 0) || whereMissing(l.where, l.job)
 
 	async function saveSheet() {
 		const c = C()
 		const d = c.draft
 		c.tried = true
 		c.errors = []
-		const members = d.members.filter((m) => parseFloat(m.hours) > 0)
-		if (!d.job || !d.note.trim() || members.length === 0) { render(); return }
+		if (d.lines.some(lineBad)) { render(); return }
 		c.saving = true
 		render()
 		const r = await api('POST', '/crew/sheets', {
 			sheet: {
-				id: d.id, date: state.date, jobId: d.job.id, location: d.location, note: d.note, lunch: d.lunch,
-				weatherDelay: d.weatherDelay, extraNote: d.extraNote, tag: d.tag, equipment: d.equipment,
-				members: members.map((m) => ({ personId: m.personId, hours: parseFloat(m.hours) })),
+				id: d.id, date: state.date, lunch: d.lunch, weatherDelay: d.weatherDelay, extraNote: d.extraNote, equipment: d.equipment,
+				lines: d.lines.map((l) => ({
+					id: l.id, jobId: l.job.id, note: l.note, tag: l.tag, ...whereBody(l.where),
+					members: d.crew.filter((m) => parseFloat(l.hours[m.personId]) > 0)
+						.map((m) => ({ personId: m.personId, hours: parseFloat(l.hours[m.personId]) })),
+				})),
 			},
 		})
 		c.saving = false
@@ -240,30 +313,80 @@
 			h('div', { class: 'cl-list' }, c.sheets.length === 0
 				? h('span', { class: 'cl-muted' }, 'No crew sheets for this day yet.')
 				: c.sheets.map((sh) => {
-					const back = sh.members.filter((m) => m.status === 'sent_back')
+					const back = sh.lines.flatMap((l) => l.members.filter((m) => m.status === 'sent_back').map((m) => m.displayName))
+					const nums = [...new Set(sh.lines.map((l) => (l.job ? jobNum(l.job) : '?')))]
+					const total = sh.lines.reduce((a, l) => a + l.members.reduce((b, m) => b + Number(m.hours), 0), 0)
 					return h('button', { class: 'cl-row', style: 'width:100%;text-align:left;cursor:pointer', onclick: () => openSheet(sh) },
 						h('span', {},
-							h('div', {}, h('strong', {}, sh.job ? sh.job.number : '?'), ' ', h('span', { class: 'cl-muted' }, sh.job ? jobLabel(sh.job) : '')),
-							h('div', { class: 'cl-muted' }, `${sh.members.length} ${sh.members.length === 1 ? 'person' : 'people'} · ${sh.location === 'site' ? 'site' : 'shop'}${sh.locked ? ' · approved' : ''}`),
-							back.length ? h('div', { class: 'cl-review' }, `Sent back: ${back.map((m) => m.displayName).join(', ')} · tap to fix`) : null),
-						h('strong', {}, sh.members.reduce((a, m) => a + Number(m.hours), 0).toFixed(1)))
+							h('div', {}, h('strong', {}, nums.join(' · ')), sh.lines.length === 1 && sh.lines[0].job ? [' ', h('span', { class: 'cl-muted' }, jobLabel(sh.lines[0].job))] : null),
+							h('div', { class: 'cl-muted' }, `${sh.crew.length} ${sh.crew.length === 1 ? 'person' : 'people'} · ${sh.lines.length} ${sh.lines.length === 1 ? 'line' : 'lines'}${sh.locked ? ' · approved' : ''}`),
+							back.length ? h('div', { class: 'cl-review' }, `Sent back: ${[...new Set(back)].join(', ')} · tap to fix`) : null),
+						h('strong', {}, total.toFixed(1)))
 				})),
 			state.date <= state.me.today ? h('button', { class: 'cl-save', style: 'margin-top:14px', onclick: newSheet }, '+ New crew sheet') : null,
 		]
+	}
+
+	function viewLine(d, l, i, ro) {
+		const c = C()
+		const missing = (cond) => c.tried && cond
+		const job = l.job
+		const many = d.lines.length > 1
+		return h('div', { class: 'cl-line', style: 'border:1px solid var(--color-border, #ccc);border-radius:10px;padding:10px;margin-bottom:12px' },
+			h('div', { class: 'cl-head', style: 'margin:0 0 6px' },
+				h('strong', {}, many ? `Line ${i + 1}` : 'Work'),
+				h('span', { class: 'cl-muted' }, fmtH(lineTotal(l)) + ' h'),
+				!ro && many ? h('button', { class: 'cl-iconbtn', 'aria-label': `Remove line ${i + 1}`, onclick: () => { d.lines.splice(i, 1); render() } }, '✕') : null),
+			h('div', { class: 'cl-field' },
+				h('span', { class: 'cl-label' }, 'Job'),
+				h('button', {
+					class: 'cl-jobbtn' + (job ? ' picked' : ''), disabled: ro,
+					onclick: () => { state.pickerFor = 'crew'; state.pickerLine = i; state.picker = true; state.sections = null; loadPicker(); render() },
+				},
+				h('span', {}, h('div', { class: 'cl-jobnum' }, job ? jobNum(job) : 'Pick a job'), h('div', { class: 'cl-muted' }, job ? jobLabel(job) : '')),
+				h('span', { 'aria-hidden': 'true' }, '›')),
+				missing(!job) && h('span', { class: 'cl-warn' }, 'Pick a job.'),
+				job && job.talkToken ? h('a', { class: 'cl-link', href: OC.generateUrl('/call/' + job.talkToken) }, 'Open job chat') : null),
+			job ? whereField(l.where, job, ro, 'Where the crew worked', c.tried) : null,
+			h('label', { class: 'cl-field' },
+				h('span', { class: 'cl-label' }, 'Work done'),
+				h('input', {
+					class: 'cl-input' + (missing(!l.note.trim()) ? ' err' : ''), value: l.note, disabled: ro,
+					placeholder: 'e.g. set columns, bolt up line 4', oninput: (e) => { l.note = e.target.value },
+				}),
+				missing(!l.note.trim()) && h('span', { class: 'cl-warn' }, 'Say what the crew worked on.')),
+			h('div', { class: 'cl-field' },
+				h('span', { class: 'cl-label' }, 'Hours'),
+				ro ? null : h('div', { class: 'cl-chips' },
+					h('span', { class: 'cl-muted', style: 'align-self:center' }, 'Everyone:'),
+					[2, 4, 8, 10].map((n) => h('button', {
+						class: 'cl-chip',
+						onclick: () => { d.crew.forEach((m) => { if (!(l.members[m.personId] && l.members[m.personId].status === 'approved')) l.hours[m.personId] = String(n) }); render() },
+					}, n + ' h'))),
+				h('div', { class: 'cl-list' }, d.crew.map((m) => {
+					const mem = l.members[m.personId]
+					return h('div', { class: 'cl-row' },
+						h('span', { style: 'flex:1' }, h('div', {}, m.displayName),
+							mem && mem.status === 'sent_back' && mem.reviewNote ? h('div', { class: 'cl-review' }, 'Office: ' + mem.reviewNote) : null),
+						h('input', {
+							class: 'cl-input', style: 'width:84px;text-align:right', inputmode: 'decimal', value: l.hours[m.personId] || '', disabled: ro,
+							'aria-label': `Hours for ${m.displayName}${many ? ' on line ' + (i + 1) : ''}`, placeholder: 'hrs',
+							oninput: (e) => { l.hours[m.personId] = e.target.value },
+							onchange: () => render(),
+						}))
+				})),
+				missing(!(lineTotal(l) > 0)) && h('span', { class: 'cl-warn' }, 'Give at least one person hours on this line.')))
 	}
 
 	function viewCrewSheet() {
 		const c = C()
 		const d = c.draft
 		const ro = d.locked
-		const job = d.job
-		const total = crewTotal(d)
-		const members = d.members
-		const missing = (cond) => c.tried && cond
 		const toggle = (key, label) => h('button', {
 			class: 'cl-chip' + (d[key] ? ' on' : ''), 'aria-pressed': d[key] ? 'true' : 'false', disabled: ro,
 			onclick: () => { d[key] = !d[key]; render() },
 		}, (d[key] ? '✓ ' : '') + label)
+		const total = d.crew.reduce((a, m) => a + personTotal(d, m.personId), 0)
 		return [
 			h('div', { class: 'cl-datebar' },
 				h('button', { class: 'cl-iconbtn', 'aria-label': 'Back to crew sheets', onclick: () => { c.draft = null; render() } }, '‹'),
@@ -271,50 +394,19 @@
 				h('span', { style: 'width:44px' })),
 			ro ? h('div', { class: 'cl-note info', style: 'margin-bottom:12px' }, 'This sheet is approved and locked. Ask the office if something needs changing.') : null,
 			h('div', { class: 'cl-field' },
-				h('span', { class: 'cl-label' }, 'Job'),
-				h('button', {
-					class: 'cl-jobbtn' + (job ? ' picked' : ''), disabled: ro,
-					onclick: () => { state.pickerFor = 'crew'; state.picker = true; state.sections = null; loadPicker(); render() },
-				},
-				h('span', {}, h('div', { class: 'cl-jobnum' }, job ? job.number : 'Pick a job'), h('div', { class: 'cl-muted' }, job ? jobLabel(job) : '')),
-				h('span', { 'aria-hidden': 'true' }, '›')),
-				missing(!job) && h('span', { class: 'cl-warn' }, 'Pick a job to save.'),
-				job && job.talkToken ? h('a', { class: 'cl-link', href: OC.generateUrl('/call/' + job.talkToken) }, 'Open job chat') : null),
-			job && job.siteState && h('div', { class: 'cl-field' },
-				h('span', { class: 'cl-label' }, 'Where the crew worked'),
-				h('div', { class: 'cl-chips' },
-					[['site', `Job site · ${job.sitePlace || ''}, ${job.siteState}`], ['shop', 'Our shop']].map(([k, l]) =>
-						h('button', { class: 'cl-chip' + (d.location === k ? ' on' : ''), disabled: ro, onclick: () => { d.location = k; render() } }, l)))),
-			h('div', { class: 'cl-field' },
 				h('div', { class: 'cl-head', style: 'margin:0' },
-					h('span', { class: 'cl-label' }, 'Crew and hours'),
-					h('span', { class: 'cl-muted' }, 'Total ', h('strong', { class: 'cl-crew-total' }, total.toFixed(2).replace(/\.?0+$/, '') || '0'), ' h')),
-				ro ? null : h('div', { class: 'cl-chips' },
-					h('span', { class: 'cl-muted', style: 'align-self:center' }, 'Everyone:'),
-					[8, 10].map((n) => h('button', { class: 'cl-chip', onclick: () => { members.forEach((m) => { if (m.status !== 'approved') m.hours = String(n) }); render() } }, n + ' h'))),
-				h('div', { class: 'cl-list' }, members.map((m, i) => h('div', { class: 'cl-row' },
-					h('span', { style: 'flex:1' },
-						h('div', {}, h('strong', {}, m.displayName)),
-						m.status === 'sent_back' && m.reviewNote ? h('div', { class: 'cl-review' }, 'Office: ' + m.reviewNote) : null),
-					h('input', {
-						class: 'cl-input', style: 'width:84px;text-align:right', inputmode: 'decimal', value: m.hours, disabled: ro,
-						'aria-label': 'Hours for ' + m.displayName, placeholder: 'hrs',
-						oninput: (e) => {
-							m.hours = e.target.value
-							const t = document.querySelector('.cl-crew-total')
-							if (t) t.textContent = crewTotal(d).toFixed(2).replace(/\.?0+$/, '') || '0'
-						},
-					}),
-					ro ? null : h('button', { class: 'cl-iconbtn', 'aria-label': 'Take ' + m.displayName + ' off this sheet', onclick: () => { members.splice(i, 1); render() } }, '✕')))),
-				missing(!members.some((m) => parseFloat(m.hours) > 0)) && h('span', { class: 'cl-warn' }, 'Give at least one person hours.'),
+					h('span', { class: 'cl-label' }, 'Crew'),
+					h('span', { class: 'cl-muted' }, 'Total ', h('strong', {}, fmtH(total)), ' h')),
+				h('div', { class: 'cl-list' }, d.crew.map((m, i) => h('div', { class: 'cl-row' },
+					h('span', { style: 'flex:1' }, h('strong', {}, m.displayName)),
+					h('span', { class: 'cl-muted' }, fmtH(personTotal(d, m.personId)) + ' h'),
+					ro ? null : h('button', {
+						class: 'cl-iconbtn', 'aria-label': 'Take ' + m.displayName + ' off this sheet',
+						onclick: () => { d.crew.splice(i, 1); d.lines.forEach((l) => { delete l.hours[m.personId] }); render() },
+					}, '✕')))),
 				ro ? null : h('button', { class: 'cl-chip', style: 'width:100%', onclick: () => { c.adding = true; render() } }, '+ Add people')),
-			h('label', { class: 'cl-field' },
-				h('span', { class: 'cl-label' }, 'Work done'),
-				h('input', {
-					class: 'cl-input' + (missing(!d.note.trim()) ? ' err' : ''), value: d.note, disabled: ro,
-					placeholder: 'e.g. set columns, bolt up line 4', oninput: (e) => { d.note = e.target.value },
-				}),
-				missing(!d.note.trim()) && h('span', { class: 'cl-warn' }, 'Say what the crew worked on to save.')),
+			d.lines.map((l, i) => viewLine(d, l, i, ro)),
+			ro ? null : h('button', { class: 'cl-chip', style: 'width:100%;margin-bottom:12px', onclick: () => { d.lines.push(newLine(d.lines[d.lines.length - 1])); render() } }, '+ Add a line (another job or task)'),
 			h('div', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'The day'),
 				h('div', { class: 'cl-chips' }, toggle('lunch', 'Lunch taken'), toggle('weatherDelay', 'Weather delay'))),
@@ -323,7 +415,7 @@
 				d.equipment.map((eq, i) => h('div', { class: 'cl-eq' },
 					h('input', { class: 'cl-input', value: eq.name, disabled: ro, placeholder: 'e.g. Genie S-60, welder', 'aria-label': 'Equipment name', oninput: (e) => { eq.name = e.target.value } }),
 					h('div', { class: 'cl-chips' },
-						[['owned', 'Ours'], ['rental', 'Rental']].map(([k, l]) => h('button', { class: 'cl-chip' + (eq.kind === k ? ' on' : ''), disabled: ro, onclick: () => { eq.kind = k; render() } }, l)),
+						[['owned', 'Ours'], ['rental', 'Rental']].map(([k, lb]) => h('button', { class: 'cl-chip' + (eq.kind === k ? ' on' : ''), disabled: ro, onclick: () => { eq.kind = k; render() } }, lb)),
 						h('input', { class: 'cl-input', style: 'width:84px', inputmode: 'decimal', value: eq.hours, disabled: ro, placeholder: 'hrs', 'aria-label': 'Equipment hours', oninput: (e) => { eq.hours = e.target.value } }),
 						ro ? null : h('button', { class: 'cl-iconbtn', 'aria-label': 'Remove equipment', onclick: () => { d.equipment.splice(i, 1); render() } }, '✕')))),
 				ro ? null : h('button', { class: 'cl-chip', style: 'width:100%', onclick: () => { d.equipment.push({ name: '', kind: 'owned', hours: '' }); render() } }, '+ Add equipment')),
@@ -338,7 +430,8 @@
 
 	function viewAddPeople() {
 		const c = C()
-		const on = new Set(c.draft.members.map((m) => m.personId))
+		const d = c.draft
+		const on = new Set(d.crew.map((m) => m.personId))
 		const groups = {}
 		for (const p of c.people || []) (groups[p.company || ''] ||= []).push(p)
 		return h('div', { class: 'cl-sheet', role: 'dialog', 'aria-label': 'Add people' },
@@ -353,13 +446,14 @@
 						h('input', {
 							type: 'checkbox', checked: on.has(p.id), style: 'width:24px;height:24px',
 							onchange: (e) => {
-								const ms = c.draft.members
 								if (e.target.checked) {
-									const hrs = ms.find((m) => m.hours) ? ms.find((m) => m.hours).hours : ''
-									ms.push({ personId: p.id, displayName: p.displayName, hours: hrs })
+									d.crew.push({ personId: p.id, displayName: p.displayName })
+									// Same hours as the first person on each line, to save typing.
+									d.lines.forEach((l) => { const first = d.crew.find((m) => l.hours[m.personId]); if (first) l.hours[p.id] = l.hours[first.personId] })
 								} else {
-									const i = ms.findIndex((m) => m.personId === p.id)
-									if (i >= 0 && ms[i].status !== 'approved') ms.splice(i, 1)
+									const locked = d.lines.some((l) => l.members[p.id] && l.members[p.id].status === 'approved')
+									const i = d.crew.findIndex((m) => m.personId === p.id)
+									if (i >= 0 && !locked) { d.crew.splice(i, 1); d.lines.forEach((l) => { delete l.hours[p.id] }) }
 								}
 							},
 						}))),
@@ -397,19 +491,14 @@
 				h('span', { class: 'cl-label' }, 'Job'),
 				h('button', { class: 'cl-jobbtn' + (job ? ' picked' : ''), onclick: () => { state.pickerFor = 'self'; state.picker = true; state.sections = null; loadPicker(); render() } },
 					h('span', {},
-						h('div', { class: 'cl-jobnum' }, job ? job.number : 'Pick a job'),
+						h('div', { class: 'cl-jobnum' }, job ? jobNum(job) : 'Pick a job'),
 						h('div', { class: 'cl-muted' }, job ? jobLabel(job) : 'Active jobs, quotes, shop and office')),
 					h('span', { 'aria-hidden': 'true' }, '›')),
 				jobMissing && h('span', { class: 'cl-warn' }, 'Pick a job to save.'),
 				job && job.talkToken ? h('a', { class: 'cl-link', href: OC.generateUrl('/call/' + job.talkToken) }, 'Open job chat') : null,
 				job && job.status === 'closed' && h('div', { class: 'cl-note warn' }, `Closed job: your hours wait until the office reopens ${job.number}.`),
 				job && job.kind === 'quote' && h('div', { class: 'cl-note info' }, 'Quoting time. It counts as quoting overhead unless this quote is won, then moves to the job.')),
-			job && job.siteState && h('div', { class: 'cl-field' },
-				h('span', { class: 'cl-label' }, 'Where'),
-				h('div', { class: 'cl-chips' },
-					[['shop', 'Our shop' + (state.me.company && state.me.company.shopState ? ` · ${state.me.company.shopPlace}, ${state.me.company.shopState}` : '')],
-						['site', `Job site · ${job.sitePlace || ''}, ${job.siteState}`]].map(([k, l]) =>
-						h('button', { class: 'cl-chip' + (state.where === k ? ' on' : ''), onclick: () => { state.where = k; render() } }, l)))),
+			job ? whereField(state.where, job, false, 'Where', state.tried) : null,
 			h('div', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'Hours'),
 				h('div', { class: 'cl-chips' }, HOURS.map((n) =>
@@ -493,7 +582,7 @@
 	function viewPicker() {
 		const s = state.sections
 		const row = (j) => h('button', { class: 'cl-pick', onclick: () => pick(j) },
-			h('span', {}, h('div', { class: 'cl-jobnum' }, j.number), h('div', { class: 'cl-muted' }, jobLabel(j))),
+			h('span', {}, h('div', { class: 'cl-jobnum' }, jobNum(j)), h('div', { class: 'cl-muted' }, jobLabel(j))),
 			h('span', { class: 'cl-muted' }, j.status === 'closed' ? 'Closed' : (j.kind === 'quote' ? 'Quote' : '')))
 		const sec = (title, list, cls) => list && list.length ? [h('div', { class: 'cl-sec' + (cls ? ' ' + cls : '') }, title), ...list.map(row)] : []
 		let timer = null
@@ -507,7 +596,7 @@
 			h('div', { class: 'cl-sheet-body' },
 				s === null ? h('p', { class: 'cl-muted' }, 'Loading…') : [
 					s.pinned && s.pinned.length ? h('div', { class: 'cl-pinned' }, s.pinned.map((j) =>
-						h('button', { class: 'cl-pick', onclick: () => pick(j) }, h('div', { class: 'cl-jobnum' }, j.number), h('div', { class: 'cl-muted' }, j.description || '')))) : null,
+						h('button', { class: 'cl-pick', onclick: () => pick(j) }, h('div', { class: 'cl-jobnum' }, (otherCo(j) ? otherCo(j) + ' ' : '') + jobNum(j)), h('div', { class: 'cl-muted' }, j.description || '')))) : null,
 					sec('My recent', s.recent),
 					sec('Active jobs', s.active),
 					sec('Other overhead', s.overhead),

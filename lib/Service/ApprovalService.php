@@ -119,7 +119,8 @@ class ApprovalService {
 		$sheetsPerDay = [];
 		foreach ($entries as $e) {
 			if ($e->getCrewDayId() !== null) {
-				$sheetsPerDay[$e->getPersonId() . '|' . $e->getWorkDate()][$e->getCrewDayId()] = true;
+				// Lines of one sheet count as one sheet.
+				$sheetsPerDay[$e->getPersonId() . '|' . $e->getWorkDate()][$crewInfo[$e->getCrewDayId()]['sheetId'] ?? $e->getCrewDayId()] = true;
 			}
 		}
 

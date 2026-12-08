@@ -8,6 +8,8 @@ use JsonSerializable;
 use OCP\AppFramework\Db\Entity;
 
 /**
+ * @method ?int getSheetId()
+ * @method void setSheetId(?int $sheetId)
  * @method ?int getForemanId()
  * @method void setForemanId(?int $foremanId)
  * @method ?string getWorkDate()
@@ -46,6 +48,7 @@ class CrewDay extends Entity implements JsonSerializable {
 	protected $enteredBy = null;
 	protected $createdAt = null;
 	protected $updatedAt = null;
+	protected $sheetId = null;
 
 	public function __construct() {
 		$this->addType('foremanId', 'integer');
@@ -60,6 +63,7 @@ class CrewDay extends Entity implements JsonSerializable {
 		$this->addType('enteredBy', 'string');
 		$this->addType('createdAt', 'integer');
 		$this->addType('updatedAt', 'integer');
+		$this->addType('sheetId', 'integer');
 	}
 
 	public function jsonSerialize(): array {
@@ -77,6 +81,7 @@ class CrewDay extends Entity implements JsonSerializable {
 			'enteredBy' => $this->enteredBy,
 			'createdAt' => $this->createdAt,
 			'updatedAt' => $this->updatedAt,
+			'sheetId' => $this->sheetId,
 		];
 	}
 }

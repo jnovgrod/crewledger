@@ -33,18 +33,18 @@ class SetupService {
 			'crewGroup' => 's', 'jobsFolder' => 's', 'talkAuto' => 'b',
 			'quotePrefix' => 's', 'quotesFolder' => 's', 'estimateTemplate' => 's', 'quoteSubfolders' => 's',
 			'jobNumbering' => 's', 'salesRefPrefix' => 's', 'quoteDigits' => 'i', 'crewFolders' => 's', 'deckBoards' => 's', 'deckStacks' => 's',
-			'lostCardDays' => 'i',
+			'lostCardDays' => 'i', 'jobCodes' => 's', 'stateCodes' => 's', 'localityCodes' => 's',
 		],
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
 			'companyId' => 'i', 'role' => 's', 'isForeman' => 'b', 'payType' => 's', 'onPayroll' => 'b',
-			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b',
+			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b', 'multiCompany' => 'b',
 		],
 		'job' => [
 			'companyId' => 'i', 'number' => 's', 'kind' => 's', 'status' => 's', 'customer' => 's', 'description' => 's',
 			'sitePlace' => 's', 'siteState' => 's', 'salesRef' => 's', 'salesRep' => 'b', 'pinned' => 'b', 'prevailing' => 'b', 'notes' => 's',
 			'dueDate' => 's', 'estimatorId' => 'i', 'workType' => 's', 'followupDate' => 's', 'followupNotes' => 's',
-			'folderPath' => 's', 'crewFolders' => 's',
+			'folderPath' => 's', 'crewFolders' => 's', 'jobCode' => 's', 'siteCounty' => 's',
 		],
 	];
 
@@ -52,9 +52,9 @@ class SetupService {
 	private const MAX = [
 		'company' => ['code' => 16, 'name' => 128, 'shopPlace' => 128, 'shopState' => 2, 'payPeriodAnchor' => 10, 'crewGroup' => 64, 'jobsFolder' => 255,
 			'quotePrefix' => 4, 'quotesFolder' => 255, 'estimateTemplate' => 512, 'quoteSubfolders' => 255,
-			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255],
+			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255, 'jobCodes' => 1000, 'stateCodes' => 1000, 'localityCodes' => 1000],
 		'person' => ['uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8],
-		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000],
+		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000, 'jobCode' => 8, 'siteCounty' => 64],
 	];
 
 	private const ENUMS = [
@@ -297,6 +297,10 @@ class SetupService {
 		if ($e instanceof Job && $e->getNumber() !== null && $e->getKind() !== 'quote') {
 			$e->setNumber(strtoupper($e->getNumber()));
 		}
+		if ($e instanceof Job && $e->getJobCode() !== null) {
+			$code = strtoupper(trim($e->getJobCode()));
+			$e->setJobCode($code === '' ? null : $code);
+		}
 		if ($e instanceof Job && $e->getSiteState() !== null) {
 			$e->setSiteState(strtoupper($e->getSiteState()));
 		}
@@ -414,6 +418,15 @@ class SetupService {
 				$errors[] = 'A job needs a number.';
 			} elseif (!JobNumbers::validNumber((string)$e->getNumber())) {
 				$errors[] = 'A job or quote number can only use letters, digits, - and . (no spaces); “' . $e->getNumber() . '” can’t be used.';
+			}
+			if ($e->getJobCode() !== null) {
+				$co = $e->getCompanyId() !== null ? $this->companies->getById((int)$e->getCompanyId()) : null;
+				$codes = JobCode::codes($co?->getJobCodes());
+				if (!preg_match('/^[A-Z]{1,8}$/', $e->getJobCode())) {
+					$errors[] = 'The job code is letters only, e.g. PM.';
+				} elseif ($codes !== [] && !isset($codes[$e->getJobCode()])) {
+					$errors[] = 'Job code ' . $e->getJobCode() . ' isn’t one of ' . $co->getCode() . '’s: ' . implode(', ', array_keys($codes)) . '.';
+				}
 			}
 			if ($e->getFolderPath() !== null && !QuoteService::safePath($e->getFolderPath())) {
 				$errors[] = 'The office folder can’t contain .. or \\ : * ? " < > |';
@@ -667,7 +680,7 @@ class SetupService {
 				continue;
 			}
 			$fields = [];
-			foreach (['customer', 'description', 'sitePlace', 'siteState', 'notes', 'dueDate', 'salesRef', 'salesRep', 'prevailing', 'followupDate', 'followupNotes', 'estimatorId'] as $f) {
+			foreach (['customer', 'description', 'sitePlace', 'siteState', 'notes', 'dueDate', 'salesRef', 'salesRep', 'prevailing', 'followupDate', 'followupNotes', 'estimatorId', 'jobCode', 'siteCounty'] as $f) {
 				if (array_key_exists($f, $q)) {
 					$fields[$f] = $q[$f];
 				}
