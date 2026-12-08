@@ -214,7 +214,8 @@ class OfficeApiController extends OCSController {
 			return $this->denied();
 		}
 		$c = $this->companies->findOneWhere(['code' => strtoupper(trim($company))]);
-		$job = $c === null ? null : $this->jobs->findOneWhere(['company_id' => $c->getId(), 'number' => trim($number)]);
+		$job = $c === null ? null : ($this->jobs->findOneWhere(['company_id' => $c->getId(), 'number' => trim($number)])
+			?? $this->jobs->findOneWhere(['company_id' => $c->getId(), 'number' => strtoupper(trim($number))]));
 		if ($job === null) {
 			return new DataResponse(['message' => 'No such job in CrewLedger.'], Http::STATUS_NOT_FOUND);
 		}

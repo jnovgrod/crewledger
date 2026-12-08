@@ -9,7 +9,7 @@ channel belongs to a job. Nothing in Teams is changed or deleted.
 - A Microsoft 365 admin account, the first time, to allow reading channel messages.
 - A Nextcloud **app password** for an account that's a CrewLedger approver:
   Nextcloud › your avatar › Personal settings › Security › Devices & sessions › *Create new app password*.
-- CrewLedger with your jobs loaded, and each company's *Job folders location* set on the Companies tab.
+- CrewLedger with your jobs loaded (the setup file), and each company's *Crew folders* set on the Companies tab. A job's chat is made if it doesn't have one yet; its files go in the job's crew-side folder.
 
 ## Steps
 
