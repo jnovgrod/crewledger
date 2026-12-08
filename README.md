@@ -28,8 +28,8 @@ files or folders are made, moved or renamed.
         {"company": "AB", "number": "1276A", "status": "open", "customer": "Acme", "description": "rails"}
       ],
       "quotes": [
-        {"company": "AB", "number": "260109-01-XF", "status": "won", "wonJob": "1200-1204", "folder": "AB Data/Jobs/2026/1200-1204 Acme brackets", "deckCard": 41},
-        {"company": "AB", "number": "Q26015", "status": "lost", "customer": "Acme", "folder": "AB Estimating/Quotes/2026/Q26015 Acme stairs"}
+        {"company": "AB", "number": "990109-01-XF", "status": "won", "wonJob": "1200-1204", "folder": "AB Data/Jobs/2026/1200-1204 Acme brackets", "deckCard": 41},
+        {"company": "AB", "number": "Q99015", "status": "lost", "customer": "Acme", "folder": "AB Estimating/Quotes/2099/Q99015 Acme stairs"}
       ]
     }
 
