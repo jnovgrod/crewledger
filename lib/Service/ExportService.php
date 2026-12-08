@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OCA\CrewLedger\Service;
+
+use OCA\CrewLedger\AppInfo\Application;
+use OCA\CrewLedger\Db\CompanyMapper;
+use OCA\CrewLedger\Db\CrewDayMapper;
+use OCA\CrewLedger\Db\EntryMapper;
+use OCA\CrewLedger\Db\JobMapper;
+use OCA\CrewLedger\Db\PeriodMapper;
+use OCA\CrewLedger\Db\PersonMapper;
+use OCP\App\IAppManager;
+use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\IDBConnection;
+
+/**
+ * "Download all data": everything CrewLedger keeps, as one JSON file, for the office's own backup.
+ * Companies, people, jobs and quotes are in the setup-file shape (with their ids), so the file can
+ * also be loaded back as a setup file; time entries, crew sheet lines, pay periods and number
+ * counters are added as they're stored. Nothing is changed by exporting.
+ */
+class ExportService {
+	public function __construct(
+		private CompanyMapper $companies,
+		private PersonMapper $people,
+		private JobMapper $jobs,
+		private EntryMapper $entries,
+		private CrewDayMapper $crewDays,
+		private PeriodMapper $periods,
+		private IDBConnection $db,
+		private IAppManager $apps,
+		private ITimeFactory $time,
+	) {
+	}
+
+	/** @return array<string, mixed> */
+	public function all(): array {
+		$codes = [];
+		$companies = [];
+		foreach ($this->companies->findWhere([], 'code') as $c) {
+			$codes[(int)$c->getId()] = $c->getCode();
+			$companies[] = $c->jsonSerialize();
+		}
+		$co = fn (array $row) => ['company' => $codes[(int)($row['companyId'] ?? 0)] ?? null] + $row;
+		$people = array_map(fn ($p) => $co($p->jsonSerialize()), $this->people->findWhere([], 'id'));
+		$jobs = [];
+		$quotes = [];
+		foreach ($this->jobs->findWhere([], 'id') as $j) {
+			$row = $co($j->jsonSerialize());
+			if ($j->getKind() === 'quote') {
+				$row['folder'] = $row['folderPath'] ?? null;
+				$row['deckCard'] = $row['deckCardId'] ?? null;
+				$quotes[] = $row;
+			} else {
+				$row['officeFolder'] = $row['folderPath'] ?? null;
+				$row['crewFolder'] = $row['crewFolders'] ?? null;
+				$row['deckCard'] = $row['deckCardId'] ?? null;
+				$jobs[] = $row;
+			}
+		}
+		$numberOf = [];
+		foreach ($jobs as $j) {
+			$numberOf[(int)$j['id']] = $j['number'];
+		}
+		foreach ($quotes as &$q) {
+			$q['wonJob'] = isset($q['wonJobId']) ? ($numberOf[(int)$q['wonJobId']] ?? null) : null;
+		}
+		unset($q);
+		$qb = $this->db->getQueryBuilder();
+		$r = $qb->select('*')->from('cl_counters')->orderBy('id')->executeQuery();
+		$counters = $r->fetchAll();
+		$r->closeCursor();
+		return [
+			'_about' => 'CrewLedger data export (backup). Companies, people, jobs and quotes can be loaded back as a setup file; the rest is for safekeeping.',
+			'exportedAt' => gmdate('c', $this->time->getTime()),
+			'appVersion' => $this->apps->getAppVersion(Application::APP_ID),
+			'companies' => $companies,
+			'people' => $people,
+			'jobs' => $jobs,
+			'quotes' => $quotes,
+			'entries' => array_map(fn ($e) => $e->jsonSerialize(), $this->entries->findWhere([], 'id')),
+			'crewSheetLines' => array_map(fn ($d) => $d->jsonSerialize(), $this->crewDays->findWhere([], 'id')),
+			'payPeriods' => array_map(fn ($p) => $p->jsonSerialize(), $this->periods->findWhere([], 'id')),
+			'counters' => $counters,
+		];
+	}
+}

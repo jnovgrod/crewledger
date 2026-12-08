@@ -787,10 +787,35 @@
 		]
 	}
 
+	async function downloadAll() {
+		state.exporting = true
+		render()
+		const r = await api('GET', '/office-export')
+		state.exporting = false
+		if (!r.ok) {
+			state.error = (r.data && r.data.message) || 'Could not download the data.'
+			render()
+			return
+		}
+		const blob = new Blob([JSON.stringify(r.data, null, 1)], { type: 'application/json' })
+		const a = document.createElement('a')
+		a.href = URL.createObjectURL(blob)
+		a.download = 'crewledger-data-' + new Date().toISOString().slice(0, 10) + '.json'
+		document.body.append(a)
+		a.click()
+		a.remove()
+		setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+		render()
+	}
+
 	function viewLoad() {
 		const f = state.file
 		return h('div', { class: 'clo-load' },
-			h('p', {}, 'Load companies, people, jobs and quotes from a setup file (.json). Rows that already exist are updated, nothing is deleted, and you can load the same file again safely. Folders are only linked: nothing in Files is made, moved, renamed or deleted. Deck cards named in the file are linked and retitled (their old title is kept in the card’s description), not duplicated.'),
+			h('h3', {}, 'Back up'),
+			h('p', {}, 'Download everything CrewLedger keeps (companies, people, jobs, quotes, time, crew sheets, pay periods) as one file for your own backup. Nothing is changed.'),
+			h('button', { disabled: state.exporting, onclick: downloadAll }, state.exporting ? 'Preparing…' : 'Download all data'),
+			h('h3', { style: 'margin-top:24px' }, 'Load a setup file'),
+			h('p', {}, 'Load companies, people, jobs and quotes from a setup file (.json). New rows are added and empty fields filled in; anything already in CrewLedger is kept, and what the file would have changed is listed. Nothing is deleted. Folders are only linked: nothing in Files is made, moved, renamed or deleted. Deck cards named in the file are linked and retitled (their old title is kept in the card’s description), not duplicated.'),
 			h('input', {
 				type: 'file', accept: '.json,application/json', 'aria-label': 'Setup file',
 				onchange: async (e) => {
@@ -810,12 +835,16 @@
 			state.error ? h('div', { class: 'clo-err' }, state.error) : null,
 			f ? h('div', { class: 'clo-preview' },
 				h('p', {}, h('strong', {}, state.fileName), ` has ${(f.companies || []).length} companies, ${(f.people || []).length} people, ${(f.jobs || []).length} job rows and ${(f.quotes || []).length} quotes.`),
+				h('label', { style: 'display:block;margin:8px 0' },
+					h('input', { type: 'checkbox', checked: state.overwrite, onchange: (e) => { state.overwrite = e.target.checked; render() } }),
+					' Overwrite what’s already in CrewLedger with the file (only if you mean to undo changes made since)'),
 				h('button', {
 					class: 'primary', disabled: state.saving,
 					onclick: async () => {
+						if (state.overwrite && !window.confirm('Values already in CrewLedger will be replaced by the file’s. Go ahead?')) return
 						state.saving = true
 						render()
-						const r = await api('POST', '/office-import', { file: f })
+						const r = await api('POST', '/office-import', { file: f, overwrite: !!state.overwrite })
 						state.saving = false
 						state.result = r.ok ? r.data : { errors: [(r.data && r.data.message) || 'Load failed.'], notes: [] }
 						await load()
@@ -825,7 +854,8 @@
 				state.result.companies !== undefined ? h('p', {}, h('strong', {}, `Loaded ${state.result.companies} companies, ${state.result.people} people, ${state.result.jobs} jobs, ${state.result.quotes || 0} quotes; ${state.result.cards || 0} Deck cards linked.`)) : null,
 				state.result.errors.length ? h('div', { class: 'clo-err' }, h('strong', {}, 'Skipped:'), state.result.errors.map((e) => h('div', {}, e))) : null,
 				state.result.notes.length ? h('div', { class: 'clo-note' }, h('strong', {}, 'Needs a login before they can enter time:'), state.result.notes.map((e) => h('div', {}, e))) : null,
-				(state.result.linkNotes || []).length ? h('div', { class: 'clo-note' }, h('strong', {}, 'Folder and Deck links to check:'), state.result.linkNotes.map((e) => h('div', {}, e))) : null) : null)
+				(state.result.linkNotes || []).length ? h('div', { class: 'clo-note' }, h('strong', {}, 'Folder and Deck links to check:'), state.result.linkNotes.map((e) => h('div', {}, e))) : null,
+				(state.result.changes || []).length ? h('div', { class: 'clo-note' }, h('strong', {}, `Kept CrewLedger’s values (${state.result.changes.length}); tick “Overwrite” to use the file’s:`), state.result.changes.map((e) => h('div', {}, e))) : null) : null)
 	}
 
 	function render() {
@@ -848,7 +878,7 @@
 		const focusKey = active && root.contains(active) ? (active.id || active.getAttribute('aria-label')) : null
 		const caret = focusKey && active.selectionStart !== undefined ? active.selectionStart : null
 		const tabs = !state.data || isOffice()
-			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['people', 'People'], ['companies', 'Companies'], ['load', 'Load setup file']]
+			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['people', 'People'], ['companies', 'Companies'], ['load', 'Back up and load']]
 			: [['quotes', 'Quotes']]
 		root.replaceChildren(...[
 			h('header', { class: 'clo-head' },

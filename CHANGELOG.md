@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.4.2 – unreleased
+- Back up: Office › Back up and load › **Download all data** saves everything CrewLedger keeps (companies, people, jobs, quotes, time, crew sheets, pay periods, number counters) as one JSON file; its companies, people, jobs and quotes load back as a setup file
+- Safe reload: loading a setup file adds new rows and fills empty fields, but keeps values already in CrewLedger and lists what the file would have changed; tick "Overwrite" (or `occ crewledger:import --overwrite`) to let the file win
 - Crew sheets: one sheet per crew per day with several lines. Each line has its own job, work done, where and hours per person (lines can share a job). "Everyone 2 / 4 / 8 / 10 h" per line, per-person totals, 24 h limit across lines; the whole sheet saves or nothing does. Older one-job sheets open as one line
 - Where the work was done, on the phone and crew sheets: every company's shop or the job site, always shown. A job with no site asks for town, state and county once and keeps them on the job
 - Job codes: a type-of-work code on jobs and quotes (company list, e.g. SS, PM) and the site county, kept with the site state for reports. The job number itself stays as it is; with the company's state and locality numbers CrewLedger also knows the full reference (99-095-PM-12), and the picker finds a job by it. Copied to the job when a quote is won

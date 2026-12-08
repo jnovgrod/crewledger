@@ -8,6 +8,7 @@ use OCA\CrewLedger\Service\SetupService;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
@@ -23,7 +24,8 @@ class Import extends Command {
 	protected function configure(): void {
 		$this->setName('crewledger:import')
 			->setDescription('Load companies, people and jobs from a JSON file')
-			->addArgument('file', InputArgument::REQUIRED, 'Path to the JSON file');
+			->addArgument('file', InputArgument::REQUIRED, 'Path to the JSON file')
+			->addOption('overwrite', null, InputOption::VALUE_NONE, 'Let the file change values already in CrewLedger (otherwise they are kept and listed)');
 	}
 
 	protected function execute(InputInterface $input, OutputInterface $output): int {
@@ -33,10 +35,13 @@ class Import extends Command {
 			$output->writeln('<error>Could not read JSON from ' . $path . '</error>');
 			return 1;
 		}
-		$r = $this->setup->import($data, 'occ');
-		$output->writeln("{$r['companies']} companies, {$r['people']} people, {$r['jobs']} jobs");
+		$r = $this->setup->import($data, 'occ', (bool)$input->getOption('overwrite'));
+		$output->writeln("{$r['companies']} companies, {$r['people']} people, {$r['jobs']} jobs, {$r['quotes']} quotes");
 		foreach ($r['notes'] as $n) {
 			$output->writeln('  note: ' . $n);
+		}
+		foreach ($r['changes'] as $n) {
+			$output->writeln('  kept: ' . $n);
 		}
 		foreach ($r['errors'] as $e) {
 			$output->writeln('<error>  ' . $e . '</error>');

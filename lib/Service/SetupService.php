@@ -507,6 +507,42 @@ class SetupService {
 	}
 
 	/**
+	 * A safe reload: for a row CrewLedger already has, keep its values and drop from $data any field
+	 * the file would change, listing it in $changes. Empty fields are filled from the file. With
+	 * $overwrite the file wins, as before.
+	 *
+	 * @param array<string, mixed> $data
+	 * @param list<string> $changes
+	 * @return array<string, mixed>
+	 */
+	private function keepExisting(string $kind, ?Entity $row, array $data, string $label, bool $overwrite, array &$changes): array {
+		if ($row === null || $overwrite) {
+			return $data;
+		}
+		$probe = clone $row;
+		$this->apply($kind, $probe, $data);
+		$old = $row->jsonSerialize();
+		$new = $probe->jsonSerialize();
+		foreach (array_keys(self::FIELDS[$kind]) as $f) {
+			if (!array_key_exists($f, $data) || !array_key_exists($f, $old)) {
+				continue;
+			}
+			$a = $old[$f];
+			$b = $new[$f];
+			if ($a === $b || (is_numeric($a) && is_numeric($b) && (float)$a === (float)$b)) {
+				continue;
+			}
+			if ($a === null || $a === '') {
+				continue; // filling a blank is fine
+			}
+			$show = fn ($v) => is_bool($v) ? ($v ? 'yes' : 'no') : ($v === null || $v === '' ? '(empty)' : '“' . mb_strimwidth((string)$v, 0, 60, '…') . '”');
+			$changes[] = "{$label}: {$f} is {$show($a)} in CrewLedger, {$show($b)} in the file — kept CrewLedger’s.";
+			unset($data[$f]);
+		}
+		return $data;
+	}
+
+	/**
 	 * Load a setup file. Companies are matched by code, people by email or name, jobs and quotes by
 	 * company + number, so loading the same file again updates rows instead of adding them.
 	 *
@@ -520,16 +556,20 @@ class SetupService {
 	 * given, and any that can't be found are listed. Linked Deck cards are retitled and kept.
 	 *
 	 * @param array<string, mixed> $data
-	 * @return array{companies: int, people: int, jobs: int, quotes: int, cards: int, notes: list<string>, linkNotes: list<string>, errors: list<string>}
+	 * Rows CrewLedger already has keep their values unless $overwrite: empty fields are filled from the
+	 * file, and anything the file would change is listed in "changes" instead.
+	 *
+	 * @return array{companies: int, people: int, jobs: int, quotes: int, cards: int, notes: list<string>, linkNotes: list<string>, changes: list<string>, errors: list<string>}
 	 */
-	public function import(array $data, string $byUid): array {
-		$res = ['companies' => 0, 'people' => 0, 'jobs' => 0, 'quotes' => 0, 'cards' => 0, 'notes' => [], 'linkNotes' => [], 'errors' => []];
+	public function import(array $data, string $byUid, bool $overwrite = false): array {
+		$res = ['companies' => 0, 'people' => 0, 'jobs' => 0, 'quotes' => 0, 'cards' => 0, 'notes' => [], 'linkNotes' => [], 'changes' => [], 'errors' => []];
 		$codes = [];
 		foreach ($this->companies->findWhere([]) as $c) {
 			$codes[$c->getCode()] = $c->getId();
 		}
 		foreach ($data['companies'] ?? [] as $c) {
 			$row = isset($c['code']) ? $this->companies->findOneWhere(['code' => strtoupper((string)$c['code'])]) : null;
+			$c = $this->keepExisting('company', $row, $c, (string)($c['code'] ?? '?'), $overwrite, $res['changes']);
 			$r = $this->save('company', ['id' => $row?->getId()] + $c, $byUid);
 			if ($r['errors']) {
 				$res['errors'][] = ($c['code'] ?? '?') . ': ' . implode(' ', $r['errors']);
@@ -556,6 +596,7 @@ class SetupService {
 					$p['uid'] = $fileUid;
 				}
 			}
+			$p = $this->keepExisting('person', $row, $p, $name, $overwrite, $res['changes']);
 			$r = $this->save('person', ['id' => $row?->getId()] + $p, $byUid);
 			if ($r['errors']) {
 				$res['errors'][] = $name . ': ' . implode(' ', $r['errors']);
@@ -622,7 +663,7 @@ class SetupService {
 					$res['errors'][] = "{$num}: that number is a quote; not loaded as a job.";
 					continue;
 				}
-				$r = $this->save('job', ['id' => $row?->getId(), 'number' => $num] + $j, $byUid);
+				$r = $this->save('job', ['id' => $row?->getId(), 'number' => $num] + $this->keepExisting('job', $row, $j, $num, $overwrite, $res['changes']), $byUid);
 				if ($r['errors']) {
 					$res['errors'][] = $num . ': ' . implode(' ', $r['errors']);
 					continue;
@@ -692,7 +733,11 @@ class SetupService {
 				$f = trim((string)$q['folder'], ' /');
 				$fields['folderPath'] = $f === '' ? null : $f;
 			}
-			$r = $this->save('job', ['id' => $row?->getId(), 'companyId' => $cid, 'number' => $num, 'kind' => 'quote', 'status' => $status] + $fields, $byUid);
+			$qdata = $this->keepExisting('job', $row, ['companyId' => $cid, 'number' => $num, 'kind' => 'quote', 'status' => $status] + $fields, $num, $overwrite, $res['changes']);
+			if ($row !== null && !$overwrite && $wonJob !== null && $row->getStatus() !== 'won') {
+				$wonJob = null; // the quote stays as CrewLedger has it
+			}
+			$r = $this->save('job', ['id' => $row?->getId()] + $qdata, $byUid);
 			if ($r['errors']) {
 				$res['errors'][] = ($num ?: '?') . ': ' . implode(' ', $r['errors']);
 				continue;
@@ -702,7 +747,7 @@ class SetupService {
 			if ($quote === null) {
 				continue;
 			}
-			if ($wonJob !== null) {
+			if ($wonJob !== null && ($overwrite || !$quote->getWonJobId())) {
 				$quote->setWonJobId((int)$wonJob->getId());
 				$quote = $this->jobs->update($quote);
 				// Every S/O in the job's range points back to the quote.
@@ -749,6 +794,7 @@ class SetupService {
 			}
 		}
 		$res['linkNotes'] = array_values(array_unique($res['linkNotes']));
+		$res['changes'] = array_values(array_unique($res['changes']));
 		return $res;
 	}
 

@@ -9,6 +9,7 @@ use OCA\CrewLedger\Db\CompanyMapper;
 use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Db\JobMapper;
 use OCA\CrewLedger\Service\DeckService;
+use OCA\CrewLedger\Service\ExportService;
 use OCA\CrewLedger\Service\JobNumbers;
 use OCA\CrewLedger\Service\QuoteService;
 use OCA\CrewLedger\Service\SetupService;
@@ -37,6 +38,7 @@ class OfficeApiController extends OCSController {
 		private WonService $won,
 		private JobNumbers $numbers,
 		private DeckService $deck,
+		private ExportService $export,
 		private ITimeFactory $time,
 		private ?string $userId,
 	) {
@@ -161,11 +163,23 @@ class OfficeApiController extends OCSController {
 	 */
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-import')]
-	public function import(array $file): DataResponse {
+	public function import(array $file, bool $overwrite = false): DataResponse {
 		if (!$this->setup->canManage($this->userId)) {
 			return $this->denied();
 		}
-		return new DataResponse($this->setup->import($file, (string)$this->userId));
+		return new DataResponse($this->setup->import($file, (string)$this->userId, $overwrite));
+	}
+
+	/**
+	 * Everything CrewLedger keeps, for the office's own backup (approvers and admins only).
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/office-export')]
+	public function export(): DataResponse {
+		if (!$this->setup->canManage($this->userId)) {
+			return $this->denied();
+		}
+		return new DataResponse($this->export->all());
 	}
 
 	/**

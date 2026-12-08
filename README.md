@@ -14,9 +14,14 @@ Time entry for small shops and field crews, built into Nextcloud.
 
 Companies, people, jobs and quotes are loaded from a JSON setup file kept on your own computer or
 server (never in this repo): Office › **Load setup file**, or `occ crewledger:import /path/to/setup.json`.
-Rows are matched (companies by code, people by email or name, jobs and quotes by company + number),
-so loading the same file again updates them instead of adding new ones. Nothing is deleted, and no
-files or folders are made, moved or renamed.
+Rows are matched (companies by code, people by email or name, jobs and quotes by company + number).
+A file loaded again adds what's new and fills empty fields, but keeps anything already in CrewLedger and
+lists what it would have changed; tick "Overwrite" (or add `--overwrite`) to let the file win. Nothing is
+deleted, and no files or folders are made, moved or renamed. App updates keep all data; the setup file
+is only for the first load.
+
+Back up: Office › Back up and load › **Download all data** saves everything as one JSON file (its
+companies, people, jobs and quotes load back as a setup file).
 
     {
       "companies": [{"code": "AB", "name": "Example Fab", "payPeriodDays": 14, "payPeriodAnchor": "2026-01-05",
