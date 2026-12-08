@@ -12,8 +12,12 @@ It works in three steps, and you can stop and pick up again at any point:
               Writes teams-export/ and a plan file, mapping.csv.
   2. (you)    Open mapping.csv in Numbers or Excel and say what each channel becomes:
                 job      the CrewLedger job's chat (give company and job number)
-                room     a Talk chat of its own (e.g. LT General, EPI Receipts)
+                room     a Talk chat (e.g. LT General, EPI Receipts); rows with the
+                         same room_name share one chat, each as its own thread
                 archive  no chat; history and files saved to a folder only
+              nc_folder (optional): the Nextcloud folder for a room's or an
+              archive's files, e.g. a team folder or the quote's own folder.
+              Each channel's files go in a subfolder named after the channel.
                 skip     leave it behind
   3. import   Signs in to Nextcloud with an app password and builds it all:
               chats, a "Teams history" thread in each, the files, and an
@@ -54,7 +58,7 @@ STATE = 'import-state.json'
 TOKEN_FILE = '.teams-token.json'
 TZ_NAME = os.environ.get('T2T_TZ', 'America/New_York')
 COLUMNS = ['team', 'channel', 'messages', 'files', 'first_post', 'last_post', 'action', 'company',
-           'job_number', 'room_name', 'folder']
+           'job_number', 'room_name', 'folder', 'nc_folder']
 
 
 def say(*a):
@@ -498,12 +502,12 @@ def import_(args):
     except HttpError as e:
         sys.exit(f'Could not sign in to Nextcloud ({e.status}). Check the server address, user and app password.')
     try:
-        jobs = {(j['companyId'], j['number']) for j in nc.ocs('GET', '/apps/crewledger/api/v1/office/setup')['jobs']}
+        jobs = {(j['companyId'], j['number'].upper()) for j in nc.ocs('GET', '/apps/crewledger/api/v1/office/setup')['jobs']}
         codes = {c['code']: c['id'] for c in nc.ocs('GET', '/apps/crewledger/api/v1/office/setup')['companies']}
     except HttpError as e:
         sys.exit(f'CrewLedger said no ({e.status}). Use an approver account, and make sure CrewLedger is installed.')
     missing = [r for r in rows if r['action'].strip().lower() == 'job'
-               and (codes.get((r.get('company') or '').strip().upper()), (r.get('job_number') or '').strip()) not in jobs]
+               and (codes.get((r.get('company') or '').strip().upper()), (r.get('job_number') or '').strip().upper()) not in jobs]
     for r in missing:
         say(f"! {r['team']} › {r['channel']}: job {r.get('company')} {r.get('job_number')} isn't in CrewLedger; it will be skipped. "
             'Add the job in CrewLedger (it can be closed), or change the row to room or archive.')
@@ -515,6 +519,7 @@ def import_(args):
             say(f'! could not set up crew groups ({e.status}); non-job chats will need people added by hand')
     args.groups = groups
     st = load_state()
+    args.rooms = st.setdefault('_rooms', {})
     for r in rows:
         if r in missing:
             continue
@@ -547,7 +552,7 @@ def import_row(nc, r, st, args, checkpoint):
                 say('  ! job_number is empty; skipping')
                 return
             if args.dry_run:
-                say(f'  would link to CrewLedger job {company} {num}')
+                say(f'  would link to CrewLedger job {company} {num}, files in its crew folder under Teams/{safe_name(r["channel"])}')
                 return dry_summary(r, msgs)
             try:
                 job = nc.ocs('POST', '/apps/crewledger/api/v1/office-job-chat-by-number', {'company': company, 'number': num})
@@ -557,24 +562,42 @@ def import_row(nc, r, st, args, checkpoint):
                     return
                 raise
             # Into the folder shared with the chat, so everyone in it can open the old files.
-            token, target = job['talkToken'], (job.get('crewFolder') or '').strip('/') + '/Teams'
+            token = job['talkToken']
+            crew = (job.get('crewFolder') or '').strip('/')
+            if not crew:
+                crew = f"{args.archive_folder.strip('/')}/{company} {num}"
+                say(f'  ! job {company} {num} has no crew folder; files go to {crew}')
+            target = f"{crew}/Teams/{safe_name(r['channel'])}"
         else:
             name = (r.get('room_name') or '').strip() or f"{company} {r['channel']}"
-            base = args.archive_folder if action == 'archive' else args.rooms_folder
-            target = f"{base.strip('/')}/{safe_name(name)}"
+            given = (r.get('nc_folder') or '').strip().strip('/')
+            base = given or f"{(args.archive_folder if action == 'archive' else args.rooms_folder).strip('/')}/{safe_name(name)}"
+            target = f"{base}/{safe_name(r['channel'])}"
+            shared = action == 'room' and name in args.rooms
             if args.dry_run:
-                say(f'  would {"make chat " + repr(name) + " and " if action == "room" else ""}save files to {target}')
+                if action == 'room':
+                    args.rooms[name] = 'dry-run'
+                what = (('join chat ' if shared else 'make chat ') + repr(name) + ' and ') if action == 'room' else ''
+                say(f'  would {what}save files to {target}')
                 return dry_summary(r, msgs)
             nc.mkdirs(target)
             if action == 'room':
-                room = nc.ocs('POST', '/apps/spreed/api/v4/room', {'roomType': 2, 'roomName': name[:250]})
-                token = room['token']
-                group = args.group.replace('{company}', company.lower()) if args.group else args.groups.get(company, f'crewledger-{company.lower()}')
-                try:
-                    nc.ocs('POST', f'/apps/spreed/api/v4/room/{token}/participants', {'newParticipant': group, 'source': 'groups'})
-                except HttpError as e:
-                    say(f'  ! could not add group {group} ({e.status}); add people in Talk')
-                nc.ocs('POST', '/apps/files_sharing/api/v1/shares', {'shareType': 10, 'shareWith': token, 'path': '/' + target})
+                if shared:
+                    token = args.rooms[name]
+                else:
+                    room = nc.ocs('POST', '/apps/spreed/api/v4/room', {'roomType': 2, 'roomName': name[:250]})
+                    token = room['token']
+                    args.rooms[name] = token
+                    checkpoint()
+                    group = args.group.replace('{company}', company.lower()) if args.group else args.groups.get(company, f'crewledger-{company.lower()}')
+                    try:
+                        nc.ocs('POST', f'/apps/spreed/api/v4/room/{token}/participants', {'newParticipant': group, 'source': 'groups'})
+                    except HttpError as e:
+                        say(f'  ! could not add group {group} ({e.status}); add people in Talk')
+                    try:
+                        nc.ocs('POST', '/apps/files_sharing/api/v1/shares', {'shareType': 10, 'shareWith': token, 'path': '/' + base})
+                    except HttpError as e:
+                        say(f'  ! could not share {base} into the chat ({e.status}); share it by hand')
         st.update({'token': token, 'target': target})
         say(f'  chat: {nc.base}/call/{token}' if token else f'  folder: {target}')
 
@@ -592,7 +615,8 @@ def import_row(nc, r, st, args, checkpoint):
                         continue
                     local = os.path.join(dirpath, name)
                     rel = os.path.relpath(local, folder).replace(os.sep, '/')
-                    dest = f'{target}/Teams files/{rel}' if sub == 'files' else f'{target}/{rel}'
+                    # The channel's Files tab goes under "Teams files/" as it was laid out there.
+                    dest = f"{target}/Teams files/{os.path.relpath(local, src).replace(os.sep, '/')}" if sub == 'files' else f'{target}/{rel}'
                     nc.mkdirs(dest.rsplit('/', 1)[0])
                     nc.upload(local, dest)
                     n += 1
