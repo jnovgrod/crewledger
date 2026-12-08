@@ -231,7 +231,7 @@ class CrewService {
 				}
 				$people[$pid] = $p;
 				$dayHours[$pid] = ($dayHours[$pid] ?? 0) + $h;
-				$closed = $this->entryService->isPeriodClosed($this->entryService->company($p->getCompanyId()), $date);
+				$closed = $this->entryService->isPeriodClosed($this->entryService->company(EntryRules::payCompanyId($p, $job)), $date);
 				foreach (EntryRules::validate($job, $date, $h, $note, $location, $tag, $today, $closed, $p->getCompanyId(), (bool)$p->getMultiCompany(), $where['siteState']) as $err) {
 					$errors[] = $label . (in_array($err, ['Hours must be more than 0 and at most 24.', 'Hours must be in quarter hours.', 'That pay period is closed.'], true)
 						? $p->getDisplayName() . ': ' . lcfirst($err) : $err);

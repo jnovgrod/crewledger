@@ -6,6 +6,7 @@ namespace OCA\CrewLedger\Service;
 
 use OCA\CrewLedger\Db\Company;
 use OCA\CrewLedger\Db\Job;
+use OCA\CrewLedger\Db\Person;
 
 /**
  * Pure rules for a time entry: validation, status and where the work happened.
@@ -160,5 +161,17 @@ class EntryRules {
 		$d = new \DateTimeImmutable($date);
 		$dow = (int)$d->format('N');
 		return $d->modify('-' . ($dow - 1) . ' days')->format('Y-m-d');
+	}
+
+	/**
+	 * The company that pays for an entry. Usually the person's employer. Someone who works for both
+	 * companies is paid by each company for its own work: hours on the other company's jobs and
+	 * overhead go on that company's payroll (vacation and holiday stay with the employer).
+	 */
+	public static function payCompanyId(Person $p, ?Job $job): ?int {
+		if ($p->getMultiCompany() && $job !== null && $job->getKind() !== 'timeoff' && $job->getCompanyId() !== null) {
+			return (int)$job->getCompanyId();
+		}
+		return $p->getCompanyId();
 	}
 }

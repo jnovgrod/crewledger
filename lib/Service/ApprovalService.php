@@ -80,9 +80,15 @@ class ApprovalService {
 		return $path === null ? null : (string)preg_replace('#^/[^/]+/files/#', '', $path);
 	}
 
-	/** @return list<Person> people paid by this company (active, or with time in the range) */
+	/** @return list<Person> people paid by this company: its own, plus people from other companies who work for both */
 	private function payees(Company $c): array {
-		return $this->people->findWhere(['company_id' => $c->getId()], 'last_name');
+		$own = $this->people->findWhere(['company_id' => $c->getId()], 'last_name');
+		foreach ($this->people->findWhere(['multi_company' => true], 'last_name') as $p) {
+			if ($p->getCompanyId() !== $c->getId()) {
+				$own[] = $p;
+			}
+		}
+		return $own;
 	}
 
 	/** @param list<Entry> $entries @return array<int, Job> */
@@ -108,6 +114,8 @@ class ApprovalService {
 		}
 		$entries = $this->entries->findForPeople(array_keys($byId), $start, $end);
 		$jobs = $this->jobsFor($entries);
+		// Someone who works for both companies is paid by each for its own work: only this company's share here.
+		$entries = array_values(array_filter($entries, fn (Entry $e) => EntryRules::payCompanyId($byId[$e->getPersonId()], $jobs[$e->getJobId()] ?? null) === $c->getId()));
 
 		$dayTotals = [];
 		foreach ($entries as $e) {
@@ -127,7 +135,8 @@ class ApprovalService {
 		$rows = [];
 		foreach ($people as $p) {
 			$hasTime = (bool)array_filter($entries, fn (Entry $e) => $e->getPersonId() === $p->getId());
-			if ((!$p->getActive() || !$p->getOnPayroll()) && !$hasTime) {
+			$visiting = $p->getCompanyId() !== $c->getId();
+			if (((!$p->getActive() || !$p->getOnPayroll()) || $visiting) && !$hasTime) {
 				continue;
 			}
 			$mine = array_values(array_filter($entries, fn (Entry $e) => $e->getPersonId() === $p->getId()));
@@ -151,6 +160,9 @@ class ApprovalService {
 			$personFlags = [];
 			if ($mine === [] && $p->getOnPayroll() && $p->getActive()) {
 				$personFlags[] = 'No time entered this period';
+			}
+			if ($p->getMultiCompany()) {
+				$personFlags[] = 'Works for both companies: this sheet has only ' . $c->getCode() . '’s hours; overtime here counts them alone';
 			}
 			$rows[] = [
 				'person' => $p->jsonSerialize(),
@@ -231,7 +243,8 @@ class ApprovalService {
 
 	private function editable(Entry $e): ?string {
 		$person = $this->people->getById($e->getPersonId());
-		$company = $person ? $this->companies->getById($person->getCompanyId()) : null;
+		$payer = $person ? EntryRules::payCompanyId($person, $this->jobs->getById($e->getJobId())) : null;
+		$company = $payer !== null ? $this->companies->getById($payer) : null;
 		if ($this->entryService->isPeriodClosed($company, $e->getWorkDate())) {
 			return 'That pay period is closed. Reopen it first.';
 		}

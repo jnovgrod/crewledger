@@ -56,7 +56,7 @@
 			['kind', 'Type', 'select', Object.entries(KIND_LABEL)],
 			['status', 'Status', 'select', [['open', 'Open'], ['closed', 'Closed (invoiced)'], ['won', 'Quote won'], ['lost', 'Quote lost']]],
 			['customer', 'Customer', 'text'],
-			['jobCode', 'Job code', 'text', 'Type of work code from the company’s list, e.g. PM or SS. With the site’s state and county it makes the full number, e.g. 99-095-PM-12'],
+			['jobCode', 'Job code', 'text', 'Type of work code from the company’s list, e.g. PM or SS. Kept with the site’s state and county for reports; not added to the job number'],
 			['siteCounty', 'Site county or city', 'text', 'From the company’s locality list, e.g. South County'],
 			['description', 'Description', 'text', 'Part number, scope or building'],
 			['sitePlace', 'Job site town', 'text', 'Leave empty for shop-only work'],

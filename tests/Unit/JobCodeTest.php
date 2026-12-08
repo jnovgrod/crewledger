@@ -88,4 +88,20 @@ class JobCodeTest extends TestCase {
 		$this->assertSame([], $v($oh, true));
 		$this->assertNotEmpty($v($off, true));
 	}
+
+	public function testWhoPays(): void {
+		$p = new \OCA\CrewLedger\Db\Person();
+		$p->setCompanyId(1);
+		$other = new Job();
+		$other->setKind('job');
+		$other->setCompanyId(2);
+		$off = new Job();
+		$off->setKind('timeoff');
+		$off->setCompanyId(2);
+		$this->assertSame(1, EntryRules::payCompanyId($p, $other));
+		$p->setMultiCompany(true);
+		$this->assertSame(2, EntryRules::payCompanyId($p, $other));
+		$this->assertSame(1, EntryRules::payCompanyId($p, $off));
+		$this->assertSame(1, EntryRules::payCompanyId($p, null));
+	}
 }

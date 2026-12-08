@@ -3,8 +3,8 @@
 ## 0.4.2 – unreleased
 - Crew sheets: one sheet per crew per day with several lines. Each line has its own job, work done, where and hours per person (lines can share a job). "Everyone 2 / 4 / 8 / 10 h" per line, per-person totals, 24 h limit across lines; the whole sheet saves or nothing does. Older one-job sheets open as one line
 - Where the work was done, on the phone and crew sheets: every company's shop or the job site, always shown. A job with no site asks for town, state and county once and keeps them on the job
-- Job codes: a type-of-work code on jobs and quotes (company list, e.g. SS, PM), plus the site county; with the company's state and locality numbers it makes the full job number crews write (99-095-PM-12), shown on the phone and searchable. Copied to the job when a quote is won
-- People who work for both companies: their job picker shows every company's jobs and overhead codes (vacation and holiday stay with their employer)
+- Job codes: a type-of-work code on jobs and quotes (company list, e.g. SS, PM) and the site county, kept with the site state for reports. The job number itself stays as it is; with the company's state and locality numbers CrewLedger also knows the full reference (99-095-PM-12), and the picker finds a job by it. Copied to the job when a quote is won
+- People who work for both companies: their job picker shows every company's jobs and overhead codes, and each company pays for its own hours: their time on another company's jobs and overhead goes on that company's approvals and payroll sheet, under that company's pay periods (vacation and holiday stay with their employer)
 
 ## 0.4.1 – unreleased
 First release since 0.1.2: includes everything in 0.2.0, 0.3.0 and 0.4.0 below, which weren't released on their own.

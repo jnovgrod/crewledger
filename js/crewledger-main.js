@@ -29,9 +29,9 @@
 	const sum = (list) => list.reduce((a, e) => a + Number(e.hours), 0)
 	// Another company's job shows its company code (people who work for both companies see both).
 	const otherCo = (j) => (j.companyCode && state.me && state.me.company && j.companyCode !== state.me.company.code ? j.companyCode : null)
-	const jobLabel = (j) => [otherCo(j), j.customer, j.description].filter(Boolean).join(' · ')
-	// The number crews write: with the job code, state and locality when the job has a code (99-095-PM-12).
-	const jobNum = (j) => j.reference || j.number
+	const jobLabel = (j) => [otherCo(j), j.jobCode, j.customer, j.description].filter(Boolean).join(' · ')
+	// The job number as crews write it. The job code, state and locality are kept on the job (and searchable) but not shown in the number.
+	const jobNum = (j) => j.number
 
 	// --- data ----------------------------------------------------------------
 	async function loadDay() {

@@ -100,7 +100,8 @@ class EntryService {
 		}
 		$job = $this->job($jobId);
 		$employer = $this->company($person->getCompanyId());
-		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate), $person->getCompanyId(), (bool)$person->getMultiCompany(), $where['siteState'] ?? null);
+		$payer = $this->company(EntryRules::payCompanyId($person, $job));
+		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($payer, $workDate), $person->getCompanyId(), (bool)$person->getMultiCompany(), $where['siteState'] ?? null);
 		if ($errors !== []) {
 			return ['entry' => null, 'errors' => $errors];
 		}
@@ -143,11 +144,11 @@ class EntryService {
 			return ['entry' => null, 'errors' => ['This came from a foreman’s crew sheet. Ask your foreman to change it.']];
 		}
 		$employer = $this->company($person->getCompanyId());
-		if ($this->isPeriodClosed($employer, $e->getWorkDate())) {
+		if ($this->isPeriodClosed($this->company(EntryRules::payCompanyId($person, $this->job($e->getJobId()))), $e->getWorkDate())) {
 			return ['entry' => null, 'errors' => ['That pay period is closed.']];
 		}
 		$job = $this->job($jobId);
-		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($employer, $workDate), $person->getCompanyId(), (bool)$person->getMultiCompany(), $where['siteState'] ?? null);
+		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($this->company(EntryRules::payCompanyId($person, $job)), $workDate), $person->getCompanyId(), (bool)$person->getMultiCompany(), $where['siteState'] ?? null);
 		if ($errors !== []) {
 			return ['entry' => null, 'errors' => $errors];
 		}
@@ -177,7 +178,7 @@ class EntryService {
 		if ($e === null || $e->getPersonId() !== $person->getId() || $e->getStatus() === 'approved' || $e->getCrewDayId() !== null) {
 			return false;
 		}
-		if ($this->isPeriodClosed($this->company($person->getCompanyId()), $e->getWorkDate())) {
+		if ($this->isPeriodClosed($this->company(EntryRules::payCompanyId($person, $this->job($e->getJobId()))), $e->getWorkDate())) {
 			return false;
 		}
 		$this->entries->delete($e);
