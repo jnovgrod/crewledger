@@ -15,6 +15,8 @@
 - Approvals, pay-period close and payroll spreadsheet export
 - Quotes with automatic numbering, a quote folder and a filled-in copy of your estimate template
 - Office page for companies, people and jobs
+- Won quotes become jobs: job number, folders, crew chat and Deck card in one step
+- Deck cards for quotes and jobs, archived when a job closes or a quote has been lost a while
 - A Talk chat for each job, with the crew and a shared folder for photos and drawings]]></description>
 	<version>0.4.1</version>
 	<licence>agpl</licence>

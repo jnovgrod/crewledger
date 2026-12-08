@@ -7,12 +7,39 @@ Time entry for small shops and field crews, built into Nextcloud.
 - Job picker: pinned codes, recent jobs, active jobs, overhead, quotes; closed jobs held as pending until reopened
 - Week view and past days
 - Quotes: numbered by the app (L26-0412: company letter, year, counter), each with its own folder and a filled-in copy of your estimate template
+- Won quotes become jobs: job number, folders, crew chat and Deck card in one step
+- Deck cards follow the work: closed jobs' cards are archived, lost quotes' cards after a set number of days
 
 ## Setup
 
-Company names, people and jobs are loaded from a JSON file kept on your own server (never in this repo):
+Companies, people, jobs and quotes are loaded from a JSON setup file kept on your own computer or
+server (never in this repo): Office › **Load setup file**, or `occ crewledger:import /path/to/setup.json`.
+Rows are matched (companies by code, people by email or name, jobs and quotes by company + number),
+so loading the same file again updates them instead of adding new ones. Nothing is deleted, and no
+files or folders are made, moved or renamed.
 
-    occ crewledger:import /path/to/seed.json
+    {
+      "companies": [{"code": "AB", "name": "Example Fab", "payPeriodDays": 14, "payPeriodAnchor": "2026-01-05",
+                     "jobsFolder": "AB Data/Jobs", "deckBoards": "fab: Fabrication; mach: Machining", "lostCardDays": 30}],
+      "people":    [{"company": "AB", "firstName": "Sam", "lastName": "Example", "isApprover": true}],
+      "jobs": [
+        {"company": "AB", "number": "1200-1204", "status": "closed", "customer": "Acme", "description": "brackets",
+         "officeFolder": "AB Data/Jobs/2026/1200-1204 Acme brackets", "crewFolder": "AB Shop Files/CNC", "deckCard": 41},
+        {"company": "AB", "number": "1276A", "status": "open", "customer": "Acme", "description": "rails"}
+      ],
+      "quotes": [
+        {"company": "AB", "number": "260109-01-XF", "status": "won", "wonJob": "1200-1204", "folder": "AB Data/Jobs/2026/1200-1204 Acme brackets", "deckCard": 41},
+        {"company": "AB", "number": "Q26015", "status": "lost", "customer": "Acme", "folder": "AB Estimating/Quotes/2026/Q26015 Acme stairs"}
+      ]
+    }
+
+- A job number may name several S/Os that share one folder: `1200-1204`, `1296-98`, `1230-1232A`
+  (the letter goes on every number) or `1276 1274A`. Each becomes its own job with the same folder links;
+  the Deck card goes on the first.
+- Quotes keep whatever numbers they already had; status is open, lost or won (a won quote names its job).
+- `deckCard` links a card that already exists on the company's Deck board instead of making a new one. The
+  card gets CrewLedger's title; its old title is kept in the card's description.
+- Folder links that can't be found are listed after loading; the links are kept.
 
 ## Quotes
 

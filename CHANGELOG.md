@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.4.1 – unreleased
+First release since 0.1.2: includes everything in 0.2.0, 0.3.0 and 0.4.0 below, which weren't released on their own.
+
 - Setup file: jobs take an office folder, crew folders and a Deck card; a new quotes list takes quotes in any number format (old or new), with company, customer, description, type of work, status (open / lost / won), folder, won job and Deck card
 - Job numbers may carry a letter (1234A), be a sales rep's number (SP99-123), or name several S/Os sharing one folder ("1200-1204", "1296-98", "1230-1232A", "1276 1274A"); each S/O becomes its own job linked to the same folder
 - Loading never makes, moves, renames or deletes files; folder links that can't be found are listed. Loading the same file again changes nothing
