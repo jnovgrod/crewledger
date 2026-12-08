@@ -8,6 +8,8 @@ use JsonSerializable;
 use OCP\AppFramework\Db\Entity;
 
 /**
+ * @method ?int getLostCardDays()
+ * @method void setLostCardDays(?int $lostCardDays)
  * @method ?string getCode()
  * @method void setCode(?string $code)
  * @method ?string getName()
@@ -55,6 +57,7 @@ class Company extends Entity implements JsonSerializable {
 	protected $deckBoards = null;
 	protected $deckStacks = null;
 	protected $quoteDigits = null;
+	protected $lostCardDays = null;
 
 	public function __construct() {
 		$this->addType('code', 'string');
@@ -76,6 +79,7 @@ class Company extends Entity implements JsonSerializable {
 		$this->addType('deckBoards', 'string');
 		$this->addType('deckStacks', 'string');
 		$this->addType('quoteDigits', 'integer');
+		$this->addType('lostCardDays', 'integer');
 	}
 
 	public function jsonSerialize(): array {
@@ -100,6 +104,7 @@ class Company extends Entity implements JsonSerializable {
 			'deckBoards' => $this->deckBoards,
 			'deckStacks' => $this->deckStacks,
 			'quoteDigits' => $this->quoteDigits,
+			'lostCardDays' => $this->lostCardDays,
 		];
 	}
 }

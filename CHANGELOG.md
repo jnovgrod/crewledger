@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 – unreleased
+- Setup file: jobs take an office folder, crew folders and a Deck card; a new quotes list takes quotes in any number format (old or new), with company, customer, description, type of work, status (open / lost / won), folder, won job and Deck card
+- Job numbers may carry a letter (1234A), be a sales rep's number (SP99-123), or name several S/Os sharing one folder ("1200-1204", "1296-98", "1230-1232A", "1276 1274A"); each S/O becomes its own job linked to the same folder
+- Loading never makes, moves, renames or deletes files; folder links that can't be found are listed. Loading the same file again changes nothing
+- Existing Deck cards named in the setup file are linked instead of duplicated: retitled, with their old title kept in the card's description; list and archive state unchanged. "Add Deck cards for open quotes" only makes cards for quotes without one
+- Deck archive: closing a job archives its card, reopening it brings the card back; winning a lost quote brings its card back into Won; lost quotes' cards are archived after a number of days (company setting, default 30, 0 = never), once, by the hourly background job
+- Jobs tab: office folder and crew folders can be edited (linked only)
+- Standing jobs' office folders belong in <jobs folder>/Standing (noted when loading if elsewhere)
+
 ## 0.4.0 – unreleased
 - Won flow: Won button on a quote, or its Deck card moved to the won stack, makes the job: next job number (serial 8866, yearly 26-101), or for a quote ticked "Sales rep's quote" the rep's own job number typed in at Won (SP26-1234), quote ↔ job link, quoting hours moved, quote folder moved into Jobs with a note left behind, estimate totals read into hour budget / sold value / target margin, crew-side folder, Talk job chat, Deck card retitled
 - Each Won step's result is kept; failed steps can be retried on their own; the folder move is checked file by file and a partial copy is cleaned up

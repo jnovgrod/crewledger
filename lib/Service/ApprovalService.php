@@ -40,6 +40,7 @@ class ApprovalService {
 		private EntryService $entryService,
 		private CrewService $crew,
 		private TalkService $talk,
+		private DeckService $deck,
 		private IRootFolder $root,
 		private ITimeFactory $time,
 		private ?string $userId,
@@ -322,9 +323,11 @@ class ApprovalService {
 		if ($job === null) {
 			return 0;
 		}
+		$before = $job->getStatus();
 		$job->setStatus('open');
 		$job = $this->jobs->update($job);
 		$this->talk->jobChanged($job);
+		$this->deck->jobStatusChanged($job, $before);
 		$n = 0;
 		foreach ($this->entries->findWhere(['job_id' => $jobId, 'status' => 'pending_reopen']) as $e) {
 			$e->setStatus('submitted');

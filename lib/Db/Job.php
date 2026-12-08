@@ -8,6 +8,8 @@ use JsonSerializable;
 use OCP\AppFramework\Db\Entity;
 
 /**
+ * @method ?int getLostAt()
+ * @method void setLostAt(?int $lostAt)
  * @method ?int getCompanyId()
  * @method void setCompanyId(?int $companyId)
  * @method ?string getNumber()
@@ -80,6 +82,7 @@ class Job extends Entity implements JsonSerializable {
 	protected $targetMargin = null;
 	protected $estimateTotals = null;
 	protected $salesRep = null;
+	protected $lostAt = null;
 
 	public function __construct() {
 		$this->addType('companyId', 'integer');
@@ -114,6 +117,7 @@ class Job extends Entity implements JsonSerializable {
 		$this->addType('targetMargin', 'float');
 		$this->addType('estimateTotals', 'string');
 		$this->addType('salesRep', 'boolean');
+		$this->addType('lostAt', 'integer');
 	}
 
 	public function jsonSerialize(): array {
@@ -151,6 +155,7 @@ class Job extends Entity implements JsonSerializable {
 			'targetMargin' => $this->targetMargin,
 			'estimateTotals' => $this->estimateTotals,
 			'salesRep' => $this->salesRep,
+			'lostAt' => $this->lostAt,
 		];
 	}
 }

@@ -14,6 +14,7 @@ use OCA\CrewLedger\Db\Person;
 use OCA\CrewLedger\Db\PersonMapper;
 use OCP\AppFramework\Db\Entity;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\Files\IRootFolder;
 use OCP\IGroupManager;
 use OCP\IUserManager;
 
@@ -21,6 +22,9 @@ use OCP\IUserManager;
  * Office setup: companies, people and jobs. Used by the office page and by occ crewledger:import.
  */
 class SetupService {
+	/** Standing jobs' office folders sit here inside the company's jobs folder (no year). */
+	public const STANDING = 'Standing';
+
 	/** field => type ('s' string, 'i' int, 'b' bool) */
 	public const FIELDS = [
 		'company' => [
@@ -29,6 +33,7 @@ class SetupService {
 			'crewGroup' => 's', 'jobsFolder' => 's', 'talkAuto' => 'b',
 			'quotePrefix' => 's', 'quotesFolder' => 's', 'estimateTemplate' => 's', 'quoteSubfolders' => 's',
 			'jobNumbering' => 's', 'salesRefPrefix' => 's', 'quoteDigits' => 'i', 'crewFolders' => 's', 'deckBoards' => 's', 'deckStacks' => 's',
+			'lostCardDays' => 'i',
 		],
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
@@ -39,6 +44,7 @@ class SetupService {
 			'companyId' => 'i', 'number' => 's', 'kind' => 's', 'status' => 's', 'customer' => 's', 'description' => 's',
 			'sitePlace' => 's', 'siteState' => 's', 'salesRef' => 's', 'salesRep' => 'b', 'pinned' => 'b', 'prevailing' => 'b', 'notes' => 's',
 			'dueDate' => 's', 'estimatorId' => 'i', 'workType' => 's', 'followupDate' => 's', 'followupNotes' => 's',
+			'folderPath' => 's', 'crewFolders' => 's',
 		],
 	];
 
@@ -48,7 +54,7 @@ class SetupService {
 			'quotePrefix' => 4, 'quotesFolder' => 255, 'estimateTemplate' => 512, 'quoteSubfolders' => 255,
 			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255],
 		'person' => ['uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8],
-		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000],
+		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000],
 	];
 
 	private const ENUMS = [
@@ -69,6 +75,8 @@ class SetupService {
 		private IGroupManager $groups,
 		private ITimeFactory $time,
 		private TalkService $talk,
+		private DeckService $deck,
+		private IRootFolder $root,
 	) {
 	}
 
@@ -161,6 +169,9 @@ class SetupService {
 		if ($errors !== []) {
 			return ['row' => null, 'errors' => $errors];
 		}
+		if ($entity instanceof Job && $entity->getKind() === 'quote') {
+			self::lostDates($entity, $before['status'] ?? null, $this->time->getTime());
+		}
 		$entity = $id === null ? $mapper->insert($entity) : $mapper->update($entity);
 		$this->log($kind, $entity->getId(), $id === null ? 'create' : 'update', $byUid, $before);
 		$notes = $this->afterSave($kind, $entity, $before, $byUid);
@@ -195,10 +206,14 @@ class SetupService {
 	 * @return list<string>
 	 */
 	private function afterSave(string $kind, Entity $e, ?array $before, string $byUid): array {
-		if (!$this->talk->available()) {
-			return [];
-		}
 		$notes = [];
+		if ($e instanceof Job && $before !== null) {
+			// Closing a job archives its Deck card; reopening it brings the card back.
+			$notes = $this->deck->jobStatusChanged($e, $before['status'] ?? null);
+		}
+		if (!$this->talk->available()) {
+			return $notes;
+		}
 		try {
 			if ($e instanceof Company) {
 				$this->talk->syncCrewGroup($e);
@@ -215,7 +230,7 @@ class SetupService {
 					&& $e->getStatus() === 'open' && in_array($e->getKind(), ['job', 'standing'], true) && $byUid !== 'occ';
 				if ($wantsRoom) {
 					$r = $this->talk->ensureJobRoom($e, $byUid);
-					$notes = $r['errors'];
+					$notes = array_merge($notes, $r['errors']);
 				} else {
 					$this->talk->jobChanged($e);
 				}
@@ -271,6 +286,17 @@ class SetupService {
 		if ($e instanceof Person && $e->getDisplayName() === null) {
 			$e->setDisplayName(trim(($e->getFirstName() ?? '') . ' ' . ($e->getLastName() ?? '')) ?: null);
 		}
+		if ($e instanceof Job && array_key_exists('crewFolders', $data)) {
+			$list = self::folderList($e->getCrewFolders());
+			$e->setCrewFolders($list === [] ? null : implode("\n", $list));
+		}
+		if ($e instanceof Job && $e->getFolderPath() !== null) {
+			$f = trim($e->getFolderPath(), " /");
+			$e->setFolderPath($f === '' ? null : $f);
+		}
+		if ($e instanceof Job && $e->getNumber() !== null && $e->getKind() !== 'quote') {
+			$e->setNumber(strtoupper($e->getNumber()));
+		}
 		if ($e instanceof Job && $e->getSiteState() !== null) {
 			$e->setSiteState(strtoupper($e->getSiteState()));
 		}
@@ -322,6 +348,9 @@ class SetupService {
 			}
 			if ($e->getQuoteSubfolders() !== null && QuoteService::subfolderNames($e->getQuoteSubfolders()) === null) {
 				$errors[] = 'Quote subfolders are names separated by commas, without / \\ : * ? " < > |';
+			}
+			if ($e->getLostCardDays() !== null && ($e->getLostCardDays() < 0 || $e->getLostCardDays() > 3650)) {
+				$errors[] = 'Archive lost cards after: a number of days from 0 (never) to 3650.';
 			}
 			if ($e->getQuoteDigits() !== null && ($e->getQuoteDigits() < 3 || $e->getQuoteDigits() > 6)) {
 				$errors[] = 'Quote number digits must be 3 to 6.';
@@ -383,6 +412,17 @@ class SetupService {
 		if ($e instanceof Job) {
 			if (!$e->getNumber()) {
 				$errors[] = 'A job needs a number.';
+			} elseif (!JobNumbers::validNumber((string)$e->getNumber())) {
+				$errors[] = 'A job or quote number can only use letters, digits, - and . (no spaces); “' . $e->getNumber() . '” can’t be used.';
+			}
+			if ($e->getFolderPath() !== null && !QuoteService::safePath($e->getFolderPath())) {
+				$errors[] = 'The office folder can’t contain .. or \\ : * ? " < > |';
+			}
+			foreach (self::folderList($e->getCrewFolders()) as $cf) {
+				if (!QuoteService::safePath($cf)) {
+					$errors[] = 'A crew folder can’t contain .. or \\ : * ? " < > |';
+					break;
+				}
 			}
 			if ($e->getCompanyId() === null || $this->companies->getById($e->getCompanyId()) === null) {
 				$errors[] = 'Pick the company this job belongs to.';
@@ -412,20 +452,71 @@ class SetupService {
 		return $errors;
 	}
 
+	/** A crew-folder list ("a\nb", "a; b" or a list) as clean paths. @return list<string> */
+	public static function folderList(mixed $v): array {
+		if ($v === null) {
+			return [];
+		}
+		$items = is_array($v) ? $v : preg_split('/[\n;]+/', (string)$v);
+		$out = [];
+		foreach ($items ?: [] as $p) {
+			$p = trim((string)$p, " /\t\r");
+			if ($p !== '') {
+				$out[] = $p;
+			}
+		}
+		return array_values(array_unique($out));
+	}
+
+	/** Type of work as typed in a setup file: fab / mach / mix / field, or the words. */
+	public static function workType(?string $v): ?string {
+		$v = mb_strtolower(trim((string)$v));
+		return match (true) {
+			$v === '' => null,
+			in_array($v, ['fab', 'fabrication', 'f'], true) => 'fab',
+			in_array($v, ['mach', 'machining', 'mch', 'm'], true) => 'mach',
+			in_array($v, ['mix', 'fab and machining', 'fab & machining', 'fab/mach'], true) => 'mix',
+			in_array($v, ['field', 'erection', 'millwright'], true) => 'field',
+			default => $v,
+		};
+	}
+
+	/** Keep a quote's "lost since" in step with its status. */
+	public static function lostDates(Job $q, ?string $before, int $now): void {
+		if ($q->getStatus() === 'lost') {
+			if ($before !== 'lost' && $q->getLostAt() === null) {
+				$q->setLostAt($now);
+			}
+		} elseif ($q->getLostAt() !== null || $before === 'lost') {
+			$q->setLostAt(null);
+			$q->setWonSteps(WonService::withoutLostArchived($q->getWonSteps()));
+		}
+	}
+
 	/**
-	 * Load a setup file. Companies are matched by code, people by email or name, jobs by company + number.
+	 * Load a setup file. Companies are matched by code, people by email or name, jobs and quotes by
+	 * company + number, so loading the same file again updates rows instead of adding them.
+	 *
+	 * Jobs may carry officeFolder, crewFolder (one path, several separated by ";" or a list) and
+	 * deckCard (a Deck card id). A job number may name several S/Os sharing one folder
+	 * ("1200-1204", "1276 1274A"); each becomes its own job linked to the same folders, and the
+	 * Deck card goes to the first. Quotes (any number format, old or new) carry company, number,
+	 * customer, description, workType, status (open / lost / won), folder, wonJob and deckCard.
+	 *
+	 * Loading never makes, moves, renames or deletes files or folders: folder links are stored as
+	 * given, and any that can't be found are listed. Linked Deck cards are retitled and kept.
 	 *
 	 * @param array<string, mixed> $data
-	 * @return array{companies: int, people: int, jobs: int, notes: list<string>, errors: list<string>}
+	 * @return array{companies: int, people: int, jobs: int, quotes: int, cards: int, notes: list<string>, linkNotes: list<string>, errors: list<string>}
 	 */
 	public function import(array $data, string $byUid): array {
-		$res = ['companies' => 0, 'people' => 0, 'jobs' => 0, 'notes' => [], 'errors' => []];
+		$res = ['companies' => 0, 'people' => 0, 'jobs' => 0, 'quotes' => 0, 'cards' => 0, 'notes' => [], 'linkNotes' => [], 'errors' => []];
 		$codes = [];
 		foreach ($this->companies->findWhere([]) as $c) {
 			$codes[$c->getCode()] = $c->getId();
 		}
 		foreach ($data['companies'] ?? [] as $c) {
-			$row = isset($c['code']) ? $this->companies->findOneWhere(['code' => $c['code']]) : null;
+			$row = isset($c['code']) ? $this->companies->findOneWhere(['code' => strtoupper((string)$c['code'])]) : null;
 			$r = $this->save('company', ['id' => $row?->getId()] + $c, $byUid);
 			if ($r['errors']) {
 				$res['errors'][] = ($c['code'] ?? '?') . ': ' . implode(' ', $r['errors']);
@@ -434,8 +525,9 @@ class SetupService {
 			$codes[$r['row']['code']] = $r['row']['id'];
 			$res['companies']++;
 		}
+		$codeOf = fn ($v) => $codes[strtoupper(trim((string)$v))] ?? null;
 		foreach ($data['people'] ?? [] as $p) {
-			$p['companyId'] = $codes[$p['company'] ?? ''] ?? null;
+			$p['companyId'] = $codeOf($p['company'] ?? '');
 			$name = $p['displayName'] ?? trim(($p['firstName'] ?? '') . ' ' . ($p['lastName'] ?? ''));
 			$row = !empty($p['email'])
 				? $this->people->findOneWhere(['email' => $p['email']])
@@ -461,17 +553,189 @@ class SetupService {
 				$res['notes'][] = $name . ' has no Nextcloud account linked yet. Link it on the People tab.';
 			}
 		}
+
+		$folderSeen = [];
+		$checkFolder = function (string $path, string $what) use (&$res, &$folderSeen, $byUid): void {
+			if ($byUid === 'occ' || isset($folderSeen[$path])) {
+				return;
+			}
+			$folderSeen[$path] = true;
+			try {
+				if (!$this->root->getUserFolder($byUid)->nodeExists($path)) {
+					$res['linkNotes'][] = "{$what}: folder “{$path}” not found in your Files (link kept).";
+				}
+			} catch (\Throwable) {
+			}
+		};
+		$linkCard = function (Job $j, mixed $card, string $what, array $share = []) use (&$res): void {
+			if ($card === null || $card === '' || !is_numeric($card)) {
+				return;
+			}
+			$n = $this->deck->linkCard($j, (int)$card, $share);
+			if ($n === []) {
+				$res['cards']++;
+			} else {
+				$res['linkNotes'][] = $what . ': ' . implode(' ', $n);
+			}
+		};
+
+		// Jobs: a number may stand for several S/Os sharing one folder.
+		$firstJob = []; // "companyId|as written" => first job
 		foreach ($data['jobs'] ?? [] as $j) {
-			$j['companyId'] = $codes[$j['company'] ?? ''] ?? null;
-			$row = ($j['companyId'] !== null && isset($j['number']))
-				? $this->jobs->findOneWhere(['company_id' => $j['companyId'], 'number' => $j['number']]) : null;
-			$r = $this->save('job', ['id' => $row?->getId()] + $j, $byUid);
-			if ($r['errors']) {
-				$res['errors'][] = ($j['number'] ?? '?') . ': ' . implode(' ', $r['errors']);
+			$cid = $codeOf($j['company'] ?? '');
+			$raw = (string)($j['number'] ?? '');
+			$x = JobNumbers::expand($raw);
+			if ($x['error'] !== null) {
+				$res['errors'][] = ($raw ?: '?') . ': ' . $x['error'];
 				continue;
 			}
-			$res['jobs']++;
+			$card = $j['deckCard'] ?? null;
+			$office = isset($j['officeFolder']) ? trim((string)$j['officeFolder'], ' /') : null;
+			$crew = array_key_exists('crewFolder', $j) ? self::folderList($j['crewFolder']) : null;
+			unset($j['deckCard'], $j['officeFolder'], $j['crewFolder'], $j['number']);
+			if ($office !== null) {
+				$j['folderPath'] = $office === '' ? null : $office;
+			}
+			if ($crew !== null) {
+				$j['crewFolders'] = $crew === [] ? null : implode("\n", $crew);
+			}
+			if (isset($j['workType'])) {
+				$j['workType'] = self::workType((string)$j['workType']);
+			}
+			$j['companyId'] = $cid;
+			foreach ($x['numbers'] as $i => $num) {
+				$row = $cid !== null ? $this->jobs->findOneWhere(['company_id' => $cid, 'number' => $num]) : null;
+				if ($row !== null && $row->getKind() === 'quote') {
+					$res['errors'][] = "{$num}: that number is a quote; not loaded as a job.";
+					continue;
+				}
+				$r = $this->save('job', ['id' => $row?->getId(), 'number' => $num] + $j, $byUid);
+				if ($r['errors']) {
+					$res['errors'][] = $num . ': ' . implode(' ', $r['errors']);
+					continue;
+				}
+				$res['jobs']++;
+				$job = $this->jobs->getById((int)$r['row']['id']);
+				if ($i === 0 && $job !== null) {
+					$firstJob[$cid . '|' . mb_strtoupper(trim($raw))] = $job;
+					if ($job->getFolderPath()) {
+						$checkFolder((string)$job->getFolderPath(), $num);
+						$co = $this->companies->getById((int)$cid);
+						$standing = $co !== null && $co->getJobsFolder() ? trim((string)$co->getJobsFolder(), '/') . '/' . self::STANDING . '/' : null;
+						if ($job->getKind() === 'standing' && $standing !== null && !str_starts_with((string)$job->getFolderPath(), $standing)) {
+							$res['linkNotes'][] = "{$num}: standing jobs’ office folders belong in “{$standing}” (link kept as given).";
+						}
+					}
+					foreach (self::folderList($job->getCrewFolders()) as $cf) {
+						$checkFolder($cf, $num);
+					}
+					$linkCard($job, $card, $num);
+				}
+			}
 		}
+		$findJob = function (?int $cid, string $raw) use (&$firstJob): ?Job {
+			if ($cid === null || trim($raw) === '') {
+				return null;
+			}
+			$key = $cid . '|' . mb_strtoupper(trim($raw));
+			if (isset($firstJob[$key])) {
+				return $firstJob[$key];
+			}
+			$x = JobNumbers::expand($raw);
+			$num = $x['numbers'][0] ?? null;
+			$j = $num !== null ? $this->jobs->findOneWhere(['company_id' => $cid, 'number' => $num]) : null;
+			return $j !== null && $j->getKind() === 'job' ? $j : null;
+		};
+
+		// Quotes, in any number format.
+		foreach ($data['quotes'] ?? [] as $q) {
+			$cid = $codeOf($q['company'] ?? '');
+			$num = strtoupper(trim((string)($q['number'] ?? '')));
+			$status = mb_strtolower(trim((string)($q['status'] ?? 'open')));
+			$status = str_starts_with($status, 'won') ? 'won' : (str_starts_with($status, 'lost') ? 'lost' : 'open');
+			$wonJob = null;
+			if ($status === 'won') {
+				$wonJob = $findJob($cid, (string)($q['wonJob'] ?? ''));
+				if ($wonJob === null) {
+					$res['errors'][] = ($num ?: '?') . ': won, but its job “' . ($q['wonJob'] ?? '') . '” isn’t loaded; load the job first (Jobs). Quote not loaded.';
+					continue;
+				}
+			}
+			$row = ($cid !== null && $num !== '') ? $this->jobs->findOneWhere(['company_id' => $cid, 'number' => $num]) : null;
+			if ($row !== null && $row->getKind() !== 'quote') {
+				$res['errors'][] = "{$num}: that number is already a job; quote not loaded.";
+				continue;
+			}
+			$fields = [];
+			foreach (['customer', 'description', 'sitePlace', 'siteState', 'notes', 'dueDate', 'salesRef', 'salesRep', 'prevailing', 'followupDate', 'followupNotes', 'estimatorId'] as $f) {
+				if (array_key_exists($f, $q)) {
+					$fields[$f] = $q[$f];
+				}
+			}
+			if (array_key_exists('workType', $q)) {
+				$fields['workType'] = self::workType((string)$q['workType']);
+			}
+			if (array_key_exists('folder', $q)) {
+				$f = trim((string)$q['folder'], ' /');
+				$fields['folderPath'] = $f === '' ? null : $f;
+			}
+			$r = $this->save('job', ['id' => $row?->getId(), 'companyId' => $cid, 'number' => $num, 'kind' => 'quote', 'status' => $status] + $fields, $byUid);
+			if ($r['errors']) {
+				$res['errors'][] = ($num ?: '?') . ': ' . implode(' ', $r['errors']);
+				continue;
+			}
+			$res['quotes']++;
+			$quote = $this->jobs->getById((int)$r['row']['id']);
+			if ($quote === null) {
+				continue;
+			}
+			if ($wonJob !== null) {
+				$quote->setWonJobId((int)$wonJob->getId());
+				$quote = $this->jobs->update($quote);
+				// Every S/O in the job's range points back to the quote.
+				foreach (JobNumbers::expand((string)($q['wonJob'] ?? ''))['numbers'] as $sn) {
+					$sj = $this->jobs->findOneWhere(['company_id' => (int)$wonJob->getCompanyId(), 'number' => $sn]);
+					if ($sj !== null && $sj->getKind() === 'job' && !$sj->getQuoteId()) {
+						$sj->setQuoteId((int)$quote->getId());
+						$this->jobs->update($sj);
+					}
+				}
+			}
+			if ($quote->getFolderPath()) {
+				$checkFolder((string)$quote->getFolderPath(), $num);
+			}
+			$card = $q['deckCard'] ?? null;
+			if ($card !== null && $card !== '' && is_numeric($card)) {
+				// A lost quote's 30 days count from when its card last changed before CrewLedger.
+				if ($status === 'lost' && ($row === null || $row->getStatus() !== 'lost' || $row->getLostAt() === null)) {
+					$info = $this->deck->cardInfo((int)$card);
+					if ($info !== null && $info['lastModified'] > 0) {
+						$quote->setLostAt(min($info['lastModified'], $this->time->getTime()));
+						$quote = $this->jobs->update($quote);
+					}
+				}
+				$share = $wonJob !== null ? [(int)$wonJob->getId()] : [];
+				if ($wonJob !== null && !$wonJob->getDeckCardId()) {
+					// The job takes over its quote's card, as when a quote is won in CrewLedger.
+					$n = $this->deck->linkCard($wonJob, (int)$card, [(int)$quote->getId()]);
+					if ($n !== []) {
+						$res['linkNotes'][] = $num . ': ' . implode(' ', $n);
+					}
+					$wonJob = $this->jobs->getById((int)$wonJob->getId()) ?? $wonJob;
+				}
+				if ($wonJob !== null && (int)$wonJob->getDeckCardId() === (int)$card) {
+					// The job already holds this card: the quote just points to it.
+					if ((int)$quote->getDeckCardId() !== (int)$card) {
+						$quote->setDeckCardId((int)$card);
+						$this->jobs->update($quote);
+					}
+					$res['cards']++;
+				} else {
+					$linkCard($quote, $card, $num, $share);
+				}
+			}
+		}
+		$res['linkNotes'] = array_values(array_unique($res['linkNotes']));
 		return $res;
 	}
 

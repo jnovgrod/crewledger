@@ -115,4 +115,55 @@ class JobNumbers {
 		$this->quotes->writeCounter($c, $this->counterYear($c, $year), self::KIND, $next);
 		return [];
 	}
+
+	/** Most job numbers one range in a setup file may stand for (guards against typos like 1200-9999). */
+	public const MAX_RANGE = 50;
+
+	/**
+	 * A setup file's job number, which may name several S/Os sharing one folder:
+	 * "1200-1204" → 1200…1204; "1296-98" → 1296, 1297, 1298; "1230-1232A" → 1230A, 1231A, 1232A
+	 * (a letter at the end applies to every number); "1276 1274A" or "1276, 1274A" → both.
+	 * A single number is kept as written (letters upper-cased): "1276a" → 1276A, "SP99-123", "99-101".
+	 * Only a run starting with 4 or more digits is a range, so yearly numbers (99-101) stay whole.
+	 *
+	 * @return array{numbers: list<string>, error: ?string}
+	 */
+	public static function expand(string $raw): array {
+		$out = [];
+		foreach (preg_split('/[\s,;]+/', strtoupper(trim($raw))) ?: [] as $tok) {
+			if ($tok === '') {
+				continue;
+			}
+			if (preg_match('/^(\d{4,6})-(\d{1,6})([A-Z]?)$/', $tok, $m)) {
+				$start = $m[1];
+				$end = $m[2];
+				if (strlen($end) < strlen($start)) {
+					$end = substr($start, 0, strlen($start) - strlen($end)) . $end;
+				}
+				if (strlen($end) > strlen($start) || (int)$end <= (int)$start) {
+					return ['numbers' => [], 'error' => "“{$tok}” isn’t a range of job numbers (the second number must be higher)."];
+				}
+				if ((int)$end - (int)$start + 1 > self::MAX_RANGE) {
+					return ['numbers' => [], 'error' => "“{$tok}” would be more than " . self::MAX_RANGE . ' jobs; check the numbers.'];
+				}
+				for ($n = (int)$start; $n <= (int)$end; $n++) {
+					$out[] = str_pad((string)$n, strlen($start), '0', STR_PAD_LEFT) . $m[3];
+				}
+				continue;
+			}
+			if (!self::validNumber($tok)) {
+				return ['numbers' => [], 'error' => "“{$tok}” isn’t a job number CrewLedger can use (letters, digits and - only)."];
+			}
+			$out[] = $tok;
+		}
+		if ($out === []) {
+			return ['numbers' => [], 'error' => 'A job needs a number.'];
+		}
+		return ['numbers' => array_values(array_unique($out)), 'error' => null];
+	}
+
+	/** Job and quote numbers end up in folder names, chat names and PO numbers: letters, digits, - and . only. */
+	public static function validNumber(string $n): bool {
+		return (bool)preg_match('/^[A-Za-z0-9][A-Za-z0-9.-]{0,31}$/', $n);
+	}
 }

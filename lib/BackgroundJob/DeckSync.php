@@ -30,6 +30,8 @@ class DeckSync extends TimedJob {
 		if (!$this->deck->available()) {
 			return;
 		}
+		// Lost quotes' cards are archived after the company's number of days (default 30).
+		$this->deck->archiveLostCards($this->time->getTime());
 		foreach ($this->jobs->findWhere(['kind' => 'quote', 'status' => 'open']) as $q) {
 			if (!$q->getDeckCardId()) {
 				continue;

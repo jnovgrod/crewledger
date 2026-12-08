@@ -62,6 +62,8 @@
 			['salesRef', 'Sales reference', 'text', 'Sales rep job number or customer PM'],
 			['prevailing', 'Prevailing wage job', 'check'],
 			['pinned', 'Pin to top of job picker', 'check'],
+			['folderPath', 'Office folder (in your Files)', 'text', 'Linked only; CrewLedger doesn’t move or rename it. Standing jobs: Data/Jobs/Standing/…'],
+			['crewFolders', 'Crew folders (in your Files)', 'textarea', 'One per line. Linked only, shared into the job chat.'],
 			['notes', 'Notes', 'textarea'],
 		],
 		quote: () => [
@@ -109,6 +111,7 @@
 			['salesRefPrefix', 'Sales rep job prefix', 'text', 'e.g. SP. A quote marked “sales rep’s quote” becomes job SP + the rep’s job number, typed in when it’s won. Leave empty if none.'],
 			['deckBoards', 'Deck boards', 'text', 'Board for this company’s quote cards, or by type of work: “fab: Fabrication; mach: Machining”.'],
 			['deckStacks', 'Deck stacks', 'text', 'New quotes, won, lost, separated by commas. Empty = Quoted, Won, Lost. Missing stacks are added.'],
+			['lostCardDays', 'Archive lost Deck cards after (days)', 'text', 'Empty = 30. 0 = never. A closed job’s card is archived when it closes and comes back if it’s reopened.'],
 			['crewGroup', 'Crew group', 'text', 'Nextcloud group kept in step with this company’s people; everyone in it joins each job chat. Leave empty for the default.'],
 			['talkAuto', 'Make a Talk chat for each new job automatically', 'check'],
 			['quotePrefix', 'Quote letters', 'text', 'Quote numbers look like L26-0412 or LT26-201. Leave empty to use the first letter of the short code.'],
@@ -777,7 +780,7 @@
 	function viewLoad() {
 		const f = state.file
 		return h('div', { class: 'clo-load' },
-			h('p', {}, 'Load companies, people and jobs from a setup file (.json). Rows that already exist are updated, nothing is deleted, and you can load the same file again safely.'),
+			h('p', {}, 'Load companies, people, jobs and quotes from a setup file (.json). Rows that already exist are updated, nothing is deleted, and you can load the same file again safely. Folders are only linked: nothing in Files is made, moved, renamed or deleted. Deck cards named in the file are linked and retitled (their old title is kept in the card’s description), not duplicated.'),
 			h('input', {
 				type: 'file', accept: '.json,application/json', 'aria-label': 'Setup file',
 				onchange: async (e) => {
@@ -796,7 +799,7 @@
 			}),
 			state.error ? h('div', { class: 'clo-err' }, state.error) : null,
 			f ? h('div', { class: 'clo-preview' },
-				h('p', {}, h('strong', {}, state.fileName), ` has ${(f.companies || []).length} companies, ${(f.people || []).length} people and ${(f.jobs || []).length} jobs.`),
+				h('p', {}, h('strong', {}, state.fileName), ` has ${(f.companies || []).length} companies, ${(f.people || []).length} people, ${(f.jobs || []).length} job rows and ${(f.quotes || []).length} quotes.`),
 				h('button', {
 					class: 'primary', disabled: state.saving,
 					onclick: async () => {
@@ -809,9 +812,10 @@
 					},
 				}, state.saving ? 'Loading…' : 'Load it')) : null,
 			state.result ? h('div', { class: 'clo-result', role: 'status' },
-				state.result.companies !== undefined ? h('p', {}, h('strong', {}, `Loaded ${state.result.companies} companies, ${state.result.people} people, ${state.result.jobs} jobs.`)) : null,
+				state.result.companies !== undefined ? h('p', {}, h('strong', {}, `Loaded ${state.result.companies} companies, ${state.result.people} people, ${state.result.jobs} jobs, ${state.result.quotes || 0} quotes; ${state.result.cards || 0} Deck cards linked.`)) : null,
 				state.result.errors.length ? h('div', { class: 'clo-err' }, h('strong', {}, 'Skipped:'), state.result.errors.map((e) => h('div', {}, e))) : null,
-				state.result.notes.length ? h('div', { class: 'clo-note' }, h('strong', {}, 'Needs a login before they can enter time:'), state.result.notes.map((e) => h('div', {}, e))) : null) : null)
+				state.result.notes.length ? h('div', { class: 'clo-note' }, h('strong', {}, 'Needs a login before they can enter time:'), state.result.notes.map((e) => h('div', {}, e))) : null,
+				(state.result.linkNotes || []).length ? h('div', { class: 'clo-note' }, h('strong', {}, 'Folder and Deck links to check:'), state.result.linkNotes.map((e) => h('div', {}, e))) : null) : null)
 	}
 
 	function render() {

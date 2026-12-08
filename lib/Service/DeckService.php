@@ -196,6 +196,11 @@ class DeckService {
 				return [];
 			}
 			$changed = false;
+			$archive = self::wantArchived($job, (bool)$card->getArchived());
+			if ($archive !== (bool)$card->getArchived()) {
+				$card->setArchived($archive);
+				$changed = true;
+			}
 			if ($card->getTitle() !== self::title($job)) {
 				$card->setTitle(self::title($job));
 				$changed = true;
@@ -253,5 +258,232 @@ class DeckService {
 		} catch (\Throwable $e) {
 			$this->logger->warning('CrewLedger could not comment on Deck card ' . $cardId, ['exception' => $e]);
 		}
+	}
+
+	// --- archive (0.4.1) -----------------------------------------------------------
+
+	/**
+	 * Whether a card should be archived, given its job or quote:
+	 * - a job: archived while it's closed, shown while it's open (reopen brings it back);
+	 * - an open or won quote: shown (winning a lost quote brings its card back into Won);
+	 * - a lost quote: left as it is; the background job archives it after the company's days.
+	 */
+	public static function wantArchived(Job $job, bool $now): bool {
+		if ($job->getKind() === 'job') {
+			return $job->getStatus() === 'closed';
+		}
+		if ($job->getKind() === 'quote' && $job->getStatus() === 'lost') {
+			return $now;
+		}
+		return false;
+	}
+
+	/** Days after which a lost quote's card is archived: the company setting, 30 if empty, 0 = never. */
+	public static function lostCardDays(Company $c): int {
+		$d = $c->getLostCardDays();
+		return $d === null ? 30 : max(0, (int)$d);
+	}
+
+	/**
+	 * A card as Deck has it (read straight from Deck's tables), or null if it's gone.
+	 *
+	 * @return array{id: int, title: string, description: string, archived: bool, lastModified: int, stackId: int, boardId: int, board: string}|null
+	 */
+	public function cardInfo(int $cardId): ?array {
+		if (!$this->available()) {
+			return null;
+		}
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('c.id', 'c.title', 'c.description', 'c.archived', 'c.last_modified', 'c.stack_id', 's.board_id', 'b.title AS board')
+			->from('deck_cards', 'c')
+			->join('c', 'deck_stacks', 's', $qb->expr()->eq('s.id', 'c.stack_id'))
+			->join('s', 'deck_boards', 'b', $qb->expr()->eq('b.id', 's.board_id'))
+			->where($qb->expr()->eq('c.id', $qb->createNamedParameter($cardId)))
+			->andWhere($qb->expr()->eq('c.deleted_at', $qb->createNamedParameter(0)))
+			->andWhere($qb->expr()->eq('s.deleted_at', $qb->createNamedParameter(0)))
+			->andWhere($qb->expr()->eq('b.deleted_at', $qb->createNamedParameter(0)));
+		$r = $qb->executeQuery();
+		$row = $r->fetch();
+		$r->closeCursor();
+		if (!$row) {
+			return null;
+		}
+		return [
+			'id' => (int)$row['id'], 'title' => (string)$row['title'], 'description' => (string)$row['description'],
+			'archived' => (bool)$row['archived'], 'lastModified' => (int)$row['last_modified'],
+			'stackId' => (int)$row['stack_id'], 'boardId' => (int)$row['board_id'], 'board' => (string)$row['board'],
+		];
+	}
+
+	/** The company's board names (all types of work). @return list<string> */
+	public static function boardNames(Company $c): array {
+		return array_values(array_unique(array_values(JobFolders::parseMap((string)$c->getDeckBoards()) ?? [])));
+	}
+
+	/** The description of a linked card, with its title from before CrewLedger kept at the end (once). */
+	public static function keepOldTitle(string $description, string $oldTitle, string $newTitle): string {
+		$oldTitle = trim(preg_replace('/\s+/', ' ', $oldTitle) ?? '');
+		if ($oldTitle === '' || $oldTitle === $newTitle) {
+			return $description;
+		}
+		$line = 'Title before CrewLedger: ' . $oldTitle;
+		if (str_contains($description, $line)) {
+			return $description;
+		}
+		return rtrim($description) === '' ? $line : rtrim($description) . "\n\n---\n" . $line;
+	}
+
+	/**
+	 * Link an existing card (made by hand before CrewLedger) to a job or quote from the setup file.
+	 * The card is kept where it is (list and archive state unchanged); only its title becomes
+	 * CrewLedger's, with the old title kept in the description so nothing is lost.
+	 * A won quote shares its job's card. Running it again with the same card changes nothing.
+	 *
+	 * @param list<int> $mayShareWith ids of jobs/quotes allowed to hold the same card (a quote and its job)
+	 * @return list<string> notes (empty when linked)
+	 */
+	public function linkCard(Job $job, int $cardId, array $mayShareWith = []): array {
+		if (!$this->available()) {
+			return ['Deck isn’t installed, so card ' . $cardId . ' wasn’t linked.'];
+		}
+		$c = $this->companies->getById((int)$job->getCompanyId());
+		if ($c === null) {
+			return [];
+		}
+		if ($job->getDeckCardId() && (int)$job->getDeckCardId() !== $cardId && $this->cardInfo((int)$job->getDeckCardId()) !== null) {
+			return ['already linked to Deck card ' . $job->getDeckCardId() . ', not ' . $cardId . '; kept the one it has.'];
+		}
+		$info = $this->cardInfo($cardId);
+		if ($info === null) {
+			return ['Deck card ' . $cardId . ' doesn’t exist (or is deleted); not linked.'];
+		}
+		if (!in_array(mb_strtolower($info['board']), array_map('mb_strtolower', self::boardNames($c)), true)) {
+			return ['Deck card ' . $cardId . ' is on “' . $info['board'] . '”, which isn’t one of ' . $c->getCode() . '’s Deck boards; not linked.'];
+		}
+		foreach ($this->jobs->findWhere(['deck_card_id' => $cardId]) as $other) {
+			if ((int)$other->getId() !== (int)$job->getId() && !in_array((int)$other->getId(), $mayShareWith, true)) {
+				return ['Deck card ' . $cardId . ' is already linked to ' . $other->getNumber() . '; not linked.'];
+			}
+		}
+		try {
+			if ((int)$job->getDeckCardId() !== $cardId) {
+				$job->setDeckCardId($cardId);
+				$this->jobs->update($job);
+			}
+			// A won quote's card carries its job's title.
+			$titled = $job;
+			if ($job->getKind() === 'quote' && $job->getWonJobId()) {
+				$titled = $this->jobs->getById((int)$job->getWonJobId()) ?? $job;
+			}
+			$title = self::title($titled);
+			$mapper = Server::get(self::CARD_MAPPER);
+			$card = $mapper->find($cardId, false);
+			if ($card->getTitle() !== $title) {
+				$card->setDescription(self::keepOldTitle((string)$card->getDescription(), (string)$card->getTitle(), $title));
+				$card->setTitle($title);
+				$mapper->update($card);
+				$back = $this->cardInfo($cardId);
+				if ($back === null || $back['title'] !== $title) {
+					return ['Deck card ' . $cardId . ' was linked but its title didn’t change; try loading again.'];
+				}
+			}
+			return [];
+		} catch (\Throwable $e) {
+			$this->logger->warning('CrewLedger could not link Deck card ' . $cardId, ['exception' => $e]);
+			return ['Deck card ' . $cardId . ' not linked: ' . $e->getMessage()];
+		}
+	}
+
+	/**
+	 * Archive or unarchive a card with Deck's own card mapper, then read it back.
+	 *
+	 * @return ?string an error, or null when the card is as asked (or Deck/the card is gone)
+	 */
+	public function setArchived(int $cardId, bool $archived): ?string {
+		if (!$this->available()) {
+			return null;
+		}
+		try {
+			$info = $this->cardInfo($cardId);
+			if ($info === null) {
+				return null;
+			}
+			if ($info['archived'] === $archived) {
+				return null;
+			}
+			$mapper = Server::get(self::CARD_MAPPER);
+			$card = $mapper->find($cardId, false);
+			$card->setArchived($archived);
+			$mapper->update($card);
+			$back = $this->cardInfo($cardId);
+			if ($back !== null && $back['archived'] !== $archived) {
+				return 'Deck card ' . $cardId . ' didn’t ' . ($archived ? 'archive' : 'unarchive') . '.';
+			}
+			return null;
+		} catch (\Throwable $e) {
+			$this->logger->warning('CrewLedger could not ' . ($archived ? 'archive' : 'unarchive') . ' Deck card ' . $cardId, ['exception' => $e]);
+			return 'Deck card ' . $cardId . ': ' . $e->getMessage();
+		}
+	}
+
+	/**
+	 * A job was closed or reopened (Jobs tab, reopen from approvals, setup file): archive its card
+	 * when it closes, unarchive it when it reopens. Other changes leave the card alone.
+	 *
+	 * @return list<string> notes
+	 */
+	public function jobStatusChanged(Job $job, ?string $before): array {
+		if ($job->getKind() !== 'job' || !$job->getDeckCardId() || $before === $job->getStatus()) {
+			return [];
+		}
+		$closed = $job->getStatus() === 'closed';
+		if (!$closed && $before !== 'closed') {
+			return [];
+		}
+		$err = $this->setArchived((int)$job->getDeckCardId(), $closed);
+		return $err === null ? [] : [$err];
+	}
+
+	/**
+	 * Background job: archive the cards of quotes lost more than the company's number of days ago,
+	 * if the card is still in the company's lost list and not archived. Each card is archived once;
+	 * if the office brings it back, it's left alone.
+	 *
+	 * @return int cards archived
+	 */
+	public function archiveLostCards(int $now): int {
+		if (!$this->available()) {
+			return 0;
+		}
+		$n = 0;
+		foreach ($this->companies->findWhere([]) as $c) {
+			$days = self::lostCardDays($c);
+			if ($days === 0) {
+				continue;
+			}
+			foreach ($this->jobs->findWhere(['company_id' => (int)$c->getId(), 'kind' => 'quote', 'status' => 'lost']) as $q) {
+				if (!$q->getDeckCardId() || $q->getLostAt() === null || $q->getLostAt() > $now - $days * 86400) {
+					continue;
+				}
+				$steps = json_decode((string)$q->getWonSteps(), true) ?: [];
+				if (!empty($steps['lostArchived'])) {
+					continue;
+				}
+				$info = $this->cardInfo((int)$q->getDeckCardId());
+				if ($info === null) {
+					continue;
+				}
+				if (!$info['archived'] && $this->stackRole($c, $info['stackId']) === 'lost') {
+					if ($this->setArchived($info['id'], true) !== null) {
+						continue;
+					}
+					$n++;
+				}
+				$steps['lostArchived'] = $now;
+				$q->setWonSteps(json_encode($steps) ?: null);
+				$this->jobs->update($q);
+			}
+		}
+		return $n;
 	}
 }

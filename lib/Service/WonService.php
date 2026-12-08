@@ -131,6 +131,7 @@ class WonService {
 			$job = $this->jobs->insert($job);
 
 			$quote->setStatus('won');
+			$quote->setLostAt(null);
 			$quote->setWonJobId((int)$job->getId());
 			$quote->setWonAt($now);
 			$quote->setWonBy($uid);
@@ -358,6 +359,9 @@ class WonService {
 		}
 		if ($quote->getStatus() !== 'lost') {
 			$quote->setStatus('lost');
+			// Its Deck card is archived this many days from now (company setting), once.
+			$quote->setLostAt($this->time->getTime());
+			$quote->setWonSteps(self::withoutLostArchived($quote->getWonSteps()));
 			$this->jobs->update($quote);
 			$this->log('job', (int)$quote->getId(), 'lost', $uid, ['via' => $via]);
 		}
@@ -378,5 +382,15 @@ class WonService {
 
 	public function company(Job $j): ?Company {
 		return $this->companies->getById((int)$j->getCompanyId());
+	}
+
+	/** Forget that a lost quote's card was archived, so a later loss archives it again. */
+	public static function withoutLostArchived(?string $steps): ?string {
+		$s = json_decode((string)$steps, true);
+		if (!is_array($s) || !array_key_exists('lostArchived', $s)) {
+			return $steps;
+		}
+		unset($s['lostArchived']);
+		return $s === [] ? null : (json_encode($s) ?: null);
 	}
 }
