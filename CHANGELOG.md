@@ -1,6 +1,13 @@
 # Changelog
 
 ## 0.4.3 – unreleased
+- Paid by both companies **from a date**: People › "Both companies pay from". Before that date the main company pays for all their hours; from it, each company pays for its own. The People list shows both companies (e.g. "AB + CD")
+- Loading a setup file again now ticks a setting the file has ticked if it was unticked here (0.4.2 kept the "no", so "works for both companies" didn't stick for someone already on the list). Active and approver are still never changed by a reload
+- Quoting time: hours on a quote go on the company's Quoting code (e.g. 0099) with the quote named, and move to the job if the quote is won. Picking the Quoting code on the phone asks "which quote?" (or "no particular quote"). Company setting "Quoting code"; empty = the overhead code named "Quoting". Approvals and payroll sheets show the quote number next to the code
+- Quotes started from the phone: a per-person setting ("Can start quotes and quote chats from the phone"). They give customer, what's wanted, type of work and site; CrewLedger gives the next quote number, makes the quote folder and estimate in Estimating, a Deck card, and a **quote chat** with the office and estimator in it and the quote folder's Pictures folder shared in. They see no prices, estimate or Estimating folder. A "Quotes" tab lists the quotes they started
+- Quote chats can also be made by the office (Quotes tab › quote › "Make quote chat"). When the quote is won its chat becomes the job chat; when it's lost the chat is locked
+- No money on the phone: sold value, margin, hour budget and estimate totals are left out of what the phone gets
+- People › "Same person as someone else on the list?": merges two entries for one person. Their time, crew sheets and quotes move to the one kept; its empty fields are filled from the other; the other is removed. Loading a setup file now finds "Steve Smith (Sr.)" as the "Steve Smith" already on the list (same first and last name, only one such person) instead of adding a second
 - Closed jobs' chats: the job's crew folder is now shared into the chat before the chat is locked. 0.4.2 locked it first, so Talk refused the folder ("Room not found") and the chat was left without a job
 - A chat left over that way (same name, made by you, no job pointing at it) is taken by the job instead of making another one
 - A new job chat is saved to its job straight away, so a later failure can't leave a chat with no job

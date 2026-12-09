@@ -122,7 +122,7 @@ class CrewService {
 	private function serialize(CrewDay $d): array {
 		$row = $d->jsonSerialize();
 		$row['equipment'] = json_decode((string)$d->getEquipment(), true) ?: [];
-		$row['job'] = $this->jobs->getById($d->getJobId())?->jsonSerialize();
+		$row['job'] = ($j = $this->jobs->getById($d->getJobId())) !== null ? array_diff_key($j->jsonSerialize(), EntryService::OFFICE_ONLY) : null;
 		$row['members'] = [];
 		foreach ($this->entries->findWhere(['crew_day_id' => $d->getId()], 'id') as $e) {
 			$p = $this->people->getById($e->getPersonId());
@@ -231,7 +231,7 @@ class CrewService {
 				}
 				$people[$pid] = $p;
 				$dayHours[$pid] = ($dayHours[$pid] ?? 0) + $h;
-				$closed = $this->entryService->isPeriodClosed($this->entryService->company(EntryRules::payCompanyId($p, $job)), $date);
+				$closed = $this->entryService->isPeriodClosed($this->entryService->company(EntryRules::payCompanyId($p, $job, $date)), $date);
 				foreach (EntryRules::validate($job, $date, $h, $note, $location, $tag, $today, $closed, $p->getCompanyId(), (bool)$p->getMultiCompany(), $where['siteState']) as $err) {
 					$errors[] = $label . (in_array($err, ['Hours must be more than 0 and at most 24.', 'Hours must be in quarter hours.', 'That pay period is closed.'], true)
 						? $p->getDisplayName() . ': ' . lcfirst($err) : $err);
@@ -293,10 +293,12 @@ class CrewService {
 				foreach ($l['members'] as $pid => $h) {
 					$p = $people[$pid];
 					[$place, $state] = $this->entryService->place($l['location'], $l['job'], $this->entryService->company($p->getCompanyId()), $l['where']);
+					[$entryJob, $quoteId] = $this->entryService->forQuote($l['job']);
 					$e = new Entry();
 					$e->setPersonId($pid);
 					$e->setWorkDate($date);
-					$e->setJobId($l['job']->getId());
+					$e->setJobId($entryJob->getId());
+					$e->setQuoteId($quoteId);
 					$e->setHours($h);
 					$e->setNote($l['note']);
 					$e->setLocation($l['location']);

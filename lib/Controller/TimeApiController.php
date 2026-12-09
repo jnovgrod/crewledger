@@ -7,6 +7,7 @@ namespace OCA\CrewLedger\Controller;
 use OCA\CrewLedger\AppInfo\Application;
 use OCA\CrewLedger\Service\EntryRules;
 use OCA\CrewLedger\Service\EntryService;
+use OCA\CrewLedger\Service\FieldQuoteService;
 use OCA\CrewLedger\Service\PickerService;
 use OCA\CrewLedger\Service\SetupService;
 use OCP\AppFramework\Http;
@@ -22,6 +23,7 @@ class TimeApiController extends OCSController {
 		private EntryService $entries,
 		private PickerService $picker,
 		private SetupService $setup,
+		private FieldQuoteService $fieldQuotes,
 		private ?string $userId,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -116,5 +118,33 @@ class TimeApiController extends OCSController {
 			return new DataResponse(['message' => 'That entry can’t be removed.'], Http::STATUS_FORBIDDEN);
 		}
 		return new DataResponse([]);
+	}
+
+	/** Quotes this person started from the phone, and the companies they may start them for. */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/field-quotes')]
+	public function fieldQuotes(): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		return new DataResponse($this->fieldQuotes->mine($person));
+	}
+
+	/**
+	 * Start a quote from the phone: next number, quote folder and card in the office, a quote chat.
+	 *
+	 * @param array<string, mixed> $data companyId, customer, description, sitePlace, siteState, workType, notes
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/field-quotes')]
+	public function startQuote(array $data): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		@set_time_limit(0);
+		$r = $this->fieldQuotes->start($person, (string)$this->userId, $data);
+		return new DataResponse($r, $r['errors'] === [] ? Http::STATUS_CREATED : Http::STATUS_UNPROCESSABLE_ENTITY);
 	}
 }

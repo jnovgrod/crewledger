@@ -10,6 +10,7 @@ use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Db\JobMapper;
 use OCA\CrewLedger\Service\DeckService;
 use OCA\CrewLedger\Service\ExportService;
+use OCA\CrewLedger\Service\PeopleMerge;
 use OCA\CrewLedger\Service\JobNumbers;
 use OCA\CrewLedger\Service\QuoteService;
 use OCA\CrewLedger\Service\SetupService;
@@ -39,6 +40,7 @@ class OfficeApiController extends OCSController {
 		private JobNumbers $numbers,
 		private DeckService $deck,
 		private ExportService $export,
+		private PeopleMerge $merge,
 		private ITimeFactory $time,
 		private ?string $userId,
 	) {
@@ -168,6 +170,19 @@ class OfficeApiController extends OCSController {
 			return $this->denied();
 		}
 		return new DataResponse($this->setup->import($file, (string)$this->userId, $overwrite));
+	}
+
+	/**
+	 * Two people on the list who are one person: everything of fromId moves to intoId, then fromId goes.
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-people-merge')]
+	public function mergePeople(int $fromId, int $intoId): DataResponse {
+		if (!$this->setup->canManage($this->userId)) {
+			return $this->denied();
+		}
+		$r = $this->merge->merge($fromId, $intoId, (string)$this->userId);
+		return new DataResponse($r, $r['errors'] === [] ? Http::STATUS_OK : Http::STATUS_UNPROCESSABLE_ENTITY);
 	}
 
 	/**
@@ -418,6 +433,24 @@ class OfficeApiController extends OCSController {
 		@set_time_limit(0);
 		$f = $this->won->finish($job, (string)$this->userId);
 		return new DataResponse(['job' => $this->forFollowUp($f['job']), 'steps' => $f['steps']]);
+	}
+
+	/** Make (or fix) a quote's chat: the office and estimator in it, the quote's Pictures folder shared in. */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote-chat')]
+	public function quoteChat(int $jobId): DataResponse {
+		$q = $this->quoteFor($jobId);
+		if ($q === null) {
+			return new DataResponse(['message' => 'Unknown quote.'], Http::STATUS_NOT_FOUND);
+		}
+		if (!$this->setup->canManage($this->userId)) {
+			return $this->denied();
+		}
+		$r = $this->talk->ensureQuoteRoom($q, (string)$this->userId, (string)$this->userId);
+		if ($r['quote'] === null) {
+			return new DataResponse(['errors' => $r['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		return new DataResponse(['row' => $r['quote']->jsonSerialize(), 'notes' => $r['errors']]);
 	}
 
 	#[NoAdminRequired]

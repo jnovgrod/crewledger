@@ -9,6 +9,10 @@ use OCP\AppFramework\Db\Entity;
 
 /**
  * @method ?bool getMultiCompany()
+ * @method ?string getMultiCompanyFrom()
+ * @method void setMultiCompanyFrom(?string $multiCompanyFrom)
+ * @method ?bool getStartQuotes()
+ * @method void setStartQuotes(?bool $startQuotes)
  * @method void setMultiCompany(?bool $multiCompany)
  * @method ?string getUid()
  * @method void setUid(?string $uid)
@@ -59,6 +63,8 @@ class Person extends Entity implements JsonSerializable {
 	protected $active = null;
 	protected $quoteFollowup = null;
 	protected $multiCompany = null;
+	protected $startQuotes = null;
+	protected $multiCompanyFrom = null;
 
 	public function __construct() {
 		$this->addType('uid', 'string');
@@ -77,6 +83,8 @@ class Person extends Entity implements JsonSerializable {
 		$this->addType('isApprover', 'boolean');
 		$this->addType('active', 'boolean');
 		$this->addType('quoteFollowup', 'boolean');
+		$this->addType('multiCompanyFrom', 'string');
+		$this->addType('startQuotes', 'boolean');
 		$this->addType('multiCompany', 'boolean');
 	}
 
@@ -100,6 +108,8 @@ class Person extends Entity implements JsonSerializable {
 			'active' => $this->active,
 			'quoteFollowup' => $this->quoteFollowup,
 			'multiCompany' => $this->multiCompany,
+			'startQuotes' => $this->startQuotes,
+			'multiCompanyFrom' => $this->multiCompanyFrom,
 		];
 	}
 }

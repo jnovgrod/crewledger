@@ -33,12 +33,12 @@ class SetupService {
 			'crewGroup' => 's', 'jobsFolder' => 's', 'talkAuto' => 'b',
 			'quotePrefix' => 's', 'quotesFolder' => 's', 'estimateTemplate' => 's', 'quoteSubfolders' => 's',
 			'jobNumbering' => 's', 'salesRefPrefix' => 's', 'quoteDigits' => 'i', 'crewFolders' => 's', 'deckBoards' => 's', 'deckStacks' => 's',
-			'lostCardDays' => 'i', 'jobCodes' => 's', 'stateCodes' => 's', 'localityCodes' => 's',
+			'lostCardDays' => 'i', 'jobCodes' => 's', 'stateCodes' => 's', 'localityCodes' => 's', 'quotingCode' => 's',
 		],
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
 			'companyId' => 'i', 'role' => 's', 'isForeman' => 'b', 'payType' => 's', 'onPayroll' => 'b',
-			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b', 'multiCompany' => 'b',
+			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b', 'multiCompany' => 'b', 'multiCompanyFrom' => 's', 'startQuotes' => 'b',
 		],
 		'job' => [
 			'companyId' => 'i', 'number' => 's', 'kind' => 's', 'status' => 's', 'customer' => 's', 'description' => 's',
@@ -52,8 +52,8 @@ class SetupService {
 	private const MAX = [
 		'company' => ['code' => 16, 'name' => 128, 'shopPlace' => 128, 'shopState' => 2, 'payPeriodAnchor' => 10, 'crewGroup' => 64, 'jobsFolder' => 255,
 			'quotePrefix' => 4, 'quotesFolder' => 255, 'estimateTemplate' => 512, 'quoteSubfolders' => 255,
-			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255, 'jobCodes' => 1000, 'stateCodes' => 1000, 'localityCodes' => 1000],
-		'person' => ['uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8],
+			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255, 'jobCodes' => 1000, 'stateCodes' => 1000, 'localityCodes' => 1000, 'quotingCode' => 32],
+		'person' => ['multiCompanyFrom' => 10, 'uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8],
 		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000, 'jobCode' => 8, 'siteCounty' => 64],
 	];
 
@@ -337,6 +337,9 @@ class SetupService {
 				$errors[] = "“{$v}” isn’t a valid {$field}.";
 			}
 		}
+		if ($e instanceof Person && ($e->getMultiCompanyFrom() ?? '') !== '' && !EntryRules::isDate((string)$e->getMultiCompanyFrom())) {
+			$errors[] = 'The date each company starts paying must be a date (YYYY-MM-DD), or empty for “now”.';
+		}
 		if ($e instanceof Company) {
 			if ($e->getCrewGroup() !== null && !preg_match('/^[A-Za-z0-9 ._@-]{1,64}$/', $e->getCrewGroup())) {
 				$errors[] = 'The crew group name can only use letters, numbers, spaces and . _ @ -';
@@ -544,6 +547,9 @@ class SetupService {
 			if ($a === null || $a === '') {
 				continue; // filling a blank is fine
 			}
+			if ($a === false && $b === true && !in_array($f, ['active', 'isApprover'], true)) {
+				continue; // an unticked setting is a blank too (0.4.2 kept “no” and lost “works for both companies”)
+			}
 			$show = fn ($v) => is_bool($v) ? ($v ? 'yes' : 'no') : ($v === null || $v === '' ? '(empty)' : '“' . mb_strimwidth((string)$v, 0, 60, '…') . '”');
 			$changes[] = "{$label}: {$f} is {$show($a)} in CrewLedger, {$show($b)} in the file — kept CrewLedger’s.";
 			unset($data[$f]);
@@ -594,6 +600,14 @@ class SetupService {
 			$row = !empty($p['email'])
 				? $this->people->findOneWhere(['email' => $p['email']])
 				: $this->people->findOneWhere(['display_name' => $name]);
+			if ($row === null && trim((string)($p['firstName'] ?? '')) !== '' && trim((string)($p['lastName'] ?? '')) !== '') {
+				// "Sam Smith (Sr.)" in the file is the "Sam Smith" already here: same first and last
+				// name, and only one such person.
+				$same = $this->people->findWhere(['first_name' => trim((string)$p['firstName']), 'last_name' => trim((string)$p['lastName'])]);
+				if (count($same) === 1) {
+					$row = $same[0];
+				}
+			}
 			// Account links are never made from an email match (anyone can set their own email),
 			// and an existing link is never replaced by a file. Links are set on the People tab.
 			$fileUid = is_string($p['uid'] ?? null) && $p['uid'] !== '' ? $p['uid'] : null;

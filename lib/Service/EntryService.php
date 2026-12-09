@@ -74,6 +74,52 @@ class EntryService {
 		return $j;
 	}
 
+	/** Job fields that stay in the office: notes, the office folder and every money figure. */
+	public const OFFICE_ONLY = ['notes' => true, 'folderPath' => true, 'soldValue' => true, 'targetMargin' => true, 'budgetHours' => true, 'estimateTotals' => true, 'wonSteps' => true];
+
+	/**
+	 * The company's Quoting overhead code: the one set on the company (e.g. 0099), or else its open
+	 * overhead code named “Quoting”.
+	 */
+	public function quotingJob(?Company $c): ?Job {
+		if ($c === null) {
+			return null;
+		}
+		$code = trim((string)$c->getQuotingCode());
+		if ($code !== '') {
+			/** @var ?Job $j */
+			$j = $this->jobs->findOneWhere(['company_id' => (int)$c->getId(), 'number' => $code, 'kind' => 'overhead']);
+			return $j;
+		}
+		foreach ($this->jobs->findWhere(['company_id' => (int)$c->getId(), 'kind' => 'overhead', 'status' => 'open'], 'number') as $j) {
+			if (strcasecmp(trim((string)$j->getDescription()), 'Quoting') === 0) {
+				return $j;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Time on a quote is quoting overhead with the quote named (02): it goes on the company's Quoting code
+	 * and keeps the quote, and moves to the job if the quote is won. Time on a quote already won goes to
+	 * its job. Without a Quoting code it stays on the quote, as before 0.4.3.
+	 *
+	 * @return array{0: Job, 1: ?int} the job the hours go on, and the quote
+	 */
+	public function forQuote(Job $job): array {
+		if ($job->getKind() !== 'quote') {
+			return [$job, null];
+		}
+		if ($job->getStatus() === 'won' && $job->getWonJobId()) {
+			$won = $this->job((int)$job->getWonJobId());
+			if ($won !== null) {
+				return [$won, (int)$job->getId()];
+			}
+		}
+		$q = $this->quotingJob($this->company($job->getCompanyId()));
+		return $q !== null ? [$q, (int)$job->getId()] : [$job, null];
+	}
+
 	/** Self entry is for people set to enter their own time, and for foremen logging time off a crew sheet. */
 	public static function canSelfEnter(Person $p): bool {
 		return $p->getEntryMode() === 'self' || (bool)$p->getIsForeman();
@@ -100,17 +146,19 @@ class EntryService {
 		}
 		$job = $this->job($jobId);
 		$employer = $this->company($person->getCompanyId());
-		$payer = $this->company(EntryRules::payCompanyId($person, $job));
+		$payer = $this->company(EntryRules::payCompanyId($person, $job, $workDate));
 		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($payer, $workDate), $person->getCompanyId(), (bool)$person->getMultiCompany(), $where['siteState'] ?? null);
 		if ($errors !== []) {
 			return ['entry' => null, 'errors' => $errors];
 		}
 		[$place, $state] = $this->place($location, $job, $employer, $where);
+		[$job, $quoteId] = $this->forQuote($job);
 		$now = $this->time->getTime();
 		$e = new Entry();
 		$e->setPersonId($person->getId());
 		$e->setWorkDate($workDate);
 		$e->setJobId($job->getId());
+		$e->setQuoteId($quoteId);
 		$e->setHours($hours);
 		$e->setNote((string)EntryRules::cleanText($note, EntryRules::MAX_NOTE));
 		$e->setLocation($location);
@@ -144,18 +192,23 @@ class EntryService {
 			return ['entry' => null, 'errors' => ['This came from a foreman’s crew sheet. Ask your foreman to change it.']];
 		}
 		$employer = $this->company($person->getCompanyId());
-		if ($this->isPeriodClosed($this->company(EntryRules::payCompanyId($person, $this->job($e->getJobId()))), $e->getWorkDate())) {
+		if ($this->isPeriodClosed($this->company(EntryRules::payCompanyId($person, $this->job($e->getJobId()), $e->getWorkDate())), $e->getWorkDate())) {
 			return ['entry' => null, 'errors' => ['That pay period is closed.']];
 		}
 		$job = $this->job($jobId);
-		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($this->company(EntryRules::payCompanyId($person, $job)), $workDate), $person->getCompanyId(), (bool)$person->getMultiCompany(), $where['siteState'] ?? null);
+		$errors = EntryRules::validate($job, $workDate, $hours, $note, $location, $tag, $this->today(), $this->isPeriodClosed($this->company(EntryRules::payCompanyId($person, $job, $workDate)), $workDate), $person->getCompanyId(), (bool)$person->getMultiCompany(), $where['siteState'] ?? null);
 		if ($errors !== []) {
 			return ['entry' => null, 'errors' => $errors];
 		}
 		$before = json_encode($e->jsonSerialize()) ?: null;
 		[$place, $state] = $this->place($location, $job, $employer, $where);
+		[$job, $quoteId] = $this->forQuote($job);
+		if ($quoteId === null && $job->getId() === $e->getJobId()) {
+			$quoteId = $e->getQuoteId(); // hours moved to a won job keep their quote
+		}
 		$e->setWorkDate($workDate);
 		$e->setJobId($job->getId());
+		$e->setQuoteId($quoteId);
 		$e->setHours($hours);
 		$e->setNote((string)EntryRules::cleanText($note, EntryRules::MAX_NOTE));
 		$e->setLocation($location);
@@ -178,7 +231,7 @@ class EntryService {
 		if ($e === null || $e->getPersonId() !== $person->getId() || $e->getStatus() === 'approved' || $e->getCrewDayId() !== null) {
 			return false;
 		}
-		if ($this->isPeriodClosed($this->company(EntryRules::payCompanyId($person, $this->job($e->getJobId()))), $e->getWorkDate())) {
+		if ($this->isPeriodClosed($this->company(EntryRules::payCompanyId($person, $this->job($e->getJobId()), $e->getWorkDate())), $e->getWorkDate())) {
 			return false;
 		}
 		$this->entries->delete($e);
@@ -204,6 +257,15 @@ class EntryService {
 			$jobCache[$jid] ??= $this->job($jid);
 			$row = $e->jsonSerialize();
 			$row['job'] = $jobCache[$jid]?->jsonSerialize();
+			if ($e->getQuoteId() !== null && ($jobCache[$jid]?->getKind() ?? '') === 'overhead') {
+				// Quoting time shows (and edits) as the quote it was for.
+				$qid = (int)$e->getQuoteId();
+				$jobCache[$qid] ??= $this->job($qid);
+				$row['job'] = $jobCache[$qid]?->jsonSerialize() ?? $row['job'];
+			}
+			if (is_array($row['job'])) {
+				$row['job'] = array_diff_key($row['job'], self::OFFICE_ONLY);
+			}
 			$out[] = $row;
 		}
 		return $out;

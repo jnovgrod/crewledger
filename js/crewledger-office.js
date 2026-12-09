@@ -89,7 +89,7 @@
 			['firstName', 'First name', 'text'],
 			['lastName', 'Last name', 'text'],
 			['displayName', 'Name shown', 'text', 'Helps tell apart two people with the same name'],
-			['companyId', 'Paid by', 'select', companyOptions()],
+			['companyId', 'Paid by (main company)', 'select', companyOptions()],
 			['uid', 'Nextcloud account', 'select', [['', 'No account']].concat(state.data.accounts.map((a) => [a.uid, `${a.displayName}${a.email ? ' · ' + a.email : ''}`]))],
 			['email', 'Email', 'text'],
 			['entryMode', 'How time is entered', 'select', Object.entries(ENTRY_LABEL)],
@@ -100,7 +100,9 @@
 			['canBeCrew', 'Can be put on a crew sheet', 'check'],
 			['isApprover', 'Approves time and uses this office page', 'check'],
 			['quoteFollowup', 'Quote follow-up: sees their company’s quotes, sets follow-up, marks won or lost (can’t add or edit quotes)', 'check'],
-			['multiCompany', 'Works for both companies: their job picker shows every company’s jobs and overhead (pay, vacation and holiday stay with their employer)', 'check'],
+			['multiCompany', 'Paid by both companies: each company pays for its own hours, and their job picker shows both companies’ jobs and overhead (vacation and holiday stay with the main company)', 'check'],
+			['multiCompanyFrom', 'Both companies pay from', 'date', 'Before this date the main company pays for all their hours. Leave empty for “now”.'],
+			['startQuotes', 'Can start quotes and quote chats from the phone (sees no prices or estimates)', 'check'],
 			['active', 'Active', 'check'],
 		],
 		company: () => [
@@ -119,6 +121,7 @@
 			['jobCodes', 'Job codes (type of work)', 'text', 'e.g. SS = Structural steel; PM = Plant maintenance. Empty = any letters.'],
 			['stateCodes', 'State numbers (for the full job number)', 'text', 'e.g. VA = 1; MD = 2'],
 			['localityCodes', 'Locality numbers', 'text', 'e.g. 1 = Some City; 2 = Some County. A county not on the list is 0.'],
+			['quotingCode', 'Quoting code', 'text', 'The overhead code quoting time goes on, e.g. 0099. Time on a quote is logged there with the quote named, and moves to the job if the quote is won. Empty = the overhead code named “Quoting”.'],
 			['lostCardDays', 'Archive lost Deck cards after (days)', 'text', 'Empty = 30. 0 = never. A closed job’s card is archived when it closes and comes back if it’s reopened.'],
 			['crewGroup', 'Crew group', 'text', 'Nextcloud group kept in step with this company’s people; everyone in it joins each job chat. Leave empty for the default.'],
 			['talkAuto', 'Make a Talk chat for each new job automatically', 'check'],
@@ -292,7 +295,7 @@
 				h('thead', {}, h('tr', {}, ['Date', 'Job', 'Hours', 'Where', 'Work done', 'Status', ''].map((c) => h('th', {}, c)))),
 				h('tbody', {}, row.entries.map((e) => h('tr', { class: e.flags.length ? 'flag' : '' },
 					h('td', {}, fmtDate(e.workDate)),
-					h('td', {}, h('strong', {}, e.job ? e.job.number : '?'), h('div', { class: 'clo-hint' }, e.job ? [e.job.customer, e.job.description].filter(Boolean).join(' · ') : '')),
+					h('td', {}, h('strong', {}, e.job ? e.job.number : '?'), e.quoteNumber && e.job && e.job.kind === 'overhead' ? h('span', {}, ' · ', e.quoteNumber) : null, h('div', { class: 'clo-hint' }, e.job ? [e.job.customer, e.job.description].filter(Boolean).join(' · ') : '')),
 					h('td', {}, fmtH(e.hours)),
 					h('td', {}, (e.location === 'site' ? 'Site' : 'Shop') + (e.locState ? ` · ${e.locPlace || ''}, ${e.locState}` : '')),
 					h('td', {}, e.note,
@@ -405,6 +408,15 @@
 
 	function chatSection() {
 		const d = state.draft
+		if (state.editing === 'quote' && d.id && state.data.talk && d.status !== 'won') {
+			return h('div', { class: 'clo-chat' },
+				h('h4', {}, 'Quote chat'),
+				d.talkToken
+					? h('p', {}, h('a', { class: 'clo-back', href: chatUrl(d.talkToken), target: '_blank', rel: 'noopener' }, 'Open the quote chat ↗'),
+						h('span', { class: 'clo-hint' }, ' The quote folder’s Pictures folder is shared in. If the quote is won it becomes the job chat.'))
+					: [h('p', { class: 'clo-hint' }, 'No chat. A quote chat has the office and the estimator in it and the quote folder’s Pictures folder shared in (not the estimate). If the quote is won it becomes the job chat.'),
+						h('div', { class: 'clo-actions' }, h('button', { disabled: state.saving, onclick: () => quoteAction('/office-quote-chat', { jobId: d.id }, () => 'Quote chat made') }, 'Make quote chat'))])
+		}
 		if (state.editing !== 'job' || !d.id || !state.data.talk) return null
 		return h('div', { class: 'clo-chat' },
 			h('h4', {}, 'Job chat'),
@@ -578,6 +590,36 @@
 			h('div', { class: 'clo-actions' }, h('button', { onclick: () => { state.editing = null; render() } }, 'Close')))
 	}
 
+	/** Two people on the list who are one person: this one's time, crew sheets and quotes move to the one kept. */
+	function mergeSection() {
+		const d = state.draft
+		const others = state.data.people.filter((p) => p.id !== d.id)
+		return h('div', { class: 'clo-field', style: 'border-top:1px solid var(--color-border);padding-top:10px;margin-top:10px' },
+			h('label', { for: 'clo-merge' }, 'Same person as someone else on the list?'),
+			h('select', { id: 'clo-merge', onchange: (e) => { state.mergeInto = e.target.value; render() } },
+				[h('option', { value: '' }, 'Pick the person to keep…')].concat(others.map((p) =>
+					h('option', { value: String(p.id), selected: String(state.mergeInto || '') === String(p.id) }, `${p.displayName} · ${companyName(p.companyId)}${p.uid ? ' · ' + p.uid : ''}`)))),
+			h('span', { class: 'clo-hint' }, `Everything of “${d.displayName}” (time, crew sheets, quotes) moves to the person you pick, empty fields there are filled from this entry, and this entry is removed. Nothing else changes.`),
+			h('div', { class: 'clo-actions' }, h('button', {
+				disabled: state.saving || !state.mergeInto,
+				onclick: async () => {
+					const into = state.data.people.find((p) => String(p.id) === String(state.mergeInto))
+					if (!into || !confirm(`Merge “${d.displayName}” into “${into.displayName}”? This entry is removed; its time and sheets move to ${into.displayName}.`)) return
+					state.saving = true; state.errors = []; render()
+					const r = await api('POST', '/office-people-merge', { fromId: d.id, intoId: into.id })
+					state.saving = false
+					if (!r.ok) { state.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
+					state.data.people = state.data.people.filter((p) => p.id !== d.id).map((p) => (p.id === into.id ? r.data.person : p))
+					state.mergeInto = ''
+					state.editing = null
+					const n = r.data.moved || {}
+					state.flash = `Merged into ${into.displayName}: ${n['cl_entries.person_id'] || 0} time entries, ${n['cl_crew_days.foreman_id'] || 0} crew sheet lines moved`
+					setTimeout(() => { state.flash = ''; render() }, 6000)
+					render()
+				},
+			}, 'Merge into that person')))
+	}
+
 	function panel() {
 		if (!state.editing) return null
 		if (state.editing === 'quote' && !isOffice()) return followupPanel()
@@ -590,6 +632,7 @@
 			FORMS[state.editing]().map(field),
 			state.editing === 'quote' && !state.draft.id ? quoteSection() : null,
 			state.editing === 'job' && state.draft.id ? jobWonSection() : null,
+			state.editing === 'person' && state.draft.id ? mergeSection() : null,
 			chatSection(),
 			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
 			h('div', { class: 'clo-actions' },
@@ -761,7 +804,9 @@
 			h('p', { class: 'clo-hint' }, 'To give someone a login, first add them in Nextcloud: your avatar › Accounts › New account. Then link the account here.'),
 			table([
 				['Name', (p) => h('strong', {}, p.displayName)],
-				['Paid by', (p) => companyName(p.companyId)],
+				['Paid by', (p) => p.multiCompany
+					? companyName(p.companyId) + ' + ' + state.data.companies.filter((c) => c.id !== p.companyId).map((c) => c.code).join(' + ') + (p.multiCompanyFrom ? ` (both from ${fmtDay(p.multiCompanyFrom)})` : '')
+					: companyName(p.companyId)],
 				['Account', (p) => (p.entryMode === 'none' ? '' : acct(p.uid))],
 				['Time entry', (p) => ENTRY_LABEL[p.entryMode] || p.entryMode],
 				['Foreman', (p) => yesNo(p.isForeman)],

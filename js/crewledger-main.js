@@ -15,6 +15,7 @@
 		job: null, where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' }, hours: null, hoursText: '', note: '', tag: null,
 		crew: { sheets: [], people: null, draft: null, adding: false, warnings: [], errors: [], tried: false, saving: false },
 		pickerFor: 'self',
+		fq: { data: null, draft: null, errors: [], saving: false, flash: '' },
 		tried: false, errors: [], editingId: null, picker: false, query: '', sections: null, closedPrompt: null, saving: false, flash: '',
 	}
 
@@ -111,6 +112,13 @@
 	}
 
 	function pick(job) {
+		if (job.quoting && !state.quoteFor) {
+			// The Quoting code asks which quote the time was for (02).
+			state.quoteFor = job
+			render()
+			return
+		}
+		state.quoteFor = null
 		if (job.status === 'closed') {
 			state.closedPrompt = job
 			state.tag = 'added'
@@ -341,7 +349,7 @@
 				h('span', { class: 'cl-label' }, 'Job'),
 				h('button', {
 					class: 'cl-jobbtn' + (job ? ' picked' : ''), disabled: ro,
-					onclick: () => { state.pickerFor = 'crew'; state.pickerLine = i; state.picker = true; state.sections = null; loadPicker(); render() },
+					onclick: () => { state.pickerFor = 'crew'; state.pickerLine = i; state.picker = true; state.quoteFor = null; state.sections = null; loadPicker(); render() },
 				},
 				h('span', {}, h('div', { class: 'cl-jobnum' }, job ? jobNum(job) : 'Pick a job'), h('div', { class: 'cl-muted' }, job ? jobLabel(job) : '')),
 				h('span', { 'aria-hidden': 'true' }, '›')),
@@ -489,7 +497,7 @@
 			...(canEnter ? [
 			h('div', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'Job'),
-				h('button', { class: 'cl-jobbtn' + (job ? ' picked' : ''), onclick: () => { state.pickerFor = 'self'; state.picker = true; state.sections = null; loadPicker(); render() } },
+				h('button', { class: 'cl-jobbtn' + (job ? ' picked' : ''), onclick: () => { state.pickerFor = 'self'; state.picker = true; state.quoteFor = null; state.sections = null; loadPicker(); render() } },
 					h('span', {},
 						h('div', { class: 'cl-jobnum' }, job ? jobNum(job) : 'Pick a job'),
 						h('div', { class: 'cl-muted' }, job ? jobLabel(job) : 'Active jobs, quotes, shop and office')),
@@ -586,6 +594,23 @@
 			h('span', { class: 'cl-muted' }, j.status === 'closed' ? 'Closed' : (j.kind === 'quote' ? 'Quote' : '')))
 		const sec = (title, list, cls) => list && list.length ? [h('div', { class: 'cl-sec' + (cls ? ' ' + cls : '') }, title), ...list.map(row)] : []
 		let timer = null
+		const qf = state.quoteFor
+		if (qf) {
+			const quotes = s && s.quotes ? s.quotes.filter((q) => q.companyId === qf.companyId) : []
+			return h('div', { class: 'cl-sheet', role: 'dialog', 'aria-label': 'Which quote?' },
+				h('div', { class: 'cl-sheet-head' },
+					h('button', { class: 'cl-iconbtn', 'aria-label': 'Back', onclick: () => { state.quoteFor = null; render() } }, '‹'),
+					h('input', {
+						class: 'cl-input', placeholder: 'Search quote number or customer', value: state.query, 'aria-label': 'Search quotes',
+						oninput: (e) => { state.query = e.target.value; clearTimeout(timer); timer = setTimeout(loadPicker, 250) },
+					})),
+				h('div', { class: 'cl-sheet-body' },
+					h('div', { class: 'cl-sec' }, `${jobNum(qf)} ${qf.description || 'Quoting'}: which quote?`),
+					quotes.map(row),
+					s && !quotes.length ? h('p', { class: 'cl-muted' }, state.query ? 'No open quote matches that search.' : 'No open quotes.') : null,
+					h('button', { class: 'cl-pick', onclick: () => pick(qf) },
+						h('span', {}, h('div', { class: 'cl-jobnum' }, 'No particular quote'), h('div', { class: 'cl-muted' }, 'General quoting time'))))) 
+		}
 		return h('div', { class: 'cl-sheet', role: 'dialog', 'aria-label': 'Pick a job' },
 			h('div', { class: 'cl-sheet-head' },
 				h('button', { class: 'cl-iconbtn', 'aria-label': 'Back', onclick: () => { state.picker = false; render() } }, '‹'),
@@ -620,6 +645,70 @@
 				h('button', { class: 'cl-chip', onclick: () => { state.closedPrompt = null; state.tag = null; render() } }, 'Cancel')))
 	}
 
+	// --- quotes started from the phone (no prices) -----------------------------
+	async function loadQuotes() {
+		const r = await api('GET', '/field-quotes')
+		state.fq.data = r.ok ? r.data : { companies: [], quotes: [] }
+	}
+
+	function viewQuotes() {
+		const f = state.fq
+		const WORK = [['field', 'Field'], ['fab', 'Fabrication'], ['mach', 'Machining'], ['mix', 'Fab and machining']]
+		if (!f.data) return [h('p', { class: 'cl-muted' }, 'Loading…')]
+		if (f.draft) {
+			const d = f.draft
+			const input = (key, label, ph, extra) => h('label', { class: 'cl-field' },
+				h('span', { class: 'cl-label' }, label),
+				h('input', Object.assign({ class: 'cl-input', value: d[key] || '', placeholder: ph || '', oninput: (e) => { d[key] = e.target.value } }, extra || {})))
+			return [
+				f.data.companies.length > 1 ? h('div', { class: 'cl-field' },
+					h('span', { class: 'cl-label' }, 'Company'),
+					h('div', { class: 'cl-chips' }, f.data.companies.map((c) => h('button', { class: 'cl-chip' + (String(d.companyId) === String(c.id) ? ' on' : ''), onclick: () => { d.companyId = c.id; render() } }, c.code)))) : null,
+				input('customer', 'Customer', 'e.g. the plant or contractor'),
+				input('description', 'What they want', 'e.g. new handrail on the line 4 platform'),
+				h('div', { class: 'cl-field' },
+					h('span', { class: 'cl-label' }, 'Type of work'),
+					h('div', { class: 'cl-chips' }, WORK.map(([k, l]) => h('button', { class: 'cl-chip' + (d.workType === k ? ' on' : ''), onclick: () => { d.workType = k; render() } }, l)))),
+				input('sitePlace', 'Job site town', 'Leave empty for shop work'),
+				input('siteState', 'State', 'e.g. VA', { maxlength: 2, style: 'width:80px' }),
+				h('label', { class: 'cl-field' },
+					h('span', { class: 'cl-label' }, 'Notes for the estimator'),
+					h('textarea', { class: 'cl-input', rows: 3, oninput: (e) => { d.notes = e.target.value } }, d.notes || '')),
+				h('p', { class: 'cl-muted' }, 'You get the quote number and a chat with the office. Put photos and measurements in the chat or its Pictures folder.'),
+				f.errors.length ? h('div', { class: 'cl-note warn', role: 'alert' }, f.errors.map((e) => h('div', {}, e))) : null,
+				h('button', {
+					class: 'cl-save', disabled: f.saving,
+					onclick: async () => {
+						f.errors = []
+						if (!(d.customer || '').trim() || !(d.description || '').trim()) { f.errors = ['Enter the customer and what they want.']; render(); return }
+						if (f.data.companies.length > 1 && !d.companyId) { f.errors = ['Pick the company.']; render(); return }
+						f.saving = true; render()
+						const r = await api('POST', '/field-quotes', { data: d })
+						f.saving = false
+						if (!r.ok) { f.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
+						f.draft = null
+						f.flash = `Quote ${r.data.quote.number} started.` + (r.data.notes && r.data.notes.length ? ' ' + r.data.notes.join(' ') : '')
+						await loadQuotes()
+						render()
+					},
+				}, f.saving ? 'Starting…' : 'Start quote'),
+				h('button', { class: 'cl-chip', onclick: () => { f.draft = null; f.errors = []; render() } }, 'Cancel'),
+			]
+		}
+		const STATUS = { open: 'Open', won: 'Won', lost: 'Lost' }
+		return [
+			f.flash ? h('div', { class: 'cl-note info', role: 'status' }, f.flash) : null,
+			h('button', { class: 'cl-save', onclick: () => { f.flash = ''; f.draft = { companyId: f.data.companies.length === 1 ? f.data.companies[0].id : null, workType: 'field' }; render() } }, '+ Start a quote'),
+			h('div', { class: 'cl-sec' }, 'Quotes you started'),
+			f.data.quotes.length === 0 ? h('p', { class: 'cl-muted' }, 'None yet.') : null,
+			h('div', { class: 'cl-list' }, f.data.quotes.map((q) => h('div', { class: 'cl-row' },
+				h('span', {},
+					h('div', {}, h('strong', {}, q.number), ' ', h('span', { class: 'cl-muted' }, [q.companyCode, STATUS[q.status] || q.status, q.wonJobNumber ? 'job ' + q.wonJobNumber : null].filter(Boolean).join(' · '))),
+					h('div', { class: 'cl-muted' }, [q.customer, q.description].filter(Boolean).join(' · '))),
+				q.talkToken ? h('a', { class: 'cl-link', href: OC.generateUrl('/call/' + q.talkToken) }, 'Chat') : null))),
+		]
+	}
+
 	function render() {
 		const root = document.getElementById('crewledger-app')
 		if (!root) return
@@ -631,12 +720,14 @@
 			kids.push(h('p', { class: 'cl-muted' }, 'Loading…'))
 		} else {
 			kids.push(h('div', { class: 'cl-head' },
-				h('h2', {}, { week: 'My week', crew: 'Crew sheets', day: 'My time' }[state.tab]),
+				h('h2', {}, { week: 'My week', crew: 'Crew sheets', day: 'My time', quotes: 'Quotes' }[state.tab]),
 				h('span', { class: 'cl-muted' }, `${state.me.person.displayName} · ${state.me.company ? state.me.company.name : ''}`,
 					state.me.canManage ? [' · ', h('a', { class: 'cl-link', href: OC.generateUrl('/apps/crewledger/office') }, 'Office')] : null)))
 			if (state.tab === 'crew') kids.push(...(C().draft ? viewCrewSheet() : viewCrewList()))
+			else if (state.tab === 'quotes') kids.push(...viewQuotes())
 			else kids.push(...(state.tab === 'week' ? viewWeek() : viewDay()))
-			const tabs = state.me.person.isForeman ? [['crew', 'Crew'], ['day', 'My day'], ['week', 'Week']] : [['day', 'Day'], ['week', 'Week']]
+			const tabs = (state.me.person.isForeman ? [['crew', 'Crew'], ['day', 'My day'], ['week', 'Week']] : [['day', 'Day'], ['week', 'Week']])
+				.concat(state.me.person.startQuotes ? [['quotes', 'Quotes']] : [])
 			kids.push(h('nav', { class: 'cl-tabs', style: `grid-template-columns:repeat(${tabs.length},minmax(0,1fr))`, 'aria-label': 'Time sections' },
 				tabs.map(([k, l]) => h('button', {
 					class: state.tab === k ? 'on' : '',
@@ -645,6 +736,7 @@
 						C().draft = null
 						if (k === 'week') await loadWeek()
 						else if (k === 'crew') await loadCrew()
+						else if (k === 'quotes') await loadQuotes()
 						else await loadDay()
 						render()
 					},
@@ -653,10 +745,11 @@
 			if (state.picker) kids.push(viewPicker())
 			if (state.closedPrompt) kids.push(viewClosedPrompt())
 		}
-		const focused = document.activeElement && document.activeElement.getAttribute('aria-label') === 'Search jobs'
+		const focusLabel = document.activeElement && document.activeElement.getAttribute('aria-label')
+		const focused = ['Search jobs', 'Search quotes'].includes(focusLabel)
 		root.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false))
 		if (focused) {
-			const s = root.querySelector('[aria-label="Search jobs"]')
+			const s = root.querySelector(`[aria-label="${focusLabel}"]`)
 			if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length) }
 		}
 	}

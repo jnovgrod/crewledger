@@ -166,10 +166,13 @@ class EntryRules {
 	/**
 	 * The company that pays for an entry. Usually the person's employer. Someone who works for both
 	 * companies is paid by each company for its own work: hours on the other company's jobs and
-	 * overhead go on that company's payroll (vacation and holiday stay with the employer).
+	 * overhead go on that company's payroll (vacation and holiday stay with the employer), from the
+	 * person's "paid by each company from" date; before that date the employer pays for everything.
 	 */
-	public static function payCompanyId(Person $p, ?Job $job): ?int {
-		if ($p->getMultiCompany() && $job !== null && $job->getKind() !== 'timeoff' && $job->getCompanyId() !== null) {
+	public static function payCompanyId(Person $p, ?Job $job, ?string $date = null): ?int {
+		$from = (string)($p->getMultiCompanyFrom() ?? '');
+		$started = $from === '' || $date === null || $date >= $from;
+		if ($p->getMultiCompany() && $started && $job !== null && $job->getKind() !== 'timeoff' && $job->getCompanyId() !== null) {
 			return (int)$job->getCompanyId();
 		}
 		return $p->getCompanyId();

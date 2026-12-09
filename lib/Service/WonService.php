@@ -46,6 +46,7 @@ class WonService {
 		private JobFolders $folders,
 		private TalkService $talk,
 		private DeckService $deck,
+		private EntryService $entryService,
 		private IRootFolder $root,
 		private ITempManager $temp,
 		private ITimeFactory $time,
@@ -180,7 +181,18 @@ class WonService {
 			->set('job_id', $qb->createNamedParameter($job->getId(), IQueryBuilder::PARAM_INT))
 			->set('quote_id', $qb->createNamedParameter($quote->getId(), IQueryBuilder::PARAM_INT))
 			->where($qb->expr()->eq('job_id', $qb->createNamedParameter($quote->getId(), IQueryBuilder::PARAM_INT)));
-		return $qb->executeStatement();
+		$moved = $qb->executeStatement();
+		// Hours logged on the Quoting code for this quote (0.4.3).
+		$quoting = $this->entryService->quotingJob($this->companies->getById((int)$quote->getCompanyId()));
+		if ($quoting !== null) {
+			$qb = $this->db->getQueryBuilder();
+			$qb->update('cl_entries')
+				->set('job_id', $qb->createNamedParameter($job->getId(), IQueryBuilder::PARAM_INT))
+				->where($qb->expr()->eq('job_id', $qb->createNamedParameter($quoting->getId(), IQueryBuilder::PARAM_INT)))
+				->andWhere($qb->expr()->eq('quote_id', $qb->createNamedParameter($quote->getId(), IQueryBuilder::PARAM_INT)));
+			$moved += $qb->executeStatement();
+		}
+		return $moved;
 	}
 
 	/**
@@ -239,12 +251,17 @@ class WonService {
 			return ['ok' => $r['errors'] === [] && $r['paths'] !== [], 'msg' => trim(implode(', ', $r['paths']) . ' ' . implode(' ', $r['errors']))];
 		});
 
-		$run('chat', function () use (&$job, $uid, &$steps) {
+		$run('chat', function () use (&$job, $uid, &$steps, $quote) {
 			if (!$this->talk->available()) {
 				return ['ok' => false, 'msg' => 'Talk isn’t installed or enabled.'];
 			}
 			if (($steps['crew']['ok'] ?? false) !== true) {
 				return ['ok' => false, 'msg' => 'Waiting for the crew folder.'];
+			}
+			if ($job->getTalkToken() === null && $quote !== null && $quote->getTalkToken() !== null) {
+				// The quote's chat carries on as the job's chat (0.4.3).
+				$job->setTalkToken($quote->getTalkToken());
+				$job = $this->jobs->update($job);
 			}
 			$r = $this->talk->ensureJobRoom($job, $uid);
 			if ($r['job'] !== null) {
@@ -366,6 +383,7 @@ class WonService {
 			$quote->setWonSteps(self::withoutLostArchived($quote->getWonSteps()));
 			$this->jobs->update($quote);
 			$this->log('job', (int)$quote->getId(), 'lost', $uid, ['via' => $via]);
+			$this->talk->setQuoteRoomOpen($quote, false);
 		}
 		return null;
 	}

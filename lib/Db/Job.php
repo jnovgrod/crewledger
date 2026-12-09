@@ -9,6 +9,8 @@ use OCP\AppFramework\Db\Entity;
 
 /**
  * @method ?string getSiteCounty()
+ * @method ?int getStartedBy()
+ * @method void setStartedBy(?int $startedBy)
  * @method void setSiteCounty(?string $siteCounty)
  * @method ?string getJobCode()
  * @method void setJobCode(?string $jobCode)
@@ -89,6 +91,7 @@ class Job extends Entity implements JsonSerializable {
 	protected $lostAt = null;
 	protected $jobCode = null;
 	protected $siteCounty = null;
+	protected $startedBy = null;
 
 	public function __construct() {
 		$this->addType('companyId', 'integer');
@@ -125,6 +128,7 @@ class Job extends Entity implements JsonSerializable {
 		$this->addType('salesRep', 'boolean');
 		$this->addType('lostAt', 'integer');
 		$this->addType('jobCode', 'string');
+		$this->addType('startedBy', 'integer');
 		$this->addType('siteCounty', 'string');
 	}
 
@@ -166,6 +170,7 @@ class Job extends Entity implements JsonSerializable {
 			'lostAt' => $this->lostAt,
 			'jobCode' => $this->jobCode,
 			'siteCounty' => $this->siteCounty,
+			'startedBy' => $this->startedBy,
 		];
 	}
 }

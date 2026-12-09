@@ -18,6 +18,7 @@ class PickerService {
 		private JobMapper $jobs,
 		private EntryMapper $entries,
 		private CompanyMapper $companies,
+		private EntryService $entryService,
 	) {
 	}
 
@@ -32,8 +33,18 @@ class PickerService {
 		foreach ($this->companies->findWhere([]) as $c) {
 			$cos[(int)$c->getId()] = $c;
 		}
-		$map = fn (array $list) => array_values(array_map(fn (Job $j) => array_diff_key($j->jsonSerialize(), ['notes' => true, 'folderPath' => true])
-			+ ['companyCode' => ($cos[(int)$j->getCompanyId()] ?? null)?->getCode(), 'reference' => JobCode::reference($j, $cos[(int)$j->getCompanyId()] ?? null)], $list));
+		// Each company's Quoting code asks "which quote?" on the phone.
+		$quoting = [];
+		foreach ($cos as $c) {
+			if (($q = $this->entryService->quotingJob($c)) !== null) {
+				$quoting[(int)$q->getId()] = true;
+			}
+		}
+		// No money on the phone: sold value and estimate totals stay in the office.
+		$hidden = EntryService::OFFICE_ONLY;
+		$map = fn (array $list) => array_values(array_map(fn (Job $j) => array_diff_key($j->jsonSerialize(), $hidden)
+			+ ['companyCode' => ($cos[(int)$j->getCompanyId()] ?? null)?->getCode(), 'reference' => JobCode::reference($j, $cos[(int)$j->getCompanyId()] ?? null),
+				'quoting' => isset($quoting[(int)$j->getId()])], $list));
 		$multi = (bool)$person->getMultiCompany();
 
 		if ($query !== '') {

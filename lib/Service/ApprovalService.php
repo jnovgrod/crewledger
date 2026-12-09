@@ -115,7 +115,7 @@ class ApprovalService {
 		$entries = $this->entries->findForPeople(array_keys($byId), $start, $end);
 		$jobs = $this->jobsFor($entries);
 		// Someone who works for both companies is paid by each for its own work: only this company's share here.
-		$entries = array_values(array_filter($entries, fn (Entry $e) => EntryRules::payCompanyId($byId[$e->getPersonId()], $jobs[$e->getJobId()] ?? null) === $c->getId()));
+		$entries = array_values(array_filter($entries, fn (Entry $e) => EntryRules::payCompanyId($byId[$e->getPersonId()], $jobs[$e->getJobId()] ?? null, $e->getWorkDate()) === $c->getId()));
 
 		$dayTotals = [];
 		foreach ($entries as $e) {
@@ -145,6 +145,8 @@ class ApprovalService {
 				$job = $jobs[$e->getJobId()] ?? null;
 				$row = $e->jsonSerialize();
 				$row['job'] = $job?->jsonSerialize();
+				$quote = $e->getQuoteId() !== null ? $this->jobs->getById((int)$e->getQuoteId()) : null;
+				$row['quoteNumber'] = $quote?->getNumber();
 				$key = $e->getPersonId() . '|' . $e->getWorkDate();
 				$row['flags'] = $this->flags($e, $job, $dayTotals[$key]);
 				if ($p->getUid() !== null && $p->getUid() === $this->userId) {
@@ -243,7 +245,7 @@ class ApprovalService {
 
 	private function editable(Entry $e): ?string {
 		$person = $this->people->getById($e->getPersonId());
-		$payer = $person ? EntryRules::payCompanyId($person, $this->jobs->getById($e->getJobId())) : null;
+		$payer = $person ? EntryRules::payCompanyId($person, $this->jobs->getById($e->getJobId()), $e->getWorkDate()) : null;
 		$company = $payer !== null ? $this->companies->getById($payer) : null;
 		if ($this->entryService->isPeriodClosed($company, $e->getWorkDate())) {
 			return 'That pay period is closed. Reopen it first.';
@@ -471,7 +473,7 @@ class ApprovalService {
 				$state[] = [$p['displayName'], $st, $h['shop'], $h['site'], $h['shop'] + $h['site']];
 			}
 			foreach ($row['entries'] as $e) {
-				$detail[] = [$p['displayName'], $e['workDate'], $e['job']['number'] ?? '', $e['job']['customer'] ?? '', (float)$e['hours'],
+				$detail[] = [$p['displayName'], $e['workDate'], trim(($e['job']['number'] ?? '') . (($e['quoteNumber'] ?? null) && ($e['job']['kind'] ?? '') === 'overhead' ? ' · ' . $e['quoteNumber'] : '')), $e['job']['customer'] ?? '', (float)$e['hours'],
 					$e['location'], $e['locPlace'], $e['locState'], $e['note'], $e['reviewedBy']];
 			}
 		}

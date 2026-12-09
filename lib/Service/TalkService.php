@@ -40,6 +40,8 @@ class TalkService {
 	private const READ_WRITE = 0;
 	private const READ_ONLY = 1;
 	private const OWNER = 1;
+	/** The quote folder's subfolder shared into a quote's chat. */
+	public const QUOTE_SHARED = 'Pictures';
 	private const MODERATOR = 2;
 
 	public function __construct(
@@ -145,6 +147,8 @@ class TalkService {
 			}
 			// Talk won't share a folder into a read-only conversation: lock a closed job's chat last.
 			$this->refreshRoom($job, $room, false);
+			// A chat that began as a quote chat may not have the person setting up the job in it yet.
+			$this->ensureMember($room, $owner);
 
 			$participants = Server::get(self::PARTICIPANT_SERVICE);
 			$group = $this->syncCrewGroup($company);
@@ -220,9 +224,23 @@ class TalkService {
 		}
 		try {
 			$room = $this->room($job->getTalkToken());
-			if ($room !== null) {
-				$this->refreshRoom($job, $room);
+			if ($room === null) {
+				return;
 			}
+			if ($job->getKind() === 'quote') {
+				// A quote's chat: its name follows the quote, locked when lost; once won it is the job's.
+				if ($job->getStatus() === 'won') {
+					return;
+				}
+				$svc = Server::get(self::ROOM_SERVICE);
+				$name = mb_substr(self::roomName($job) . ' (quote)', 0, 250);
+				if ($room->getName() !== $name) {
+					$svc->setName($room, $name);
+				}
+				$svc->setReadOnly($room, $job->getStatus() === 'lost' ? self::READ_ONLY : self::READ_WRITE);
+				return;
+			}
+			$this->refreshRoom($job, $room);
 		} catch (\Throwable $e) {
 			$this->logger->warning('CrewLedger could not update the Talk conversation for job ' . $job->getNumber(), ['exception' => $e]);
 		}
@@ -236,6 +254,97 @@ class TalkService {
 			return Server::get(self::MANAGER)->getRoomByToken($token);
 		} catch (\Throwable) {
 			return null;
+		}
+	}
+
+	/** Add someone to a conversation as a moderator if they aren't in it. */
+	private function ensureMember(object $room, \OCP\IUser $user): void {
+		$participants = Server::get(self::PARTICIPANT_SERVICE);
+		try {
+			$participants->getParticipant($room, $user->getUID(), false);
+		} catch (\Throwable) {
+			$participants->addUsers($room, [['actorType' => 'users', 'actorId' => $user->getUID(), 'displayName' => $user->getDisplayName(), 'participantType' => self::MODERATOR]]);
+		}
+	}
+
+	/**
+	 * A quote's chat (0.4.3): made by whoever starts the quote (a foreman from the phone, or the office),
+	 * with the company's approvers and the estimator as moderators. The quote folder's “Pictures”
+	 * subfolder is shared in, so photos and notes reach the estimator; the estimate and prices stay in the
+	 * office. When the quote is won this chat becomes the job's chat; when lost it is locked.
+	 *
+	 * @param string $folderUid someone who can see the quote folder (the starter may not)
+	 * @return array{quote: ?Job, errors: list<string>}
+	 */
+	public function ensureQuoteRoom(Job $quote, string $starterUid, ?string $folderUid): array {
+		if (!$this->available()) {
+			return ['quote' => null, 'errors' => ['Talk isn’t installed or enabled on this server.']];
+		}
+		$starter = $this->users->get($starterUid);
+		if ($starter === null) {
+			return ['quote' => null, 'errors' => ['Unknown user.']];
+		}
+		try {
+			$room = $this->room($quote->getTalkToken());
+			$svc = Server::get(self::ROOM_SERVICE);
+			if ($room === null) {
+				$room = $svc->createConversation(self::TYPE_GROUP, mb_substr(self::roomName($quote) . ' (quote)', 0, 250), $starter);
+				$quote->setTalkToken($room->getToken());
+				$quote = $this->jobs->update($quote);
+			}
+			$svc->setDescription($room, 'Quote ' . $quote->getNumber() . '. Photos and notes for the estimate go in the shared “' . self::QUOTE_SHARED
+				. '” folder. Prices and the estimate stay with the office.');
+			$this->ensureMember($room, $starter);
+			$want = [];
+			foreach ($this->people->findWhere(['is_approver' => true, 'active' => true]) as $p) {
+				if ($p->getUid() !== null && ($p->getCompanyId() === $quote->getCompanyId() || $p->getMultiCompany())) {
+					$want[$p->getUid()] = true;
+				}
+			}
+			if ($quote->getEstimatorId() !== null && ($est = $this->people->getById((int)$quote->getEstimatorId())) !== null && $est->getUid() !== null) {
+				$want[$est->getUid()] = true;
+			}
+			if ($folderUid !== null) {
+				$want[$folderUid] = true;
+			}
+			foreach (array_keys($want) as $u) {
+				if (($user = $this->users->get((string)$u)) !== null) {
+					$this->ensureMember($room, $user);
+				}
+			}
+			$errors = [];
+			if ($quote->getFolderPath() && $folderUid !== null) {
+				$home = $this->root->getUserFolder($folderUid);
+				$folder = $home->get((string)$quote->getFolderPath());
+				if ($folder instanceof Folder) {
+					$shared = $folder->nodeExists(self::QUOTE_SHARED) ? $folder->get(self::QUOTE_SHARED) : $folder->newFolder(self::QUOTE_SHARED);
+					if ($shared instanceof Folder) {
+						$this->shareIntoRoom($shared, $room->getToken(), $folderUid);
+					}
+				}
+			} else {
+				$errors[] = 'The quote has no folder yet, so no folder is shared into its chat.';
+			}
+			$svc->setReadOnly($room, $quote->getStatus() === 'lost' ? self::READ_ONLY : self::READ_WRITE);
+			return ['quote' => $quote, 'errors' => $errors];
+		} catch (\Throwable $e) {
+			$this->logger->error('CrewLedger could not set up the Talk conversation for quote ' . $quote->getNumber(), ['exception' => $e]);
+			return ['quote' => null, 'errors' => ['Talk couldn’t set up this conversation: ' . $e->getMessage()]];
+		}
+	}
+
+	/** Lock a lost quote's chat, or open it again. */
+	public function setQuoteRoomOpen(Job $quote, bool $open): void {
+		if (!$this->available() || $quote->getTalkToken() === null) {
+			return;
+		}
+		try {
+			$room = $this->room($quote->getTalkToken());
+			if ($room !== null && $this->jobs->findOneWhere(['kind' => 'job', 'talk_token' => $quote->getTalkToken()]) === null) {
+				Server::get(self::ROOM_SERVICE)->setReadOnly($room, $open ? self::READ_WRITE : self::READ_ONLY);
+			}
+		} catch (\Throwable $e) {
+			$this->logger->warning('CrewLedger could not lock the chat of quote ' . $quote->getNumber(), ['exception' => $e]);
 		}
 	}
 
