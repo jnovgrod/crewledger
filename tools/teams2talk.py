@@ -563,6 +563,8 @@ def import_row(nc, r, st, args, checkpoint):
                 raise
             # Into the folder shared with the chat, so everyone in it can open the old files.
             token = job['talkToken']
+            # A closed job's chat is read-only; it's opened just while the history goes in.
+            st['locked'] = job.get('status') != 'open'
             crew = (job.get('crewFolder') or '').strip('/')
             if not crew:
                 crew = f"{args.archive_folder.strip('/')}/{company} {num}"
@@ -634,17 +636,33 @@ def import_row(nc, r, st, args, checkpoint):
         st['html_done'] = True
         say('  saved Teams history.html')
 
-    # 4. The history inside the chat, as one thread so the main chat stays clean.
-    if token and not args.no_replay:
-        replay(nc, token, r, msgs, target, st, checkpoint)
+    if not token or (st.get('note_done') and (args.no_replay or st.get('replay_done'))):
+        return
+    if st.get('locked'):
+        read_only(nc, token, 0)
+    try:
+        # 4. The history inside the chat, as one thread so the main chat stays clean.
+        if not args.no_replay and not st.get('replay_done'):
+            replay(nc, token, r, msgs, target, st, checkpoint)
+            st['replay_done'] = True
+        if not st.get('note_done'):
+            link = nc.link(f'{target}/Teams history.html')
+            nc.ocs('POST', f'/apps/spreed/api/v1/chat/{token}', {
+                'message': f"This chat used to be the Teams channel “{r['channel']}”. The old posts are in the "
+                           f"“Teams history” thread, and everything is also saved here: {link or target}",
+                'silent': True})
+            st['note_done'] = True
+    finally:
+        if st.get('locked'):
+            read_only(nc, token, 1)
 
-    if token and not st.get('note_done'):
-        link = nc.link(f'{target}/Teams history.html')
-        nc.ocs('POST', f'/apps/spreed/api/v1/chat/{token}', {
-            'message': f"This chat used to be the Teams channel “{r['channel']}”. The old posts are in the "
-                       f"“Teams history” thread, and everything is also saved here: {link or target}",
-            'silent': True})
-        st['note_done'] = True
+
+def read_only(nc, token, state):
+    """Lock (1) or open (0) a chat. Needs the importer to moderate it, as the one who made it does."""
+    try:
+        nc.ocs('PUT', f'/apps/spreed/api/v4/room/{token}/read-only', {'state': state})
+    except HttpError as e:
+        say(f"  ! could not {'lock' if state else 'open'} the closed job's chat ({e.status})")
 
 
 def real_posts(msgs):

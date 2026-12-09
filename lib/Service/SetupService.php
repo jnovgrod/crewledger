@@ -515,6 +515,11 @@ class SetupService {
 	 * @param list<string> $changes
 	 * @return array<string, mixed>
 	 */
+	private static function samePaths(string $a, string $b): bool {
+		$norm = fn (string $v) => implode("\n", array_map(fn ($p) => trim($p, " /"), explode("\n", trim($v))));
+		return $norm($a) === $norm($b);
+	}
+
 	private function keepExisting(string $kind, ?Entity $row, array $data, string $label, bool $overwrite, array &$changes): array {
 		if ($row === null || $overwrite) {
 			return $data;
@@ -531,6 +536,10 @@ class SetupService {
 			$b = $new[$f];
 			if ($a === $b || (is_numeric($a) && is_numeric($b) && (float)$a === (float)$b)) {
 				continue;
+			}
+			if (is_string($a) && is_string($b) && in_array($f, ['folderPath', 'crewFolders'], true)
+				&& self::samePaths($a, $b)) {
+				continue; // "/AB Welding/x" and "AB Welding/x" are the same folder
 			}
 			if ($a === null || $a === '') {
 				continue; // filling a blank is fine

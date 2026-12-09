@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.4.2 – unreleased
+## 0.4.3 – unreleased
+- Closed jobs' chats: the job's crew folder is now shared into the chat before the chat is locked. 0.4.2 locked it first, so Talk refused the folder ("Room not found") and the chat was left without a job
+- A chat left over that way (same name, made by you, no job pointing at it) is taken by the job instead of making another one
+- A new job chat is saved to its job straight away, so a later failure can't leave a chat with no job
+- Loading a setup file no longer reports "/AB Welding/x" and "AB Welding/x" as different folders
+- teams2talk: opens a closed job's chat while it copies the Teams history in, then locks it again
+
+## 0.4.2
 - Back up: Office › Back up and load › **Download all data** saves everything CrewLedger keeps (companies, people, jobs, quotes, time, crew sheets, pay periods, number counters) as one JSON file; its companies, people, jobs and quotes load back as a setup file
 - Safe reload: loading a setup file adds new rows and fills empty fields, but keeps values already in CrewLedger and lists what the file would have changed; tick "Overwrite" (or `occ crewledger:import --overwrite`) to let the file win
 - Crew sheets: one sheet per crew per day with several lines. Each line has its own job, work done, where and hours per person (lines can share a job). "Everyone 2 / 4 / 8 / 10 h" per line, per-person totals, 24 h limit across lines; the whole sheet saves or nothing does. Older one-job sheets open as one line

@@ -39,6 +39,7 @@ class TalkService {
 	private const TYPE_GROUP = 2;
 	private const READ_WRITE = 0;
 	private const READ_ONLY = 1;
+	private const OWNER = 1;
 	private const MODERATOR = 2;
 
 	public function __construct(
@@ -133,12 +134,17 @@ class TalkService {
 			return ['job' => null, 'errors' => ['Unknown company or user.']];
 		}
 		try {
-			$room = $this->room($job->getTalkToken());
+			$room = $this->room($job->getTalkToken()) ?? $this->leftOver($job, $uid);
 			if ($room === null) {
 				$room = Server::get(self::ROOM_SERVICE)->createConversation(self::TYPE_GROUP, self::roomName($job), $owner);
-				$job->setTalkToken($room->getToken());
 			}
-			$this->refreshRoom($job, $room);
+			if ($job->getTalkToken() !== $room->getToken()) {
+				// Saved straight away, so a later failure can't leave a conversation no job points at.
+				$job->setTalkToken($room->getToken());
+				$job = $this->jobs->update($job);
+			}
+			// Talk won't share a folder into a read-only conversation: lock a closed job's chat last.
+			$this->refreshRoom($job, $room, false);
 
 			$participants = Server::get(self::PARTICIPANT_SERVICE);
 			$group = $this->syncCrewGroup($company);
@@ -163,6 +169,7 @@ class TalkService {
 			// The crew-side folder(s) from the company settings, never a private copy.
 			$crew = $this->folders->ensureCrewFolders($company, $job, $uid);
 			if ($crew['paths'] === []) {
+				$this->refreshRoom($job, $room);
 				$job = $this->jobs->update($job);
 				return ['job' => $job, 'errors' => $crew['errors'] ?: ['No crew folder to share into the chat.']];
 			}
@@ -174,6 +181,7 @@ class TalkService {
 					$this->shareIntoRoom($f, $room->getToken(), $uid);
 				}
 			}
+			$this->refreshRoom($job, $room);
 			$job = $this->jobs->update($job);
 			return ['job' => $job, 'errors' => []];
 		} catch (\Throwable $e) {
@@ -231,7 +239,30 @@ class TalkService {
 		}
 	}
 
-	private function refreshRoom(Job $job, object $room): void {
+	/**
+	 * A conversation this user owns with exactly this job's name that no job points at: one left over
+	 * when setting up the chat failed part way (0.4.2 did that for closed jobs). Reused instead of making
+	 * another.
+	 */
+	private function leftOver(Job $job, string $uid): ?object {
+		$name = self::roomName($job);
+		try {
+			foreach (Server::get(self::MANAGER)->getRoomsForUser($uid) as $room) {
+				if ($room->getName() !== $name || $room->getType() !== self::TYPE_GROUP
+					|| $this->jobs->findOneWhere(['talk_token' => $room->getToken()]) !== null) {
+					continue;
+				}
+				$p = Server::get(self::PARTICIPANT_SERVICE)->getParticipant($room, $uid, false);
+				if ($p->getAttendee()->getParticipantType() === self::OWNER) {
+					return $room;
+				}
+			}
+		} catch (\Throwable) {
+		}
+		return null;
+	}
+
+	private function refreshRoom(Job $job, object $room, bool $lock = true): void {
 		$svc = Server::get(self::ROOM_SERVICE);
 		$name = self::roomName($job);
 		if ($room->getName() !== $name) {
@@ -246,7 +277,7 @@ class TalkService {
 				'Photos, drawings and scope go in the shared “' . JobFolders::crewName($job) . '” folder.',
 			])));
 		$svc->setDescription($room, mb_substr($desc, 0, 2000));
-		$svc->setReadOnly($room, $closed ? self::READ_ONLY : self::READ_WRITE);
+		$svc->setReadOnly($room, $closed && $lock ? self::READ_ONLY : self::READ_WRITE);
 	}
 
 	private function shareIntoRoom(Folder $folder, string $token, string $uid): void {
