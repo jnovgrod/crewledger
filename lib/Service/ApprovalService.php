@@ -207,22 +207,27 @@ class ApprovalService {
 	}
 
 	/**
-	 * Pay totals. Overtime is hours worked over 40 in a Monday–Sunday week; vacation and holiday don't count toward it.
+	 * Pay totals. Overtime is hours worked over 40 in a Monday–Sunday week; PTO, holiday and unpaid time off don't count
+	 * toward it. Total is paid hours; unpaid time off is kept apart (0.4.6).
 	 *
 	 * @param list<Entry> $entries one person's entries
 	 * @param array<int, Job> $jobs
-	 * @return array{regular: float, overtime: float, vacation: float, holiday: float, total: float, byState: array<string, array{shop: float, site: float}>}
+	 * @return array{regular: float, overtime: float, vacation: float, holiday: float, total: float, unpaid: float, byState: array<string, array{shop: float, site: float}>}
 	 */
 	public static function payFor(array $entries, array $jobs): array {
 		$weeks = [];
-		$vac = $hol = 0.0;
+		$vac = $hol = $unpaid = 0.0;
 		$byState = [];
 		foreach ($entries as $e) {
 			$job = $jobs[$e->getJobId()] ?? null;
 			$h = (float)$e->getHours();
-			if ($job !== null && $job->getKind() === 'timeoff') {
-				if ($job->getNumber() === 'HOL') {
+			$bucket = PtoService::bucket($job);
+			if ($bucket !== null) {
+				// PTO (VAC) and holiday are paid; unpaid time off (UNP) is listed but not paid.
+				if ($bucket === 'holiday') {
 					$hol += $h;
+				} elseif ($bucket === 'unpaid') {
+					$unpaid += $h;
 				} else {
 					$vac += $h;
 				}
@@ -240,7 +245,7 @@ class ApprovalService {
 			$ot += max(0, $hours - self::OT_WEEK);
 		}
 		ksort($byState);
-		return ['regular' => $reg, 'overtime' => $ot, 'vacation' => $vac, 'holiday' => $hol, 'total' => $reg + $ot + $vac + $hol, 'byState' => $byState];
+		return ['regular' => $reg, 'overtime' => $ot, 'vacation' => $vac, 'holiday' => $hol, 'total' => $reg + $ot + $vac + $hol, 'unpaid' => $unpaid, 'byState' => $byState];
 	}
 
 	private function editable(Entry $e): ?string {
@@ -455,17 +460,17 @@ class ApprovalService {
 	public function sheet(Company $c, array $review): OdsWriter {
 		$b = fn ($v) => ['v' => $v, 'b' => true];
 		$title = "{$c->getName()} payroll · {$review['start']} to {$review['end']}";
-		$pay = [[$b($title)], [], array_map($b, ['Name', 'Pay type', 'Regular', 'Overtime', 'Vacation', 'Holiday', 'Total'])];
+		$pay = [[$b($title)], [], array_map($b, ['Name', 'Pay type', 'Regular', 'Overtime', 'PTO', 'Holiday', 'Total', 'Unpaid time off'])];
 		$state = [[$b($title)], [], array_map($b, ['Name', 'State', 'Shop hours', 'Site hours', 'Total'])];
 		$detail = [array_map($b, ['Name', 'Date', 'Job', 'Customer', 'Hours', 'Where', 'Town', 'State', 'Work done', 'Approved by'])];
-		$sum = ['regular' => 0.0, 'overtime' => 0.0, 'vacation' => 0.0, 'holiday' => 0.0, 'total' => 0.0];
+		$sum = ['regular' => 0.0, 'overtime' => 0.0, 'vacation' => 0.0, 'holiday' => 0.0, 'total' => 0.0, 'unpaid' => 0.0];
 		foreach ($review['people'] as $row) {
 			$p = $row['person'];
 			if ($row['entries'] === [] || !$p['onPayroll']) {
 				continue;
 			}
 			$t = $row['totals'];
-			$pay[] = [$p['displayName'], $p['payType'] ? ucfirst($p['payType']) : '', $t['regular'], $t['overtime'], $t['vacation'], $t['holiday'], $t['total']];
+			$pay[] = [$p['displayName'], $p['payType'] ? ucfirst($p['payType']) : '', $t['regular'], $t['overtime'], $t['vacation'], $t['holiday'], $t['total'], $t['unpaid'] ?: ''];
 			foreach ($sum as $k => $v) {
 				$sum[$k] += $t[$k];
 			}
@@ -477,13 +482,14 @@ class ApprovalService {
 					$e['location'], $e['locPlace'], $e['locState'], $e['note'], $e['reviewedBy']];
 			}
 		}
-		$pay[] = [$b('Total'), '', $b($sum['regular']), $b($sum['overtime']), $b($sum['vacation']), $b($sum['holiday']), $b($sum['total'])];
+		$pay[] = [$b('Total'), '', $b($sum['regular']), $b($sum['overtime']), $b($sum['vacation']), $b($sum['holiday']), $b($sum['total']), $sum['unpaid'] ? $b($sum['unpaid']) : ''];
 		$pay[] = [];
-		$pay[] = ['Overtime is hours worked over 40 in a Monday–Sunday week. Vacation and holiday hours are not counted toward overtime.'];
+		$pay[] = ['Overtime is hours worked over 40 in a Monday–Sunday week. PTO (vacation or sick), holiday and unpaid time off are not counted toward overtime.'];
+		$pay[] = ['Total is paid hours. Unpaid time off is listed for the record and not included in Total.'];
 		$state[] = [];
-		$state[] = ['Hours worked by the state where the work was done (vacation and holiday not included), for workers’ comp and withholding.'];
+		$state[] = ['Hours worked by the state where the work was done (PTO, holiday and unpaid time off not included), for workers’ comp and withholding.'];
 		$w = new OdsWriter();
-		$w->addSheet('Payroll', $pay, ['5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm']);
+		$w->addSheet('Payroll', $pay, ['5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '3.5cm']);
 		$w->addSheet('By state', $state, ['5cm', '2cm', '3cm', '3cm', '3cm']);
 		$w->addSheet('Detail', $detail, ['4.5cm', '2.5cm', '2.5cm', '4.5cm', '2cm', '2cm', '3cm', '1.5cm', '9cm', '2.5cm']);
 		return $w;

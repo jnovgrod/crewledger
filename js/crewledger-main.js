@@ -18,6 +18,7 @@
 		fq: { data: null, draft: null, errors: [], saving: false, flash: '' },
 		rc: { data: null, draft: null, files: [], errors: [], saving: false, flash: '', jobQuery: '' },
 		to: { data: null, draft: null, errors: [], saving: false, flash: '' },
+		pto: null,
 		tried: false, errors: [], editingId: null, picker: false, query: '', sections: null, closedPrompt: null, saving: false, flash: '',
 	}
 
@@ -77,11 +78,14 @@
 			render()
 			return
 		}
-		Object.assign(state, { job: null, where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' }, hours: null, hoursText: '', note: '', tag: null, tried: false, editingId: null, flash: 'Saved' })
+		// PTO hours come back with how many are left this year (0.4.6).
+		const notes = (r.data && r.data.notes) || []
+		Object.assign(state, { job: null, where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' }, hours: null, hoursText: '', note: '', tag: null, tried: false, editingId: null, flash: ['Saved.'].concat(notes).join(' ') })
+		if (notes.length) state.pto = null
 		await loadDay()
 		await refreshMe()
 		render()
-		setTimeout(() => { state.flash = ''; render() }, 1800)
+		setTimeout(() => { state.flash = ''; render() }, notes.length ? 8000 : 1800)
 	}
 
 	function startEdit(e) {
@@ -150,8 +154,38 @@
 		if (timeoff) {
 			state.note = job.description || job.number
 			if (job.number === 'HOL') { state.hours = 8; state.hoursText = '' }
+			if (job.number === 'VAC') loadPto().then(render)
 		}
 		render()
+	}
+
+	// --- PTO (0.4.6): one balance for vacation and sick, per calendar year ------------
+	async function loadPto() {
+		const r = await api('GET', '/pto')
+		state.pto = r.ok ? r.data : null
+	}
+	const fmtHrs = (n) => (Math.round(Number(n) * 100) / 100).toString() + ' h'
+	const ptoYear = (iso) => (state.pto ? state.pto.years.find((y) => String(y.year) === String(iso).slice(0, 4)) : null)
+	function ptoLine(y) {
+		if (!y) return null
+		if (!y.hasLines) return `No PTO hours entered for ${y.year} yet (the office adds them). Used so far: ${fmtHrs(y.used)}.`
+		return y.over
+			? `PTO ${y.year}: ${fmtHrs(y.given)}, used ${fmtHrs(y.used)}: ${fmtHrs(-y.left)} over.`
+			: `PTO ${y.year}: ${fmtHrs(y.left)} left of ${fmtHrs(y.given)}.`
+	}
+	function viewPto() {
+		if (!state.pto) return [h('p', { class: 'cl-muted' }, 'Loading PTO…')]
+		return state.pto.years.map((y) => h('div', { class: 'cl-pto' },
+			h('div', { class: 'cl-sec' }, `PTO ${y.year} (vacation or sick)`),
+			y.hasLines
+				? h('div', { class: 'cl-pto-nums' },
+					[['Given', y.given], ['Used', y.used], [y.over ? 'Over by' : 'Left', Math.abs(y.left)]].map(([l, v]) =>
+						h('div', { class: 'cl-pto-num' + (l === 'Over by' ? ' over' : '') }, h('strong', {}, fmtHrs(v)), h('span', { class: 'cl-muted' }, l))))
+				: h('p', { class: 'cl-muted' }, `No PTO hours entered for ${y.year} yet; the office adds them.` + (y.used ? ` Used so far: ${fmtHrs(y.used)}.` : '')),
+			y.hasLines && y.lines.length > 1 ? h('div', { class: 'cl-muted' }, y.lines.map((l) => `${l.kindLabel} ${fmtHrs(l.hours)}`).join(' · ')) : null,
+			y.used > y.usedApproved ? h('div', { class: 'cl-muted' }, `${fmtHrs(y.used - y.usedApproved)} of it not approved yet.`) : null,
+			y.unpaid ? h('div', { class: 'cl-muted' }, `Unpaid time off (UNP): ${fmtHrs(y.unpaid)}.`) : null))
+			.concat([h('p', { class: 'cl-muted' }, 'Log PTO hours on VAC in your timesheet; time off without pay on UNP.')])
 	}
 
 
@@ -319,7 +353,9 @@
 			dateBar(loadCrew),
 			c.warnings.length ? h('div', { class: 'cl-note warn', role: 'status', style: 'margin-bottom:10px' },
 				h('strong', {}, 'Check: '), c.warnings.map((w) => h('div', {}, w))) : null,
-			state.flash && h('p', { class: 'cl-muted', style: 'text-align:center' }, state.flash),
+			state.flash && (state.flash.startsWith('Saved. ')
+				? h('div', { class: 'cl-note info', role: 'status', style: 'margin-top:8px' }, state.flash)
+				: h('p', { class: 'cl-muted', style: 'text-align:center' }, state.flash)),
 			h('div', { class: 'cl-list' }, c.sheets.length === 0
 				? h('span', { class: 'cl-muted' }, 'No crew sheets for this day yet.')
 				: c.sheets.map((sh) => {
@@ -507,7 +543,9 @@
 				jobMissing && h('span', { class: 'cl-warn' }, 'Pick a job to save.'),
 				job && job.talkToken ? h('a', { class: 'cl-link', href: OC.generateUrl('/call/' + job.talkToken) }, 'Open job chat') : null,
 				job && job.status === 'closed' && h('div', { class: 'cl-note warn' }, `Closed job: your hours wait until the office reopens ${job.number}.`),
-				job && job.kind === 'quote' && h('div', { class: 'cl-note info' }, 'Quoting time. It counts as quoting overhead unless this quote is won, then moves to the job.')),
+				job && job.kind === 'quote' && h('div', { class: 'cl-note info' }, 'Quoting time. It counts as quoting overhead unless this quote is won, then moves to the job.'),
+				job && job.kind === 'timeoff' && job.number === 'VAC' && ptoYear(state.date) ? h('div', { class: 'cl-note info' }, ptoLine(ptoYear(state.date))) : null,
+				job && job.kind === 'timeoff' && job.number === 'UNP' ? h('div', { class: 'cl-note info' }, 'Time off without pay: kept on record, not paid and not taken from your PTO.') : null),
 			job ? whereField(state.where, job, false, 'Where', state.tried) : null,
 			h('div', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'Hours'),
@@ -534,7 +572,9 @@
 			state.errors.length > 0 && h('div', { class: 'cl-note err', role: 'alert' }, state.errors.join(' ')),
 			h('button', { class: 'cl-save', disabled: state.saving, onclick: save }, state.saving ? 'Saving…' : (state.editingId ? 'Save changes' : 'Save entry')),
 			state.editingId ? h('button', { class: 'cl-chip', style: 'width:100%;margin-top:8px', onclick: cancelEdit }, 'Cancel changes') : null,
-			state.flash && h('p', { class: 'cl-muted', style: 'text-align:center' }, state.flash),
+			state.flash && (state.flash.startsWith('Saved. ')
+				? h('div', { class: 'cl-note info', role: 'status', style: 'margin-top:8px' }, state.flash)
+				: h('p', { class: 'cl-muted', style: 'text-align:center' }, state.flash)),
 			] : [h('div', { class: 'cl-note info', style: 'margin-bottom:10px' }, 'Your time is entered by your foreman on the crew sheet. It shows here once it’s in.')]),
 			h('div', { class: 'cl-head', style: 'margin-top:18px' },
 				h('span', { class: 'cl-label' }, `Logged · ${total.toFixed(1)} h`)),
@@ -885,6 +925,7 @@
 		const today = localToday()
 		return [
 			T.flash ? h('div', { class: 'cl-note info', role: 'status' }, T.flash) : null,
+			...viewPto(),
 			!T.data.chatSet ? h('div', { class: 'cl-note warn' }, 'The office hasn’t picked the time-off chat yet, so requests are saved but not posted.') : null,
 			h('button', { class: 'cl-save', onclick: () => { T.flash = ''; T.errors = []; T.draft = { from: today, to: today, reason: '' }; render() } }, '+ Request time off'),
 			h('div', { class: 'cl-sec' }, 'Who’s off'),
@@ -935,7 +976,7 @@
 				else if (k === 'crew') await loadCrew()
 				else if (k === 'quotes') await loadQuotes()
 				else if (k === 'receipts') await loadReceipts()
-				else if (k === 'timeoff') await loadTimeOff()
+				else if (k === 'timeoff') { await loadTimeOff(); await loadPto() }
 				else await loadDay()
 				render()
 			}

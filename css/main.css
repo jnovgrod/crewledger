@@ -56,3 +56,9 @@
 .cl-root button.cl-chip[aria-pressed=true]{background:var(--color-primary-element);color:var(--color-primary-element-text)}
 .cl-root textarea.cl-input{height:auto}
 .cl-root label.cl-pick{width:100%;min-height:56px;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid var(--color-border)}
+/* PTO (0.4.6) */
+.cl-pto{margin-bottom:6px}
+.cl-pto-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:4px 0 6px}
+.cl-pto-num{border:1px solid var(--color-border);border-radius:var(--border-radius-large);padding:8px 10px;display:flex;flex-direction:column;align-items:flex-start}
+.cl-pto-num strong{font-size:18px}
+.cl-pto-num.over{border-color:var(--color-warning);background:var(--color-warning-hover,#fff3cd)}

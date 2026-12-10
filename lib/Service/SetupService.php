@@ -117,6 +117,18 @@ class SetupService {
 			$this->people->findWhere([], 'last_name'));
 	}
 
+	public function person(int $id): ?Person {
+		/** @var ?Person $p */
+		$p = $this->people->getById($id);
+		return $p;
+	}
+
+	public function personForUid(string $uid): ?Person {
+		/** @var ?Person $p */
+		$p = $this->people->findOneWhere(['uid' => $uid, 'active' => true]);
+		return $p;
+	}
+
 	/** @return array<string, list<array<string, mixed>>> */
 	public function all(): array {
 		$ser = fn (array $l) => array_map(fn (Entity $e) => $e->jsonSerialize(), $l);

@@ -19,7 +19,8 @@ use OCP\IDBConnection;
  */
 class PeopleMerge {
 	/** Tables and columns that point at a person. */
-	private const REFS = [['cl_entries', 'person_id'], ['cl_crew_days', 'foreman_id'], ['cl_jobs', 'estimator_id'], ['cl_jobs', 'started_by']];
+	private const REFS = [['cl_entries', 'person_id'], ['cl_crew_days', 'foreman_id'], ['cl_jobs', 'estimator_id'], ['cl_jobs', 'started_by'],
+		['cl_receipts', 'person_id'], ['cl_timeoff', 'person_id'], ['cl_pto', 'person_id'], ['cl_pay_rates', 'person_id']];
 
 	/** Fields copied to the kept person only where theirs is empty. */
 	private const FILL = ['uid', 'email', 'firstName', 'lastName', 'displayName', 'tag', 'companyId', 'role', 'payType', 'entryMode', 'multiCompanyFrom'];

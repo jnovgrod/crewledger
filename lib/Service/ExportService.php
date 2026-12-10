@@ -32,11 +32,12 @@ class ExportService {
 		private IDBConnection $db,
 		private IAppManager $apps,
 		private ITimeFactory $time,
+		private PayRateService $rates,
 	) {
 	}
 
 	/** @return array<string, mixed> */
-	public function all(): array {
+	public function all(bool $withRates = false): array {
 		$codes = [];
 		$companies = [];
 		foreach ($this->companies->findWhere([], 'code') as $c) {
@@ -72,6 +73,13 @@ class ExportService {
 		$r = $qb->select('*')->from('cl_counters')->orderBy('id')->executeQuery();
 		$counters = $r->fetchAll();
 		$r->closeCursor();
+		$table = function (string $name): array {
+			$qb = $this->db->getQueryBuilder();
+			$r = $qb->select('*')->from($name)->orderBy('id')->executeQuery();
+			$rows = $r->fetchAll();
+			$r->closeCursor();
+			return $rows;
+		};
 		return [
 			'_about' => 'CrewLedger data export (backup). Companies, people, jobs and quotes can be loaded back as a setup file; the rest is for safekeeping.',
 			'exportedAt' => gmdate('c', $this->time->getTime()),
@@ -84,6 +92,11 @@ class ExportService {
 			'crewSheetLines' => array_map(fn ($d) => $d->jsonSerialize(), $this->crewDays->findWhere([], 'id')),
 			'payPeriods' => array_map(fn ($p) => $p->jsonSerialize(), $this->periods->findWhere([], 'id')),
 			'counters' => $counters,
-		];
+			'receipts' => $table('cl_receipts'),
+			'timeOffRequests' => $table('cl_timeoff'),
+			'ptoHours' => $table('cl_pto'),
+		] + ($withRates
+			? ['payRates' => $this->rates->export()]
+			: ['payRates' => '(left out: only people ticked “Sees pay rates” get pay rates in their download)']);
 	}
 }

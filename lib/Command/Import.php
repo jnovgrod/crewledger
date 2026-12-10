@@ -19,6 +19,7 @@ class Import extends Command {
 	public function __construct(
 		private SetupService $setup,
 		private SetupCounters $counters,
+		private \OCA\CrewLedger\Service\PtoService $pto,
 	) {
 		parent::__construct();
 	}
@@ -39,6 +40,9 @@ class Import extends Command {
 		}
 		$r = $this->setup->import($data, 'occ', (bool)$input->getOption('overwrite'));
 		$r['notes'] = array_merge($r['notes'], $this->counters->apply($data));
+		if ($this->pto->ensureUnpaidCodes() > 0) {
+			$r['notes'][] = 'Added the unpaid time-off code UNP next to VAC.';
+		}
 		$output->writeln("{$r['companies']} companies, {$r['people']} people, {$r['jobs']} jobs, {$r['quotes']} quotes");
 		foreach ($r['notes'] as $n) {
 			$output->writeln('  note: ' . $n);

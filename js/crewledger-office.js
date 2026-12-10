@@ -22,6 +22,8 @@
 		qfilter: { company: '', status: 'open', q: '' },
 		rf: { company: '', month: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 7), status: 'all', how: '', q: '' }, rrows: null, rfiles: [], notes: [], counterEdit: null, counterValue: '',
 		steps: null,
+		ptoTab: { year: new Date().getFullYear(), company: '', data: null, err: '', sel: null, add: null },
+		ratesTab: { data: null, err: '', sel: null, draft: null, grant: '' },
 	}
 	const isOffice = () => state.data && state.data.role !== 'followup'
 	const today = () => {
@@ -378,7 +380,7 @@
 				h('h3', {}, p.displayName),
 				h('span', { class: 'clo-hint' }, p.payType === 'salary' ? 'Salary' : ''),
 				h('div', { class: 'clo-totals' },
-					[['Regular', t.regular], ['OT', t.overtime], ['VAC', t.vacation], ['HOL', t.holiday], ['Total', t.total]].map(([l, v]) =>
+					[['Regular', t.regular], ['OT', t.overtime], ['PTO', t.vacation], ['HOL', t.holiday], ['Total', t.total]].concat(t.unpaid ? [['Unpaid off', t.unpaid]] : []).map(([l, v]) =>
 						h('span', { class: l === 'OT' && v > 0 ? 'ot' : '' }, h('small', {}, l), ' ', h('strong', {}, fmtH(v)))))),
 			row.flags.map((f) => h('div', { class: 'clo-flag' }, f)),
 			row.entries.length ? h('table', { class: 'clo-table clo-entries' },
@@ -712,9 +714,241 @@
 			}, 'Merge into that person')))
 	}
 
+	// --- PTO (0.4.6): hours given per person and year; used = VAC hours ------------------
+	const P = () => state.ptoTab
+	const yearNow = () => new Date().getFullYear()
+	const hrs = (n) => (n === null || n === undefined ? '' : fmtH(n))
+
+	async function ptoLoad() {
+		const r = await api('GET', '/office-pto?year=' + P().year)
+		P().data = r.ok ? r.data : null
+		P().err = r.ok ? '' : ((r.data && r.data.message) || 'Couldn’t load PTO.')
+		render()
+	}
+
+	async function ptoOpen(row) {
+		state.editing = 'pto'
+		state.errors = []
+		state.notes = []
+		P().sel = { personId: row.personId, displayName: row.displayName, lastYearLeft: row.lastYearLeft, balance: null }
+		P().add = { kind: row.hasLines ? 'adjust' : 'allowance', hours: '', note: '' }
+		render()
+		const r = await api('GET', `/office-pto-person?personId=${row.personId}&year=${P().year}`)
+		if (r.ok) P().sel.balance = r.data
+		render()
+	}
+
+	function viewPto() {
+		const T = P()
+		if (!T.data && !T.err) { ptoLoad(); return [h('p', {}, 'Loading…')] }
+		if (T.err) return [h('div', { class: 'clo-err' }, T.err)]
+		const rows = T.data.rows.filter((r) => !T.company || String(r.companyId) === T.company)
+		const y = yearNow()
+		return [
+			h('div', { class: 'clo-toolbar' },
+				h('select', { 'aria-label': 'Year', onchange: (e) => { T.year = Number(e.target.value); T.data = null; state.editing = null; render() } },
+					[y - 1, y, y + 1].map((v) => h('option', { value: String(v), selected: T.year === v }, String(v)))),
+				h('select', { 'aria-label': 'Company', onchange: (e) => { T.company = e.target.value; render() } },
+					h('option', { value: '' }, 'All companies'),
+					state.data.companies.map((c) => h('option', { value: String(c.id), selected: T.company === String(c.id) }, c.code))),
+				h('span', { class: 'clo-count' }, `${rows.length} people`)),
+			h('p', { class: 'clo-hint' }, `PTO covers vacation and sick time. Enter each person’s hours for ${T.year} (usable from Jan 1); carryover only when they ask. Used = their VAC hours in ${T.year}, approved or not. Going over is allowed: the person is told what they have left. Unpaid time off (UNP) isn’t paid and isn’t taken from PTO.`),
+			table([
+				['Name', (r) => h('strong', {}, r.displayName)],
+				['Company', (r) => companyName(r.companyId)],
+				['Hours for the year', (r) => (r.hasLines ? hrs(r.allowance) : h('span', { class: 'clo-warn' }, 'not entered'))],
+				['Carried over', (r) => (r.carryover ? hrs(r.carryover) : '')],
+				['Adjusted', (r) => (r.adjust ? hrs(r.adjust) : '')],
+				['Used', (r) => [hrs(r.used), r.used > r.usedApproved ? h('div', { class: 'clo-hint' }, r.usedApproved ? `${hrs(r.used - r.usedApproved)} not approved yet` : 'not approved yet') : null]],
+				['Left', (r) => (r.hasLines ? (r.over ? h('span', { class: 'clo-warn' }, hrs(r.left)) : hrs(r.left)) : '')],
+				['Unpaid off', (r) => (r.unpaid ? hrs(r.unpaid) : '')],
+				['Time off asked for', (r) => r.ahead.join(', ')],
+			], rows.map((r) => ({ ...r, id: r.personId })), ptoOpen, state.editing === 'pto' && T.sel ? T.sel.personId : null),
+		]
+	}
+
+	function ptoPanel() {
+		const T = P()
+		const S = T.sel
+		const b = S.balance
+		const A = T.add
+		const addLine = async (kind, hours, note) => {
+			state.saving = true; state.errors = []; render()
+			const r = await api('POST', '/office-pto-line', { personId: S.personId, year: T.year, kind, hours: String(hours), note })
+			state.saving = false
+			if (!r.ok) { state.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
+			S.balance = r.data.balance
+			T.add = { kind: 'adjust', hours: '', note: '' }
+			state.flash = 'Added'
+			setTimeout(() => { state.flash = ''; render() }, 2000)
+			await ptoLoad()
+		}
+		return h('aside', { class: 'clo-panel', 'aria-label': 'PTO for ' + S.displayName },
+			h('h3', {}, `PTO ${T.year} · ${S.displayName}`),
+			!b ? h('p', {}, 'Loading…') : [
+				h('div', { class: 'clo-totals', style: 'margin-bottom:8px' },
+					[['Given', b.given], ['Used', b.used], [b.over ? 'Over by' : 'Left', Math.abs(b.left)], ['Unpaid off', b.unpaid]].map(([l, v]) =>
+						h('span', { class: l === 'Over by' ? 'ot' : '' }, h('small', {}, l), ' ', h('strong', {}, fmtH(v))))),
+				b.lines.length === 0 ? h('p', { class: 'clo-hint' }, 'No hours entered for this year yet.') : null,
+				b.lines.length ? h('table', { class: 'clo-table clo-entries' },
+					h('thead', {}, h('tr', {}, ['What', 'Hours', ''].map((c) => h('th', {}, c)))),
+					h('tbody', {}, b.lines.map((l) => h('tr', {},
+						h('td', {}, l.kindLabel, l.note ? h('div', {}, l.note) : null,
+							h('div', { class: 'clo-hint' }, (l.createdBy || '') + (l.createdAt ? ' · ' + new Date(l.createdAt * 1000).toLocaleDateString() : ''))),
+						h('td', {}, fmtH(l.hours)),
+						h('td', {}, h('button', {
+							'aria-label': 'Take this line back',
+							onclick: async () => {
+								if (!confirm(`Take back “${l.kindLabel} ${fmtH(l.hours)} h”? It’s kept in the log.`)) return
+								const r = await api('POST', '/office-pto-remove', { id: l.id })
+								if (r.ok) { S.balance = r.data.balance; await ptoLoad() } else { state.errors = (r.data && r.data.errors) || ['That didn’t work.']; render() }
+							},
+						}, '✕')))))) : null,
+				S.lastYearLeft > 0 && !b.lines.some((l) => l.kind === 'carryover') ? h('div', { class: 'clo-note' },
+					`${fmtH(S.lastYearLeft)} h were left from ${T.year - 1}. Carry them over only if ${S.displayName} asked. `,
+					h('button', { disabled: state.saving, onclick: () => addLine('carryover', S.lastYearLeft, `Left from ${T.year - 1}, asked by the person`) }, `Carry over ${fmtH(S.lastYearLeft)} h`)) : null,
+				h('h4', {}, 'Add hours'),
+				h('div', { class: 'clo-field' }, h('label', { for: 'clo-pto-kind' }, 'What'),
+					h('select', { id: 'clo-pto-kind', onchange: (e) => { A.kind = e.target.value; render() } },
+						[['allowance', `Hours for ${T.year}`], ['carryover', `Carried over from ${T.year - 1}`], ['adjust', 'Adjustment (may be negative)']].map(([v, l]) => h('option', { value: v, selected: A.kind === v }, l)))),
+				h('div', { class: 'clo-field' }, h('label', { for: 'clo-pto-hours' }, 'Hours'),
+					h('input', { id: 'clo-pto-hours', inputmode: 'decimal', value: A.hours, oninput: (e) => { A.hours = e.target.value } }),
+					h('span', { class: 'clo-hint' }, 'e.g. 80 for two 40-hour weeks. Quarter hours.')),
+				h('div', { class: 'clo-field' }, h('label', { for: 'clo-pto-note' }, 'Note'),
+					h('input', { id: 'clo-pto-note', value: A.note, oninput: (e) => { A.note = e.target.value } })),
+			],
+			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
+			h('div', { class: 'clo-actions' },
+				h('button', { class: 'primary', disabled: state.saving || !b, onclick: () => addLine(A.kind, A.hours, A.note) }, state.saving ? 'Saving…' : 'Add'),
+				h('button', { onclick: () => { state.editing = null; render() } }, 'Close')))
+	}
+
+	// --- Pay rates (0.4.6): only people ticked "Sees pay rates" ---------------------------
+	const R = () => state.ratesTab
+	const usd = (v, d = 2) => (v === null || v === undefined ? '' : '$' + Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }))
+	const rateText = (x) => (x ? (x.payType === 'salary' ? usd(x.amount, 0) + ' / year' : usd(x.amount) + ' / h') : '')
+
+	async function ratesLoad() {
+		const r = await api('GET', '/office-rates')
+		R().data = r.ok ? r.data : null
+		R().err = r.ok ? '' : ((r.data && r.data.message) || 'Couldn’t load pay rates.')
+		render()
+	}
+
+	async function ratesAccess(personId, on) {
+		const r = await api('POST', '/office-rates-access', { personId, on })
+		if (!r.ok) { R().err = ((r.data && r.data.errors) || ['That didn’t work.']).join(' '); render(); return }
+		R().err = ''
+		state.data.seesRates = state.data.seesRates || (on && R().data && R().data.myPersonId === personId)
+		await ratesLoad()
+	}
+
+	function rateOpen(row) {
+		state.editing = 'rate'
+		state.errors = []
+		R().sel = row
+		const cur = row.current
+		R().draft = { personId: row.personId, effectiveFrom: today(), payType: (cur && cur.payType) || row.payType || 'hourly', amount: '', benefitPerHour: cur && cur.benefitPerHour !== null ? String(cur.benefitPerHour) : '', note: '' }
+		render()
+	}
+
+	function viewRates() {
+		const T = R()
+		if (!T.data && !T.err) { ratesLoad(); return [h('p', {}, 'Loading…')] }
+		if (T.err && !T.data) return [h('div', { class: 'clo-err' }, T.err)]
+		const d = T.data
+		if (!d.sees) {
+			return [h('div', { class: 'clo-note' },
+				d.canStart
+					? ['Nobody sees pay rates yet. Pay rates are seen only by people ticked “Sees pay rates”; being an approver or a Nextcloud admin isn’t enough. ',
+						h('button', { class: 'primary', onclick: () => ratesAccess(d.myPersonId, true) }, 'Turn pay rates on for me')]
+					: 'Only people ticked “Sees pay rates” can see pay rates. Ask someone who does.'),
+			T.err ? h('div', { class: 'clo-err' }, T.err) : null]
+		}
+		const others = state.data.people.filter((p) => p.active && p.uid && !d.seers.some((x) => x.id === p.id))
+		return [
+			h('p', { class: 'clo-hint' }, `Rates start on a date and stay until the next one. Cost per hour = pay + benefit value per hour; a salary is spread over ${d.yearHours} hours (52 × 40). Payroll sheets don’t show rates.`),
+			table([
+				['Name', (r) => h('strong', {}, r.displayName)],
+				['Company', (r) => companyName(r.companyId)],
+				['Pay', (r) => (r.current ? rateText(r.current) : h('span', { class: 'clo-warn' }, 'not entered'))],
+				['Benefits / h', (r) => (r.current && r.current.benefitPerHour !== null ? usd(r.current.benefitPerHour) : '')],
+				['Cost / h', (r) => (r.current ? usd(r.current.costPerHour) : '')],
+				['Since', (r) => (r.current ? fmtDay(r.current.effectiveFrom) : '')],
+				['Next change', (r) => (r.next ? `${rateText(r.next)} from ${fmtDay(r.next.effectiveFrom)}` : '')],
+			], d.people.map((r) => ({ ...r, id: r.personId })), rateOpen, state.editing === 'rate' && T.sel ? T.sel.personId : null),
+			h('h3', { style: 'margin-top:24px' }, 'Who sees pay rates'),
+			h('ul', {}, d.seers.map((p) => h('li', {}, p.displayName, p.active ? '' : ' (not active)', ' ',
+				h('button', { onclick: () => { if (confirm(`${p.displayName} won’t see pay rates any more. Go ahead?`)) ratesAccess(p.id, false) } }, 'Remove')))),
+			others.length ? h('div', { class: 'clo-toolbar' },
+				h('select', { 'aria-label': 'Give pay rates to', onchange: (e) => { T.grant = e.target.value } },
+					[h('option', { value: '' }, 'Add someone…')].concat(others.map((p) => h('option', { value: String(p.id), selected: String(T.grant || '') === String(p.id) }, p.displayName)))),
+				h('button', { onclick: () => { const p = others.find((x) => String(x.id) === String(T.grant)); if (p && confirm(`${p.displayName} will see everyone’s pay rates. Go ahead?`)) ratesAccess(p.id, true) } }, 'Let them see pay rates')) : null,
+			T.err ? h('div', { class: 'clo-err' }, T.err) : null,
+		]
+	}
+
+	function ratePanel() {
+		const T = R()
+		const row = T.sel
+		const d = T.draft
+		const inp = (k, label, hint, type = 'text') => h('div', { class: 'clo-field' }, h('label', { for: 'clo-rate-' + k }, label),
+			h('input', { id: 'clo-rate-' + k, type, inputmode: type === 'text' && k !== 'note' ? 'decimal' : null, value: d[k] ?? '', oninput: (e) => { d[k] = e.target.value } }),
+			hint ? h('span', { class: 'clo-hint' }, hint) : null)
+		return h('aside', { class: 'clo-panel', 'aria-label': 'Pay rates for ' + row.displayName },
+			h('h3', {}, 'Pay rates · ' + row.displayName),
+			row.history.length ? h('table', { class: 'clo-table clo-entries' },
+				h('thead', {}, h('tr', {}, ['From', 'Pay', ''].map((c) => h('th', {}, c)))),
+				h('tbody', {}, row.history.map((x) => h('tr', {},
+					h('td', {}, fmtDay(x.effectiveFrom)),
+					h('td', {}, rateText(x), x.benefitPerHour !== null ? h('div', { class: 'clo-hint' }, '+ ' + usd(x.benefitPerHour) + ' / h benefits') : null,
+						h('div', { class: 'clo-hint' }, 'Cost ' + usd(x.costPerHour) + ' / h'), x.note ? h('div', { class: 'clo-hint' }, x.note) : null),
+					h('td', { style: 'white-space:nowrap' },
+						h('button', { 'aria-label': 'Change this rate', title: 'Change', onclick: () => { T.draft = { id: x.id, personId: row.personId, effectiveFrom: x.effectiveFrom, payType: x.payType, amount: String(x.amount), benefitPerHour: x.benefitPerHour === null ? '' : String(x.benefitPerHour), note: x.note || '' }; render() } }, '✎'),
+						h('button', {
+							'aria-label': 'Remove this rate',
+							onclick: async () => {
+								if (!confirm(`Remove the rate from ${fmtDay(x.effectiveFrom)}? It’s kept in the log.`)) return
+								const r = await api('POST', '/office-rate-remove', { id: x.id })
+								if (!r.ok) { state.errors = (r.data && r.data.errors) || ['That didn’t work.']; render(); return }
+								await ratesLoad()
+								T.sel = T.data.people.find((p) => p.personId === row.personId) || row
+								render()
+							},
+						}, '✕')))))) : h('p', { class: 'clo-hint' }, 'No rates entered yet.'),
+			h('h4', {}, d.id ? 'Change the rate from ' + fmtDay(d.effectiveFrom) : 'New rate'),
+			inp('effectiveFrom', 'Starts', null, 'date'),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rate-type' }, 'Pay type'),
+				h('select', { id: 'clo-rate-type', onchange: (e) => { d.payType = e.target.value; render() } },
+					[['hourly', 'Hourly'], ['salary', 'Salary']].map(([v, l]) => h('option', { value: v, selected: d.payType === v }, l)))),
+			inp('amount', d.payType === 'salary' ? 'Salary per year ($)' : 'Rate per hour ($)', d.payType === 'salary' ? 'e.g. 65000' : 'e.g. 28.50'),
+			inp('benefitPerHour', 'Benefit value per hour ($)', 'Health, retirement and other benefits per hour worked; used for loaded wage and prevailing-wage fringe credit. Empty = none.'),
+			inp('note', 'Note', null),
+			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
+			h('div', { class: 'clo-actions' },
+				h('button', {
+					class: 'primary', disabled: state.saving,
+					onclick: async () => {
+						state.saving = true; state.errors = []; render()
+						const r = await api('POST', '/office-rate', { data: d })
+						state.saving = false
+						if (!r.ok) { state.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
+						await ratesLoad()
+						T.sel = T.data.people.find((p) => p.personId === row.personId) || row
+						rateOpen(T.sel)
+						state.flash = 'Saved'
+						setTimeout(() => { state.flash = ''; render() }, 2000)
+					},
+				}, state.saving ? 'Saving…' : 'Save rate'),
+				d.id ? h('button', { onclick: () => rateOpen(row) }, 'New rate instead') : null,
+				h('button', { onclick: () => { state.editing = null; render() } }, 'Close')))
+	}
+
 	function panel() {
 		if (!state.editing) return null
 		if (state.editing === 'quote' && !isOffice()) return followupPanel()
+		if (state.editing === 'pto') return ptoPanel()
+		if (state.editing === 'rate') return ratePanel()
 		const title = { receipt: 'receipt or invoice', job: state.draft.id ? 'job' : 'code or standing job', newjob: 'job', quote: 'quote', person: 'person', company: 'company' }[state.editing]
 		return h('aside', { class: 'clo-panel', 'aria-label': 'Edit ' + title },
 			h('h3', {}, state.editing === 'quote' && state.draft.id ? 'Quote ' + state.draft.number : (state.draft.id ? 'Edit ' : 'New ') + title),
@@ -1051,7 +1285,7 @@
 		const f = state.file
 		return h('div', { class: 'clo-load' },
 			h('h3', {}, 'Back up'),
-			h('p', {}, 'Download everything CrewLedger keeps (companies, people, jobs, quotes, time, crew sheets, pay periods) as one file for your own backup. Nothing is changed.'),
+			h('p', {}, 'Download everything CrewLedger keeps (companies, people, jobs, quotes, time, crew sheets, pay periods, receipts, time-off requests, PTO hours; pay rates only if you see pay rates) as one file for your own backup. Nothing is changed.'),
 			h('button', { disabled: state.exporting, onclick: downloadAll }, state.exporting ? 'Preparing…' : 'Download all data'),
 			h('h3', { style: 'margin-top:24px' }, 'Load a setup file'),
 			h('p', {}, 'Load companies, people, jobs and quotes from a setup file (.json). New rows are added and empty fields filled in; anything already in CrewLedger is kept, and what the file would have changed is listed. Nothing is deleted. Folders are only linked: nothing in Files is made, moved, renamed or deleted. Deck cards named in the file are linked and retitled (their old title is kept in the card’s description), not duplicated.'),
@@ -1109,7 +1343,7 @@
 				noCompanies && isOffice() && !['load', 'companies'].includes(state.tab)
 					? h('div', { class: 'clo-note' }, 'Start by adding your companies, or load a setup file.') : null,
 				h('div', { class: 'clo-main' + (state.editing ? ' with-panel' : '') },
-					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, people: viewPeople, companies: viewCompanies, load: viewLoad })[state.tab]()),
+					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, people: viewPeople, pto: viewPto, rates: viewRates, companies: viewCompanies, load: viewLoad })[state.tab]()),
 					panel()),
 			]
 		}
@@ -1117,13 +1351,15 @@
 		const focusKey = active && root.contains(active) ? (active.id || active.getAttribute('aria-label')) : null
 		const caret = focusKey && active.selectionStart !== undefined ? active.selectionStart : null
 		const tabs = !state.data || isOffice()
-			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['people', 'People'], ['companies', 'Companies'], ['load', 'Back up and load']]
+			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['people', 'People'], ['pto', 'PTO']]
+				.concat(state.data && (state.data.seesRates || state.data.ratesNobodyYet) ? [['rates', 'Pay rates']] : [])
+				.concat([['companies', 'Companies'], ['load', 'Back up and load']])
 			: [['quotes', 'Quotes']]
 		root.replaceChildren(...[
 			h('header', { class: 'clo-head' },
 				h('h2', {}, 'CrewLedger office'),
 				h('nav', { class: 'clo-tabs', 'aria-label': 'Office sections' }, tabs.map(([k, l]) =>
-					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; render(); if (k === 'approve') apprInit() } }, l))),
+					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; if (k === 'pto') P().data = null; if (k === 'rates') R().data = null; render(); if (k === 'approve') apprInit() } }, l))),
 				state.flash ? h('span', { class: 'clo-flash', role: 'status' }, state.flash) : null,
 				h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/') }, 'My time')),
 			body,

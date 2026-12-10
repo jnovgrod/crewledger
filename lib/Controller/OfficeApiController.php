@@ -11,6 +11,8 @@ use OCA\CrewLedger\Db\JobMapper;
 use OCA\CrewLedger\Service\DeckService;
 use OCA\CrewLedger\Service\ExportService;
 use OCA\CrewLedger\Service\PeopleMerge;
+use OCA\CrewLedger\Service\PayRateService;
+use OCA\CrewLedger\Service\PtoService;
 use OCA\CrewLedger\Service\SetupCounters;
 use OCA\CrewLedger\Service\JobNumbers;
 use OCA\CrewLedger\Service\QuoteService;
@@ -44,6 +46,8 @@ class OfficeApiController extends OCSController {
 		private PeopleMerge $merge,
 		private SetupCounters $counters,
 		private ITimeFactory $time,
+		private PtoService $pto,
+		private PayRateService $rates,
 		private ?string $userId,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -70,6 +74,8 @@ class OfficeApiController extends OCSController {
 			'deck' => $this->deck->available(),
 			'quoteNext' => $this->quoteNext(),
 			'jobNext' => $this->jobNext(),
+			'seesRates' => $this->rates->canSee($this->userId),
+			'ratesNobodyYet' => array_filter($this->rates->seers(), fn ($p) => (bool)$p->getActive()) === [],
 		]);
 	}
 
@@ -173,6 +179,9 @@ class OfficeApiController extends OCSController {
 		}
 		$r = $this->setup->import($file, (string)$this->userId, $overwrite);
 		$r['notes'] = array_merge($r['notes'] ?? [], $this->counters->apply($file));
+		if ($this->pto->ensureUnpaidCodes() > 0) {
+			$r['notes'][] = 'Added the unpaid time-off code UNP next to VAC.';
+		}
 		return new DataResponse($r);
 	}
 
@@ -198,7 +207,7 @@ class OfficeApiController extends OCSController {
 		if (!$this->setup->canManage($this->userId)) {
 			return $this->denied();
 		}
-		return new DataResponse($this->export->all());
+		return new DataResponse($this->export->all($this->rates->canSee($this->userId)));
 	}
 
 	/**

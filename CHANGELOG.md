@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.6 – 2026-12-10
+- **PTO** (vacation and sick time in one balance). The office enters each person's hours for the year on the new **PTO** tab (usable from Jan 1), plus carryover only when the person asks (the tab offers last year's hours left) and adjustments (which may take hours away). Hours used are the person's VAC hours that year. The phone's Time off section shows hours given, used and left (and next year's once entered); picking VAC shows what's left, and saving PTO hours says what's left, or how far over. Going over is allowed. A line entered by mistake can be taken back (it stays in the log)
+- **Unpaid time off**: a new code **UNP** next to VAC at every company (added on update and when a setup file is loaded). It's recorded, not paid, not taken from PTO and not counted toward overtime. Payroll sheets show it in an "Unpaid time off" column outside Total; the Vacation column is now "PTO". A VAC code still described as just "Vacation" now reads "PTO (vacation or sick)"
+- **Pay rates**: hourly rate or yearly salary from a date, plus benefit value per hour, with cost per hour (salary over 2080 hours). On the new **Pay rates** tab, seen only by people ticked "Sees pay rates", not by approvers or Nextcloud admins as such. The first person (an approver) turns it on for themselves; after that only someone who sees rates can give or take it away. Changes and removals are logged. Payroll sheets don't show rates
+- **Download all data** now also holds receipts, time-off requests and PTO hours, and pay rates for people who see them
+- Merging two people now also moves their receipts, time-off requests, PTO hours and pay rates
+
 ## 0.4.5 – 2026-12-10
 - The phone app has three sections at the bottom: **Timesheet** (Crew / My day / Week for foremen, Day / Week for everyone else), **Receipts** and **Time off** (plus Quotes for people who start quotes)
 - Phone receipts are simpler: always a receipt, bought by the person entering it, paid by company card unless they pick paid personally or company check or cash; no invoice number or due date (supplier invoices stay in the office)

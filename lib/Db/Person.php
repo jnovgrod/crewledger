@@ -8,6 +8,8 @@ use JsonSerializable;
 use OCP\AppFramework\Db\Entity;
 
 /**
+ * @method ?bool getSeesRates()
+ * @method void setSeesRates(?bool $seesRates)
  * @method ?bool getMultiCompany()
  * @method ?string getMultiCompanyFrom()
  * @method void setMultiCompanyFrom(?string $multiCompanyFrom)
@@ -65,6 +67,8 @@ class Person extends Entity implements JsonSerializable {
 	protected $multiCompany = null;
 	protected $startQuotes = null;
 	protected $multiCompanyFrom = null;
+	/** Sees pay rates (0.4.6). Never set by the setup file or the person form: only through PayRateService::setAccess. */
+	protected $seesRates = null;
 
 	public function __construct() {
 		$this->addType('uid', 'string');
@@ -86,6 +90,7 @@ class Person extends Entity implements JsonSerializable {
 		$this->addType('multiCompanyFrom', 'string');
 		$this->addType('startQuotes', 'boolean');
 		$this->addType('multiCompany', 'boolean');
+		$this->addType('seesRates', 'boolean');
 	}
 
 	public function jsonSerialize(): array {
@@ -110,6 +115,7 @@ class Person extends Entity implements JsonSerializable {
 			'multiCompany' => $this->multiCompany,
 			'startQuotes' => $this->startQuotes,
 			'multiCompanyFrom' => $this->multiCompanyFrom,
+			'seesRates' => (bool)$this->seesRates,
 		];
 	}
 }

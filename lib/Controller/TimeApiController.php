@@ -9,6 +9,7 @@ use OCA\CrewLedger\Service\EntryRules;
 use OCA\CrewLedger\Service\EntryService;
 use OCA\CrewLedger\Service\FieldQuoteService;
 use OCA\CrewLedger\Service\TimeOffService;
+use OCA\CrewLedger\Service\PtoService;
 use OCA\CrewLedger\Service\PickerService;
 use OCA\CrewLedger\Service\SetupService;
 use OCP\AppFramework\Http;
@@ -26,6 +27,7 @@ class TimeApiController extends OCSController {
 		private SetupService $setup,
 		private FieldQuoteService $fieldQuotes,
 		private TimeOffService $timeOff,
+		private PtoService $pto,
 		private ?string $userId,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -92,7 +94,7 @@ class TimeApiController extends OCSController {
 		if ($result['errors'] !== []) {
 			return new DataResponse(['errors' => $result['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
-		return new DataResponse($result['entry']->jsonSerialize(), Http::STATUS_CREATED);
+		return new DataResponse($result['entry']->jsonSerialize() + ['notes' => $this->pto->notesAfterSave($person, $result['entry'])], Http::STATUS_CREATED);
 	}
 
 	#[NoAdminRequired]
@@ -106,7 +108,7 @@ class TimeApiController extends OCSController {
 		if ($result['errors'] !== []) {
 			return new DataResponse(['errors' => $result['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
-		return new DataResponse($result['entry']->jsonSerialize());
+		return new DataResponse($result['entry']->jsonSerialize() + ['notes' => $this->pto->notesAfterSave($person, $result['entry'])]);
 	}
 
 	#[NoAdminRequired]
@@ -179,5 +181,16 @@ class TimeApiController extends OCSController {
 		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
 		$errors = $this->timeOff->cancel($id, $person, (string)$this->userId, $this->setup->canManage($this->userId));
 		return new DataResponse(['errors' => $errors], $errors === [] ? Http::STATUS_OK : Http::STATUS_UNPROCESSABLE_ENTITY);
+	}
+
+	/** Your PTO this year (and next, once it has hours): given, used, left; unpaid time off. */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/pto')]
+	public function pto(): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		return new DataResponse($this->pto->forPhone($person, $this->entries->today()));
 	}
 }
