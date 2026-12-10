@@ -52,6 +52,16 @@ use OCP\AppFramework\Db\Entity;
  * @method void setQuoteSubfolders(?string $quoteSubfolders)
  * @method ?string getSalesRepName()
  * @method void setSalesRepName(?string $salesRepName)
+ * @method ?string getPoAddress()
+ * @method void setPoAddress(?string $poAddress)
+ * @method ?string getPoLogo()
+ * @method void setPoLogo(?string $poLogo)
+ * @method ?string getPoTerms()
+ * @method void setPoTerms(?string $poTerms)
+ * @method ?string getPoTaxExempt()
+ * @method void setPoTaxExempt(?string $poTaxExempt)
+ * @method ?string getPurchasingFolder()
+ * @method void setPurchasingFolder(?string $purchasingFolder)
  */
 class Company extends Entity implements JsonSerializable {
 	protected $code = null;
@@ -83,8 +93,18 @@ class Company extends Entity implements JsonSerializable {
 	protected $localityCodes = null;
 
 	protected $salesRepName = null;
+	protected $poAddress = null;
+	protected $poLogo = null;
+	protected $poTerms = null;
+	protected $poTaxExempt = null;
+	protected $purchasingFolder = null;
 	public function __construct() {
 		$this->addType('salesRepName', 'string');
+		$this->addType('poAddress', 'string');
+		$this->addType('poLogo', 'string');
+		$this->addType('poTerms', 'string');
+		$this->addType('poTaxExempt', 'string');
+		$this->addType('purchasingFolder', 'string');
 		$this->addType('code', 'string');
 		$this->addType('name', 'string');
 		$this->addType('shopPlace', 'string');
@@ -145,6 +165,11 @@ class Company extends Entity implements JsonSerializable {
 			'stateCodes' => $this->stateCodes,
 			'localityCodes' => $this->localityCodes,
 			'salesRepName' => $this->salesRepName,
+			'poAddress' => $this->poAddress,
+			'poLogo' => $this->poLogo,
+			'poTerms' => $this->poTerms,
+			'poTaxExempt' => $this->poTaxExempt,
+			'purchasingFolder' => $this->purchasingFolder,
 		];
 	}
 }

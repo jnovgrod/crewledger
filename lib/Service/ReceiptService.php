@@ -12,6 +12,7 @@ use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Db\JobMapper;
 use OCA\CrewLedger\Db\Person;
 use OCA\CrewLedger\Db\PersonMapper;
+use OCA\CrewLedger\Db\PoMapper;
 use OCA\CrewLedger\Db\Receipt;
 use OCA\CrewLedger\Db\ReceiptMapper;
 use OCA\CrewLedger\Export\OdsWriter;
@@ -55,6 +56,7 @@ class ReceiptService {
 		private ITimeFactory $time,
 		private LoggerInterface $logger,
 		private TaskManager $tasks,
+		private PoMapper $pos,
 	) {
 	}
 
@@ -206,6 +208,18 @@ class ReceiptService {
 	 */
 	private function fill(Receipt $r, array $d, bool $office): array {
 		$errors = [];
+		// 0.4.7: a supplier invoice (or a card receipt for material ordered ahead) linked to its PO
+		// takes the PO's job.
+		if (array_key_exists('poId', $d)) {
+			$poId = $d['poId'] === null || $d['poId'] === '' ? null : (int)$d['poId'];
+			$po = $poId ? $this->pos->getById($poId) : null;
+			if ($poId !== null && ($po === null || $po->getStatus() === 'cancelled')) {
+				$errors[] = 'That PO isn’t open or doesn’t exist.';
+			} elseif ($po !== null) {
+				$d['jobId'] = (int)$po->getJobId();
+			}
+			$r->setPoId($po === null ? null : (int)$po->getId());
+		}
 		$job = isset($d['jobId']) ? $this->jobs->getById((int)$d['jobId']) : ($r->getJobId() ? $this->jobs->getById((int)$r->getJobId()) : null);
 		if ($job === null || in_array($job->getKind(), ['quote', 'timeoff'], true)) {
 			$errors[] = 'Pick the job or overhead code it was for.';
@@ -473,6 +487,7 @@ class ReceiptService {
 			'jobNumber' => $job?->getNumber(),
 			'jobLabel' => $job ? trim($job->getNumber() . ' ' . ($job->getKind() === 'overhead' ? $job->getDescription() : $job->getCustomer())) : null,
 			'personName' => $person?->getDisplayName(),
+			'poNumber' => $r->getPoId() ? $this->pos->getById((int)$r->getPoId())?->getNumber() : null,
 			'open' => in_array($r->getPaidHow(), ['personal', 'invoice'], true) && $r->getSettledAt() === null,
 			'ocrPending' => $r->getOcrState() === 'pending',
 		];
@@ -536,7 +551,7 @@ class ReceiptService {
 			$jid = (int)$r->getJobId();
 			$jobs[$jid] ??= $this->jobs->getById($jid);
 			$row = $this->row($r, $jobs, $people);
-			if ($q !== '' && !str_contains(mb_strtolower(implode(' ', [$row['vendor'], $row['jobLabel'], $row['invoiceNumber'], $row['note'], $row['personName'], $row['card']])), $q)) {
+			if ($q !== '' && !str_contains(mb_strtolower(implode(' ', [$row['vendor'], $row['jobLabel'], $row['invoiceNumber'], $row['note'], $row['personName'], $row['card'], $row['poNumber']])), $q)) {
 				continue;
 			}
 			$out[] = $row;
@@ -569,11 +584,11 @@ class ReceiptService {
 	/** A spreadsheet of the list (for the bookkeeper), with totals by how it was paid. */
 	public function export(array $rows, string $title): string {
 		$lines = [[['v' => 'Date', 'b' => true], ['v' => 'Job', 'b' => true], ['v' => 'Vendor', 'b' => true], ['v' => 'Type', 'b' => true],
-			['v' => 'Invoice #', 'b' => true], ['v' => 'Amount', 'b' => true], ['v' => 'Paid how', 'b' => true], ['v' => 'Card', 'b' => true],
+			['v' => 'Invoice #', 'b' => true], ['v' => 'PO', 'b' => true], ['v' => 'Amount', 'b' => true], ['v' => 'Paid how', 'b' => true], ['v' => 'Card', 'b' => true],
 			['v' => 'Due', 'b' => true], ['v' => 'Paid / paid back', 'b' => true], ['v' => 'Who', 'b' => true], ['v' => 'Note', 'b' => true], ['v' => 'File', 'b' => true]]];
 		$totals = [];
 		foreach ($rows as $x) {
-			$lines[] = [$x['docDate'], $x['jobLabel'], $x['vendor'], self::KINDS[$x['kind']] ?? $x['kind'], $x['invoiceNumber'],
+			$lines[] = [$x['docDate'], $x['jobLabel'], $x['vendor'], self::KINDS[$x['kind']] ?? $x['kind'], $x['invoiceNumber'], $x['poNumber'] ?? null,
 				$x['amount'] !== null ? (float)$x['amount'] : null, self::PAID[$x['paidHow']] ?? $x['paidHow'], $x['card'], $x['dueDate'],
 				$x['settledAt'], $x['personName'], $x['note'], implode(', ', array_column($x['files'], 'path'))];
 			$key = self::PAID[$x['paidHow']] ?? $x['paidHow'];
@@ -581,10 +596,10 @@ class ReceiptService {
 		}
 		$lines[] = [];
 		foreach ($totals as $k => $v) {
-			$lines[] = [null, null, null, null, ['v' => $k, 'b' => true], round($v, 2)];
+			$lines[] = [null, null, null, null, null, ['v' => $k, 'b' => true], round($v, 2)];
 		}
 		$w = new OdsWriter();
-		$w->addSheet(mb_substr($title, 0, 30), $lines, ['2.3cm', '5cm', '5cm', '3cm', '2.5cm', '2.5cm', '3.5cm', '3cm', '2.3cm', '2.8cm', '3.5cm', '6cm', '10cm']);
+		$w->addSheet(mb_substr($title, 0, 30), $lines, ['2.3cm', '5cm', '5cm', '3cm', '2.5cm', '2.3cm', '2.5cm', '3.5cm', '3cm', '2.3cm', '2.8cm', '3.5cm', '6cm', '10cm']);
 		return $w->toString();
 	}
 

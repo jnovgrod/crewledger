@@ -53,6 +53,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setCreatedAt(?int $createdAt)
  * @method ?int getUpdatedAt()
  * @method void setUpdatedAt(?int $updatedAt)
+ * @method ?int getPoId()
+ * @method void setPoId(?int $poId)
  */
 class Receipt extends Entity implements JsonSerializable {
 	protected $companyId = null;
@@ -75,6 +77,7 @@ class Receipt extends Entity implements JsonSerializable {
 	protected $createdBy = null;
 	protected $createdAt = null;
 	protected $updatedAt = null;
+	protected $poId = null;
 
 	public function __construct() {
 		$this->addType('companyId', 'integer');
@@ -97,6 +100,7 @@ class Receipt extends Entity implements JsonSerializable {
 		$this->addType('createdBy', 'string');
 		$this->addType('createdAt', 'integer');
 		$this->addType('updatedAt', 'integer');
+		$this->addType('poId', 'integer');
 	}
 
 	/** @return list<array{id: int, path: string, name: string}> */
@@ -126,6 +130,7 @@ class Receipt extends Entity implements JsonSerializable {
 			'createdBy' => $this->createdBy,
 			'createdAt' => $this->createdAt,
 			'updatedAt' => $this->updatedAt,
+			'poId' => $this->poId,
 			'files' => array_map(fn ($f) => ['name' => $f['name'] ?? '', 'path' => $f['path'] ?? ''], $this->fileList()),
 		];
 	}

@@ -18,6 +18,7 @@
 		fq: { data: null, draft: null, errors: [], saving: false, flash: '' },
 		rc: { data: null, draft: null, files: [], errors: [], saving: false, flash: '', jobQuery: '' },
 		to: { data: null, draft: null, errors: [], saving: false, flash: '' },
+		rv: { open: false, data: null, po: null, qty: {}, files: [], note: '', on: '', errors: [], saving: false, flash: '', query: '' },
 		pto: null,
 		tried: false, errors: [], editingId: null, picker: false, query: '', sections: null, closedPrompt: null, saving: false, flash: '',
 	}
@@ -770,8 +771,10 @@
 		if (!R.data) return [h('p', { class: 'cl-muted' }, 'Loading…')]
 		if (R.data.error) return [h('div', { class: 'cl-note warn' }, R.data.error)]
 		if (R.draft) return viewReceiptForm()
+		if (state.rv.open) return viewReceiving()
 		return [
 			R.flash ? h('div', { class: 'cl-note info', role: 'status' }, R.flash) : null,
+			R.data.pos && R.data.pos.length ? h('button', { class: 'cl-chip', style: 'margin-bottom:8px', onclick: async () => { state.rv.open = true; state.rv.po = null; state.rv.flash = ''; state.rv.data = null; render(); await loadReceiving(); render() } }, '📦 Receive material on a PO') : null,
 			h('button', {
 				class: 'cl-save',
 				onclick: () => {
@@ -785,7 +788,7 @@
 			h('div', { class: 'cl-list' }, R.data.receipts.map((x) => h('div', { class: 'cl-row' },
 				h('span', {},
 					h('div', {}, h('strong', {}, x.vendor || (R.data.kinds[x.kind] || 'Receipt')), ' ', h('span', {}, money(x.amount))),
-					h('div', { class: 'cl-muted' }, [x.docDate, x.jobLabel, R.data.paid[x.paidHow] + (x.card ? ' ' + x.card : ''), receiptStatus(x), x.ocrPending ? 'reading the picture…' : null].filter(Boolean).join(' · '))),
+					h('div', { class: 'cl-muted' }, [x.docDate, x.jobLabel, x.poNumber ? 'PO ' + x.poNumber : null, R.data.paid[x.paidHow] + (x.card ? ' ' + x.card : ''), receiptStatus(x), x.ocrPending ? 'reading the picture…' : null].filter(Boolean).join(' · '))),
 				h('span', {},
 					x.files.length ? h('a', { class: 'cl-link', href: OC.generateUrl(`/apps/crewledger/receipt/${x.id}/0`), target: '_blank', rel: 'noopener' }, 'View') : null,
 					!x.settledAt ? h('button', { class: 'cl-chip', onclick: () => { R.errors = []; R.files = []; R.draft = { ...x }; render() } }, 'Edit') : null)))),
@@ -829,6 +832,10 @@
 					h('option', { value: '' }, 'Pick one…'),
 					job && !jobs.includes(job) ? h('option', { value: String(job.id), selected: true }, job.label) : null,
 					jobs.map((j) => h('option', { value: String(j.id), selected: String(j.id) === String(d.jobId) }, (j.kind === 'overhead' ? '(overhead) ' : '') + j.label)))),
+			(D.pos || []).length ? h('label', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'For a PO? (material ordered ahead)'),
+				h('select', { class: 'cl-input', 'aria-label': 'PO', onchange: (e) => { d.poId = e.target.value; const po = D.pos.find((x) => String(x.id) === e.target.value); if (po) d.jobId = po.jobId; render() } },
+					h('option', { value: '' }, 'No'),
+					D.pos.filter((x) => !d.jobId || String(x.jobId) === String(d.jobId) || String(x.id) === String(d.poId)).map((x) => h('option', { value: String(x.id), selected: String(x.id) === String(d.poId || '') }, `${x.number} ${x.supplierName || ''}`)))) : null,
 			h('div', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'How was it paid?'),
 				// Invoices to pay are the office's; the field picks between these three.
 				chips('paidHow', Object.fromEntries(Object.entries(D.paid).filter(([k]) => k !== 'invoice' || d.paidHow === 'invoice')))),
@@ -858,7 +865,7 @@
 						if (!token) { R.saving = false; R.errors = ['A photo didn’t send. Check the connection and try again.']; render(); return }
 						uploads.push({ token, name: f.name })
 					}
-					const body = { kind: d.kind || 'receipt', paidHow: d.paidHow, jobId: Number(d.jobId), card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, note: d.note }
+					const body = { kind: d.kind || 'receipt', paidHow: d.paidHow, jobId: Number(d.jobId), card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, note: d.note, poId: d.poId ? Number(d.poId) : null }
 					const r = d.id ? await api('POST', '/receipt-update', { id: d.id, data: body }) : await api('POST', '/receipts', { data: Object.assign(body, { uploads }) })
 					R.saving = false
 					if (!r.ok) { R.flash = ''; R.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
@@ -876,6 +883,81 @@
 					if (!r.ok) { R.errors = (r.data && r.data.errors) || ['That didn’t work.']; render(); return }
 					R.draft = null; R.flash = 'Removed from the list.'; await loadReceipts(); render()
 				} }, 'Remove') : null),
+		]
+	}
+
+	// --- receiving material against a PO (06; 0.4.7): no prices on the phone -------------
+	async function loadReceiving() {
+		const r = await api('GET', '/receiving')
+		state.rv.data = r.ok ? r.data : { pos: [], error: (r.data && r.data.message) || 'Couldn’t load POs.' }
+	}
+
+	function viewReceiving() {
+		const V = state.rv
+		if (!V.data) return [h('p', { class: 'cl-muted' }, 'Loading…')]
+		if (V.data.error) return [h('div', { class: 'cl-note warn' }, V.data.error)]
+		const back = h('button', { class: 'cl-chip', onclick: () => { V.open = false; V.po = null; render() } }, '← Receipts')
+		if (!V.po) {
+			const q = (V.query || '').trim().toLowerCase()
+			const list = V.data.pos.filter((p) => !q || [p.number, p.supplierName, p.jobLabel].some((x) => x && x.toLowerCase().includes(q)))
+			return [
+				back,
+				V.flash ? h('div', { class: 'cl-note info', role: 'status' }, V.flash) : null,
+				h('input', { class: 'cl-input', placeholder: 'Search PO, supplier or job', value: V.query || '', 'aria-label': 'Search POs', oninput: (e) => { V.query = e.target.value; render() } }),
+				list.length === 0 ? h('p', { class: 'cl-muted' }, 'No open POs.') : null,
+				h('div', { class: 'cl-list' }, list.map((p) => h('button', { class: 'cl-row', style: 'text-align:left;width:100%', onclick: () => { V.po = p; V.qty = {}; V.files = []; V.note = ''; V.on = V.data.today; V.errors = []; V.flash = ''; render() } },
+					h('span', {}, h('div', {}, h('strong', {}, p.number), ' ', p.supplierName || ''),
+						h('div', { class: 'cl-muted' }, [p.jobLabel, p.allReceived ? 'all in' : p.lines.filter((l) => Number(l.left) > 0).length + ' line(s) to come'].join(' · ')))))),
+			]
+		}
+		const p = V.po
+		const picker = h('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true, style: 'display:none', id: 'cl-rv-file',
+			onchange: (e) => { for (const f of e.target.files) V.files.push({ name: f.name, file: f, url: f.type.startsWith('image/') ? URL.createObjectURL(f) : null }); e.target.value = ''; render() } })
+		const camera = h('input', { type: 'file', accept: 'image/*', capture: 'environment', style: 'display:none', id: 'cl-rv-cam',
+			onchange: (e) => { for (const f of e.target.files) V.files.push({ name: f.name, file: f, url: URL.createObjectURL(f) }); e.target.value = ''; render() } })
+		return [
+			h('button', { class: 'cl-chip', onclick: () => { V.po = null; render() } }, '← All open POs'),
+			h('h3', {}, `PO ${p.number}`),
+			h('p', { class: 'cl-muted' }, [p.supplierName, p.jobLabel].filter(Boolean).join(' · ')),
+			h('p', { class: 'cl-muted' }, 'Count what came in. Part deliveries are fine.'),
+			p.lines.map((l) => h('div', { class: 'cl-field' },
+				h('span', { class: 'cl-label' }, l.description),
+				h('span', { class: 'cl-muted' }, `Ordered ${l.qty} ${l.unit || ''} · in so far ${l.received}`),
+				h('div', { style: 'display:flex;gap:6px;align-items:center' },
+					h('input', { class: 'cl-input', inputmode: 'decimal', placeholder: 'How many came in', 'aria-label': 'Received ' + l.description, value: V.qty[l.id] || '', oninput: (e) => { V.qty[l.id] = e.target.value } }),
+					Number(l.left) > 0 ? h('button', { class: 'cl-chip', onclick: () => { V.qty[l.id] = l.left; render() } }, 'All ' + l.left) : null))),
+			h('div', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Packing slip (optional)'), picker, camera,
+				h('div', { class: 'cl-chips' },
+					h('button', { class: 'cl-chip', onclick: () => document.getElementById('cl-rv-cam').click() }, '📷 Take photo'),
+					h('button', { class: 'cl-chip', onclick: () => document.getElementById('cl-rv-file').click() }, 'Choose file')),
+				V.files.length ? h('div', { class: 'cl-chips' }, V.files.map((f, i) => h('span', { class: 'cl-chip on' },
+					f.url ? h('img', { src: f.url, alt: '', style: 'height:48px;vertical-align:middle;margin-right:6px' }) : null, f.name.length > 24 ? f.name.slice(0, 22) + '…' : f.name, ' ',
+					h('button', { class: 'cl-iconbtn', 'aria-label': 'Remove ' + f.name, onclick: () => { V.files.splice(i, 1); render() } }, '×')))) : null),
+			h('label', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Date received'), h('input', { class: 'cl-input', type: 'date', value: V.on || '', max: V.data.today, oninput: (e) => { V.on = e.target.value } })),
+			h('label', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Note'), h('textarea', { class: 'cl-input', rows: 2, oninput: (e) => { V.note = e.target.value } }, V.note || '')),
+			V.errors.length ? h('div', { class: 'cl-note warn', role: 'alert' }, V.errors.map((e) => h('div', {}, e))) : null,
+			h('button', {
+				class: 'cl-save', disabled: V.saving,
+				onclick: async () => {
+					V.errors = []
+					const lines = Object.entries(V.qty).filter(([, q]) => String(q).trim() !== '').map(([lineId, qty]) => ({ lineId: Number(lineId), qty }))
+					if (!lines.length) { V.errors = ['Enter how many came in on at least one line.']; render(); return }
+					V.saving = true; render()
+					const uploads = []
+					for (const f of V.files) {
+						const token = await uploadFile(await prepareFile(f.file))
+						if (!token) { V.saving = false; V.errors = ['A photo didn’t send. Check the connection and try again.']; render(); return }
+						uploads.push({ token, name: f.name })
+					}
+					const r = await api('POST', '/po-receive', { data: { poId: p.id, receivedOn: V.on, note: V.note, lines, uploads } })
+					V.saving = false
+					if (!r.ok) { V.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
+					V.flash = `Received on PO ${p.number}.` + (r.data.notes && r.data.notes.length ? ' ' + r.data.notes.join(' ') : '')
+					V.po = null
+					await loadReceiving()
+					render()
+				},
+			}, V.saving ? 'Saving…' : 'Save'),
 		]
 	}
 
@@ -975,7 +1057,7 @@
 				if (k === 'week') await loadWeek()
 				else if (k === 'crew') await loadCrew()
 				else if (k === 'quotes') await loadQuotes()
-				else if (k === 'receipts') await loadReceipts()
+				else if (k === 'receipts') { state.rv.open = false; await loadReceipts() }
 				else if (k === 'timeoff') { await loadTimeOff(); await loadPto() }
 				else await loadDay()
 				render()
@@ -1002,7 +1084,7 @@
 			if (state.closedPrompt) kids.push(viewClosedPrompt())
 		}
 		const focusLabel = document.activeElement && document.activeElement.getAttribute('aria-label')
-		const focused = ['Search jobs', 'Search quotes', 'Search receipt jobs'].includes(focusLabel)
+		const focused = ['Search jobs', 'Search quotes', 'Search receipt jobs', 'Search POs'].includes(focusLabel)
 		root.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false))
 		if (focused) {
 			const s = root.querySelector(`[aria-label="${focusLabel}"]`)

@@ -33,7 +33,27 @@ class ExportService {
 		private IAppManager $apps,
 		private ITimeFactory $time,
 		private PayRateService $rates,
+		private \OCA\CrewLedger\Db\SupplierMapper $suppliers,
 	) {
+	}
+
+	/** @return list<array<string, mixed>> suppliers with their companies by code: {"LT": "account number"} */
+	private function supplierRows(): array {
+		$codes = [];
+		foreach ($this->companies->findWhere([]) as $c) {
+			$codes[(string)$c->getId()] = $c->getCode();
+		}
+		$out = [];
+		foreach ($this->suppliers->findWhere([], 'id') as $s) {
+			$row = $s->jsonSerialize();
+			$by = [];
+			foreach (SupplierService::companiesOf($s) as $cid => $acct) {
+				$by[$codes[$cid] ?? $cid] = $acct;
+			}
+			$row['companies'] = $by;
+			$out[] = $row;
+		}
+		return $out;
 	}
 
 	/** @return array<string, mixed> */
@@ -96,6 +116,13 @@ class ExportService {
 			'timeOffRequests' => $table('cl_timeoff'),
 			'ptoHours' => $table('cl_pto'),
 			'prevailingWageRates' => $table('cl_pw_rates'),
+			// 0.4.7 purchasing. Suppliers are in the setup-file shape too, so they load back.
+			'suppliers' => $this->supplierRows(),
+			'materials' => $table('cl_materials'),
+			'quoteRequests' => $table('cl_rfqs'),
+			'purchaseOrders' => $table('cl_pos'),
+			'purchaseOrderLines' => $table('cl_po_lines'),
+			'deliveries' => $table('cl_po_deliveries'),
 		] + ($withRates
 			? ['payRates' => $this->rates->export()]
 			: ['payRates' => '(left out: only people ticked “Sees pay rates” get pay rates in their download)']);

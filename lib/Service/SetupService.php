@@ -34,6 +34,7 @@ class SetupService {
 			'quotePrefix' => 's', 'quotesFolder' => 's', 'estimateTemplate' => 's', 'quoteSubfolders' => 's',
 			'jobNumbering' => 's', 'salesRefPrefix' => 's', 'quoteDigits' => 'i', 'crewFolders' => 's', 'deckBoards' => 's', 'deckStacks' => 's',
 			'lostCardDays' => 'i', 'jobCodes' => 's', 'stateCodes' => 's', 'localityCodes' => 's', 'quotingCode' => 's', 'receiptsFolder' => 's', 'cards' => 's', 'timeoffChat' => 's', 'salesRepName' => 's',
+			'poAddress' => 's', 'poLogo' => 's', 'poTerms' => 's', 'poTaxExempt' => 's', 'purchasingFolder' => 's',
 		],
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
@@ -53,7 +54,8 @@ class SetupService {
 	private const MAX = [
 		'company' => ['code' => 16, 'name' => 128, 'shopPlace' => 128, 'shopState' => 2, 'payPeriodAnchor' => 10, 'crewGroup' => 64, 'jobsFolder' => 255,
 			'quotePrefix' => 4, 'quotesFolder' => 255, 'estimateTemplate' => 512, 'quoteSubfolders' => 255,
-			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255, 'jobCodes' => 1000, 'stateCodes' => 1000, 'localityCodes' => 1000, 'quotingCode' => 32, 'receiptsFolder' => 255, 'cards' => 1000, 'timeoffChat' => 255, 'salesRepName' => 128],
+			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255, 'jobCodes' => 1000, 'stateCodes' => 1000, 'localityCodes' => 1000, 'quotingCode' => 32, 'receiptsFolder' => 255, 'cards' => 1000, 'timeoffChat' => 255, 'salesRepName' => 128,
+			'poAddress' => 1000, 'poLogo' => 512, 'poTerms' => 20000, 'poTaxExempt' => 1000, 'purchasingFolder' => 255],
 		'person' => ['multiCompanyFrom' => 10, 'uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8, 'pwClass' => 64],
 		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000, 'jobCode' => 8, 'siteCounty' => 64, 'pwDetermination' => 64, 'pwDeterminationDate' => 10, 'pwContract' => 64, 'pwPrime' => 128, 'pwOtRule' => 16],
 	];
@@ -79,6 +81,7 @@ class SetupService {
 		private TalkService $talk,
 		private DeckService $deck,
 		private IRootFolder $root,
+		private SupplierService $suppliers,
 	) {
 	}
 
@@ -358,6 +361,18 @@ class SetupService {
 			$errors[] = 'The receipts folder can’t contain .. or \\ : * ? " < > |';
 		}
 		if ($e instanceof Company) {
+			foreach (['purchasingFolder' => 'The purchasing folder', 'poLogo' => 'The logo file'] as $f => $label) {
+				$v = (string)$e->{'get' . ucfirst($f)}();
+				if ($v !== '' && !QuoteService::safePath($v)) {
+					$errors[] = $label . ' can’t contain .. or \\ : * ? " < > |';
+				}
+			}
+			$logo = strtolower((string)$e->getPoLogo());
+			if ($logo !== '' && !preg_match('/\.(jpe?g|png)$/', $logo)) {
+				$errors[] = 'The logo must be a .jpg or .png file in your Files.';
+			}
+		}
+		if ($e instanceof Company) {
 			if ($e->getCrewGroup() !== null && !preg_match('/^[A-Za-z0-9 ._@-]{1,64}$/', $e->getCrewGroup())) {
 				$errors[] = 'The crew group name can only use letters, numbers, spaces and . _ @ -';
 			}
@@ -591,10 +606,10 @@ class SetupService {
 	 * Rows CrewLedger already has keep their values unless $overwrite: empty fields are filled from the
 	 * file, and anything the file would change is listed in "changes" instead.
 	 *
-	 * @return array{companies: int, people: int, jobs: int, quotes: int, cards: int, notes: list<string>, linkNotes: list<string>, changes: list<string>, errors: list<string>}
+	 * @return array{companies: int, people: int, jobs: int, quotes: int, cards: int, suppliers: int, notes: list<string>, linkNotes: list<string>, changes: list<string>, errors: list<string>}
 	 */
 	public function import(array $data, string $byUid, bool $overwrite = false): array {
-		$res = ['companies' => 0, 'people' => 0, 'jobs' => 0, 'quotes' => 0, 'cards' => 0, 'notes' => [], 'linkNotes' => [], 'changes' => [], 'errors' => []];
+		$res = ['companies' => 0, 'people' => 0, 'jobs' => 0, 'quotes' => 0, 'cards' => 0, 'suppliers' => 0, 'notes' => [], 'linkNotes' => [], 'changes' => [], 'errors' => []];
 		$codes = [];
 		foreach ($this->companies->findWhere([]) as $c) {
 			$codes[$c->getCode()] = $c->getId();
@@ -611,6 +626,13 @@ class SetupService {
 			$res['companies']++;
 		}
 		$codeOf = fn ($v) => $codes[strtoupper(trim((string)$v))] ?? null;
+		// 0.4.7: the supplier list (names stay in the setup file, out of the app's code).
+		if (is_array($data['suppliers'] ?? null)) {
+			$sr = $this->suppliers->importSetup(array_values($data['suppliers']), $codes, $overwrite, $byUid === 'occ' ? 'occ' : $byUid);
+			$res['suppliers'] = $sr['count'];
+			array_push($res['errors'], ...$sr['errors']);
+			array_push($res['changes'], ...$sr['changes']);
+		}
 		foreach ($data['people'] ?? [] as $p) {
 			$p['companyId'] = $codeOf($p['company'] ?? '');
 			$name = $p['displayName'] ?? trim(($p['firstName'] ?? '') . ' ' . ($p['lastName'] ?? ''));

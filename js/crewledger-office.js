@@ -25,6 +25,7 @@
 		ptoTab: { year: new Date().getFullYear(), company: '', data: null, err: '', sel: null, add: null },
 		ratesTab: { data: null, err: '', sel: null, draft: null, grant: '' },
 		pwJob: null,
+		pur: { view: 'job', jobId: '', data: null, sel: [], rfq: null, pasting: false, paste: '', msg: '', err: '', pos: null, pf: { company: '', status: 'open', supplier: '', q: '' }, suppliers: null, sq: '', imp: { file: null, companyIds: [], overwrite: false, result: null }, po: null, recv: {} },
 	}
 	const isOffice = () => state.data && state.data.role !== 'followup'
 	const today = () => {
@@ -96,6 +97,9 @@
 				['docDate', 'Date on it', 'date'],
 				['invoiceNumber', 'Invoice number', 'text'],
 				state.draft.paidHow === 'invoice' ? ['dueDate', 'Due', 'date'] : null,
+				['poId', 'PO it’s for (optional)', 'select', [['', '— none —']].concat((state.openPos || []).filter((p) => !job || p.companyId === job.companyId || String(p.id) === String(state.draft.poId))
+					.concat(state.draft.poId && !(state.openPos || []).some((p) => String(p.id) === String(state.draft.poId)) ? [{ id: state.draft.poId, number: state.draft.poNumber || 'PO', supplierName: '' }] : [])
+					.map((p) => [p.id, `${p.number} ${p.supplierName || ''}`])), 'Links the invoice to its purchase order (the job becomes the PO’s job), so it’s checked against what was ordered.'],
 				['personId', 'Who bought it / added it', 'select', [['', '—']].concat(state.data.people.map((p) => [p.id, p.displayName]))],
 				['note', 'Note', 'textarea'],
 			].filter(Boolean)
@@ -177,6 +181,11 @@
 			['stateCodes', 'State numbers (for the full job number)', 'text', 'e.g. VA = 1; MD = 2'],
 			['localityCodes', 'Locality numbers', 'text', 'e.g. 1 = Some City; 2 = Some County. A county not on the list is 0.'],
 			['receiptsFolder', 'Receipts folder', 'text', 'Where receipts for overhead (and jobs without an office folder) are filed, by year and month, e.g. “Data/Receipts”. Job receipts go in the job’s office folder › Receipts.'],
+			['poAddress', 'Address for POs and quote requests', 'textarea', 'Printed under the logo, and used as “ship to our shop”: street, town, phone, email.'],
+			['poLogo', 'Logo file for POs (in your Files)', 'text', 'A .png or .jpg, e.g. Data/Logos/logo.png'],
+			['poTaxExempt', 'Tax-exempt note on POs', 'text', 'e.g. “Tax exempt: resale certificate no. …”'],
+			['poTerms', 'Terms printed on POs', 'textarea', 'Your purchase terms and conditions; printed small at the bottom of each PO.'],
+			['purchasingFolder', 'Purchasing folder', 'text', 'Where quote requests, POs and packing slips for stock (overhead codes) and jobs without an office folder are filed, by year. Empty = the receipts folder › year › Purchasing. A job’s go in its office folder › Purchasing.'],
 			['cards', 'Company cards', 'text', 'One per card, separated by ; e.g. “1234 Amex; 5678 Visa shop”. Shown as choices when a receipt was paid by card.'],
 			['timeoffChat', 'Time off chat', 'text', 'The chat where time-off requests from the phone are posted: paste the chat’s link, or type its exact name (e.g. “Time off”).'],
 			['quotingCode', 'Quoting code', 'text', 'The overhead code quoting time goes on, e.g. 0099. Time on a quote is logged there with the quote named, and moves to the job if the quote is won. Empty = the overhead code named “Quoting”.'],
@@ -223,6 +232,10 @@
 		render()
 		const first = document.querySelector('.clo-panel input, .clo-panel select')
 		if (first) first.focus()
+		if (kind === 'receipt') {
+			// Open POs to link a supplier invoice to (0.4.7).
+			api('GET', '/office-pos?status=open').then((r) => { state.openPos = r.ok ? r.data.pos : []; if (state.editing === 'receipt') render() })
+		}
 	}
 
 	async function save() {
@@ -240,7 +253,7 @@
 					uploads.push({ token, name: f.name })
 				}
 			}
-			const body = { jobId: d.jobId ? Number(d.jobId) : null, kind: d.kind, paidHow: d.paidHow, card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, invoiceNumber: d.invoiceNumber, dueDate: d.dueDate, note: d.note, personId: d.personId === '' ? null : d.personId }
+			const body = { jobId: d.jobId ? Number(d.jobId) : null, kind: d.kind, paidHow: d.paidHow, card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, invoiceNumber: d.invoiceNumber, dueDate: d.dueDate, note: d.note, personId: d.personId === '' ? null : d.personId, poId: d.poId === '' || d.poId === undefined ? null : Number(d.poId) }
 			const r = d.id ? await api('POST', '/receipt-update', { id: d.id, data: body }) : await api('POST', '/receipts', { data: Object.assign(body, { uploads }) })
 			state.saving = false
 			if (!r.ok) { state.errors = (r.data && (r.data.errors || [r.data.message])) || ['Could not save.']; render(); return }
@@ -1068,6 +1081,9 @@
 		if (state.editing === 'quote' && !isOffice()) return followupPanel()
 		if (state.editing === 'pto') return ptoPanel()
 		if (state.editing === 'rate') return ratePanel()
+		if (state.editing === 'material') return materialPanel()
+		if (state.editing === 'supplier') return supplierPanel()
+		if (state.editing === 'po') return poPanel()
 		const title = { receipt: 'receipt or invoice', job: state.draft.id ? 'job' : 'code or standing job', newjob: 'job', quote: 'quote', person: 'person', company: 'company' }[state.editing]
 		return h('aside', { class: 'clo-panel', 'aria-label': 'Edit ' + title },
 			h('h3', {}, state.editing === 'quote' && state.draft.id ? 'Quote ' + state.draft.number : (state.draft.id ? 'Edit ' : 'New ') + title),
@@ -1078,6 +1094,7 @@
 			FORMS[state.editing]().map(field),
 			state.editing === 'quote' && !state.draft.id ? quoteSection() : null,
 			state.editing === 'job' && state.draft.id ? jobWonSection() : null,
+			state.editing === 'job' && state.draft.id && state.draft.kind !== 'quote' ? h('p', {}, h('button', { onclick: () => purGoJob(state.draft.id) }, 'Material list, quote requests and POs →')) : null,
 			state.editing === 'job' && state.draft.id && state.draft.prevailing ? pwSection() : null,
 			state.editing === 'person' && state.draft.id ? mergeSection() : null,
 			state.editing === 'receipt' ? receiptSection() : null,
@@ -1191,7 +1208,7 @@
 				['Date', (x) => fmtDay(x.docDate)],
 				['Co', (x) => companyName(x.companyId)],
 				['Job', (x) => x.jobLabel || ''],
-				['Vendor', (x) => [x.vendor || (x.kind === 'invoice' ? 'Invoice' : 'Receipt'), x.invoiceNumber ? ' #' + x.invoiceNumber : ''].join('')],
+				['Vendor', (x) => [x.vendor || (x.kind === 'invoice' ? 'Invoice' : 'Receipt'), x.invoiceNumber ? ' #' + x.invoiceNumber : '', x.poNumber ? ' · PO ' + x.poNumber : ''].join('')],
 				['Amount', (x) => money2(x.amount)],
 				['Paid how', (x) => RPAID[x.paidHow] + (x.card ? ' ' + x.card : '')],
 				['Who', (x) => x.personName || ''],
@@ -1241,6 +1258,496 @@
 					state.editing = null; await loadReceipts()
 				},
 			}, 'Remove from list')))
+	}
+
+	// --- Purchasing (06; 0.4.7): suppliers, material list per job, quote requests, POs ----------
+	const PU = () => state.pur
+	const SHIP = { shop: 'Our shop', site: 'Job site', other: 'Other address' }
+	const PO_STATUS = { open: 'Open', closed: 'Closed', cancelled: 'Cancelled' }
+	const qtyText = (v) => (v === null || v === undefined || v === '' ? '' : String(Number(v)))
+	const flagText = (po) => (po.flag === 'over' ? 'Invoiced more than the PO' : po.flag === 'under' ? 'Invoiced less than the PO' : '')
+	const purJobs = () => state.data.jobs.filter((j) => ['job', 'standing', 'overhead'].includes(j.kind) && (j.status === 'open' || String(j.id) === String(PU().jobId)))
+		.sort((a, b) => (a.companyId - b.companyId) || (a.kind === 'overhead') - (b.kind === 'overhead') || String(a.number).localeCompare(String(b.number)))
+	const errsOf = (r, fallback) => (r.data && (r.data.errors || [r.data.message])) || [fallback]
+
+	async function purLoadJob() {
+		const T = PU()
+		if (!T.jobId) { T.data = null; render(); return }
+		const r = await api('GET', '/office-purchasing/' + T.jobId)
+		T.data = r.ok ? r.data : null
+		T.err = r.ok ? '' : errsOf(r, 'Couldn’t load purchasing.').join(' ')
+		T.sel = T.sel.filter((id) => T.data && T.data.materials.some((m) => m.id === id))
+		render()
+	}
+	async function purLoadPos() {
+		const T = PU()
+		const f = T.pf
+		const q = new URLSearchParams({ status: f.status, q: f.q })
+		if (f.company) q.set('companyId', f.company)
+		if (f.supplier) q.set('supplierId', f.supplier)
+		const r = await api('GET', '/office-pos?' + q.toString())
+		T.pos = r.ok ? r.data.pos : []
+		render()
+	}
+	async function purLoadSuppliers() {
+		const r = await api('GET', '/office-suppliers')
+		PU().suppliers = r.ok ? r.data.suppliers : []
+		render()
+	}
+	function purGoJob(jobId) {
+		state.tab = 'purchasing'
+		state.editing = null
+		const T = PU()
+		T.view = 'job'
+		T.jobId = String(jobId)
+		T.sel = []
+		T.rfq = null
+		purLoadJob()
+	}
+
+	function viewPurchasing() {
+		const T = PU()
+		const views = [['job', 'By job'], ['pos', 'Purchase orders'], ['suppliers', 'Suppliers']]
+		const go = (k) => { T.view = k; state.editing = null; if (k === 'pos') purLoadPos(); if (k === 'suppliers') purLoadSuppliers(); render() }
+		return [
+			h('div', { class: 'clo-toolbar', role: 'tablist', 'aria-label': 'Purchasing views' }, views.map(([k, l]) =>
+				h('button', { class: T.view === k ? 'primary' : '', role: 'tab', 'aria-selected': T.view === k ? 'true' : 'false', onclick: () => go(k) }, l))),
+			T.msg ? h('div', { class: 'clo-note', role: 'status' }, T.msg) : null,
+			T.err ? h('div', { class: 'clo-err', role: 'alert' }, T.err) : null,
+			T.view === 'job' ? purJobView() : T.view === 'pos' ? purPosView() : purSuppliersView(),
+		]
+	}
+
+	function purJobView() {
+		const T = PU()
+		const d = T.data
+		const job = jobById(Number(T.jobId))
+		const picker = h('div', { class: 'clo-toolbar' },
+			h('select', { 'aria-label': 'Job for purchasing', onchange: (e) => { T.jobId = e.target.value; T.sel = []; T.rfq = null; T.msg = ''; state.editing = null; purLoadJob() } },
+				h('option', { value: '' }, 'Pick a job, standing job or overhead code (stock)…'),
+				purJobs().map((j) => h('option', { value: String(j.id), selected: String(j.id) === String(T.jobId) },
+					`${companyName(j.companyId)} ${j.number} ${j.kind === 'overhead' ? '(stock) ' + (j.description || '') : (j.customer || '') + ' ' + (j.description || '')}`))))
+		if (!T.jobId) return [picker, h('p', { class: 'clo-hint' }, 'The material list, quote requests and POs are kept per job. Stock bought for the shop goes on an overhead code.')]
+		if (!d) return [picker, h('p', {}, 'Loading…')]
+		const allSel = d.materials.length > 0 && d.materials.every((m) => T.sel.includes(m.id))
+		const toggle = (id) => { T.sel = T.sel.includes(id) ? T.sel.filter((x) => x !== id) : T.sel.concat([id]); render() }
+		return [
+			picker,
+			!d.hasFolder ? h('div', { class: 'clo-note' }, `${job ? job.number : 'This job'} has no office folder and its company has no purchasing or receipts folder, so quote requests and POs can’t be filed yet. Set “Purchasing folder” on the Companies tab or link the job’s office folder.`) : null,
+			h('h3', {}, 'Material list'),
+			h('table', { class: 'clo-table' },
+				h('thead', {}, h('tr', {},
+					h('th', {}, h('input', { type: 'checkbox', 'aria-label': 'Tick all material lines', checked: allSel, onchange: () => { T.sel = allSel ? [] : d.materials.map((m) => m.id); render() } })),
+					['Shape', 'Size', 'Grade', 'Length', 'Qty', 'Unit', 'Weight (lb)', 'Parts', 'Note', 'On PO'].map((c) => h('th', {}, c)))),
+				h('tbody', {}, d.materials.length === 0
+					? h('tr', {}, h('td', { colspan: 11, class: 'clo-empty' }, 'No material yet. Add lines one by one or paste them from a spreadsheet.'))
+					: d.materials.map((m) => h('tr', { class: state.editing === 'material' && state.draft && state.draft.id === m.id ? 'sel' : '', tabindex: 0, onclick: () => purEditMaterial(m), onkeydown: (e) => { if (e.key === 'Enter') purEditMaterial(m) } },
+						h('td', { onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', 'aria-label': 'Tick ' + m.description, checked: T.sel.includes(m.id), onchange: () => toggle(m.id) })),
+						[m.shape, m.size, m.grade, m.length, qtyText(m.qty), m.unit, qtyText(m.weight), m.parts, m.note].map((v) => h('td', {}, v ?? '')),
+						h('td', {}, (m.orderedOn || []).join(', ')))))),
+			h('div', { class: 'clo-toolbar', style: 'margin-top:8px' },
+				h('button', { onclick: () => purEditMaterial(null) }, '+ Add line'),
+				h('button', { onclick: () => { T.pasting = !T.pasting; render() } }, 'Paste from a spreadsheet'),
+				h('button', { disabled: T.sel.length === 0, onclick: () => { T.rfq = { supplierIds: [], shipTo: 'shop', shipAddress: d.shopAddress, needBy: '', note: '' }; render() } }, `Ask for a quote (${T.sel.length})`),
+				h('button', { disabled: T.sel.length === 0, onclick: () => purNewPo(d.materials.filter((m) => T.sel.includes(m.id)).map((m) => ({ materialId: m.id, description: m.description, qty: qtyText(m.qty), unit: m.unit || 'ea', price: '' })), null, null) }, `New PO from ticked lines (${T.sel.length})`),
+				h('button', { class: 'primary', onclick: () => purNewPo([{ description: '', qty: '', unit: 'ea', price: '' }], null, null) }, '+ New PO')),
+			T.pasting ? h('div', { class: 'clo-field' },
+				h('label', { for: 'clo-pur-paste' }, 'Paste lines: shape, size, grade, length, qty, unit, weight, parts, note (columns copied from a spreadsheet, or commas)'),
+				h('textarea', { id: 'clo-pur-paste', rows: 5, oninput: (e) => { T.paste = e.target.value } }, T.paste || ''),
+				h('div', { class: 'clo-actions' }, h('button', {
+					class: 'primary', disabled: state.saving,
+					onclick: async () => {
+						state.saving = true; render()
+						const r = await api('POST', '/office-materials-paste', { jobId: Number(T.jobId), text: T.paste || '' })
+						state.saving = false
+						T.msg = r.data ? `Added ${r.data.added || 0} line(s).` : ''
+						T.err = r.data && r.data.errors && r.data.errors.length ? r.data.errors.join(' ') : (r.ok ? '' : 'That didn’t work.')
+						if (r.ok) { T.paste = ''; T.pasting = false }
+						await purLoadJob()
+					},
+				}, 'Add these lines'))) : null,
+			T.rfq ? purRfqForm() : null,
+			h('h3', { style: 'margin-top:24px' }, 'Quote requests'),
+			d.rfqs.length === 0 ? h('p', { class: 'clo-hint' }, 'None yet. Tick material lines and press “Ask for a quote”.') : table([
+				['Date', (r) => fmtDay(new Date(r.createdAt * 1000).toISOString().slice(0, 10))],
+				['Supplier', (r) => r.supplierName || ''],
+				['Lines', (r) => String(r.lineList.length)],
+				['Needed by', (r) => fmtDay(r.needBy)],
+				['File', (r) => h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/rfq/' + r.id), onclick: (e) => e.stopPropagation() }, 'Download .odt')],
+				['', (r) => h('button', { onclick: (e) => { e.stopPropagation(); purNewPo(r.lineList.map((l) => ({ materialId: l.materialId, description: [l.material, l.length ? '× ' + l.length : '', l.note ? '— ' + l.note : ''].filter(Boolean).join(' '), qty: l.qty, unit: l.unit || 'ea', price: '' })), r.supplierId, r.id, r) } }, 'Make PO from this')],
+			], d.rfqs, () => {}),
+			h('h3', { style: 'margin-top:24px' }, 'Purchase orders'),
+			purPoTable(d.pos),
+		]
+	}
+
+	function purRfqForm() {
+		const T = PU()
+		const R = T.rfq
+		const d = T.data
+		return h('div', { class: 'clo-chat' },
+			h('h4', {}, `Quote request for ${T.sel.length} line(s)`),
+			d.suppliers.length === 0 ? h('p', { class: 'clo-warn' }, 'No suppliers are ticked for this company yet. Add them under Purchasing › Suppliers.') : null,
+			h('div', { class: 'clo-field' }, h('span', {}, 'Ask these suppliers (one request each)'),
+				d.suppliers.map((s) => h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', checked: R.supplierIds.includes(s.id), onchange: () => { R.supplierIds = R.supplierIds.includes(s.id) ? R.supplierIds.filter((x) => x !== s.id) : R.supplierIds.concat([s.id]); render() } }), ' ', s.name))),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-ship' }, 'Ship to'),
+				h('select', { id: 'clo-rfq-ship', onchange: (e) => { R.shipTo = e.target.value; R.shipAddress = R.shipTo === 'site' ? d.siteAddress : R.shipTo === 'shop' ? d.shopAddress : ''; render() } },
+					Object.entries(SHIP).map(([k, l]) => h('option', { value: k, selected: R.shipTo === k }, l)))),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-addr' }, 'Address'), h('textarea', { id: 'clo-rfq-addr', rows: 3, oninput: (e) => { R.shipAddress = e.target.value } }, R.shipAddress || '')),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-need' }, 'Needed by'), h('input', { id: 'clo-rfq-need', type: 'date', value: R.needBy, oninput: (e) => { R.needBy = e.target.value } })),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-note' }, 'Note to the supplier'), h('textarea', { id: 'clo-rfq-note', rows: 2, oninput: (e) => { R.note = e.target.value } }, R.note || '')),
+			h('p', { class: 'clo-hint' }, 'CrewLedger makes an editable .odt for each supplier, filed with the job’s papers (office folder › Purchasing). Email it to them yourself.'),
+			h('div', { class: 'clo-actions' },
+				h('button', {
+					class: 'primary', disabled: state.saving || R.supplierIds.length === 0,
+					onclick: async () => {
+						state.saving = true; render()
+						const r = await api('POST', '/office-rfq', { data: { jobId: Number(T.jobId), supplierIds: R.supplierIds, materialIds: T.sel, shipTo: R.shipTo, shipAddress: R.shipAddress, needBy: R.needBy, note: R.note } })
+						state.saving = false
+						const made = (r.data && r.data.rfqs) || []
+						T.msg = made.length ? `Made ${made.length} quote request(s): ` + made.map((x) => x.filePath).join('; ') : ''
+						T.err = r.data && r.data.errors && r.data.errors.length ? r.data.errors.join(' ') : ''
+						if (made.length) T.rfq = null
+						await purLoadJob()
+					},
+				}, state.saving ? 'Making…' : 'Make quote request(s)'),
+				h('button', { onclick: () => { T.rfq = null; render() } }, 'Cancel')))
+	}
+
+	function purPoTable(rows) {
+		return table([
+			['PO', (p) => h('strong', {}, p.number)],
+			['Supplier', (p) => p.supplierName || ''],
+			['Job', (p) => p.jobLabel || ''],
+			['Date', (p) => fmtDay(p.poDate)],
+			['Status', (p) => PO_STATUS[p.status] + (p.status === 'open' && p.allReceived ? ' · all in' : '')],
+			['Total', (p) => [money2(p.total), p.priceMissing ? h('div', { class: 'clo-hint' }, 'some lines without a price') : null]],
+			['Invoiced', (p) => [money2(p.invoiced), p.flag ? h('div', { class: 'clo-warn' }, flagText(p)) : null]],
+			['PDF', (p) => (p.pdfs.length ? h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/po/${p.id}/pdf`), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : h('span', { class: 'clo-hint' }, 'not made'))],
+		], rows, (p) => purOpenPo(p.id), state.editing === 'po' && PU().po ? PU().po.id : null)
+	}
+
+	function purPosView() {
+		const T = PU()
+		if (T.pos === null) { purLoadPos(); return [h('p', {}, 'Loading…')] }
+		const f = T.pf
+		const set = (k) => (e) => { f[k] = e.target.value; purLoadPos() }
+		if (T.suppliers === null) purLoadSuppliers()
+		return [
+			h('div', { class: 'clo-toolbar' },
+				h('select', { 'aria-label': 'Company', onchange: set('company') }, h('option', { value: '' }, 'All companies'),
+					state.data.companies.map((c) => h('option', { value: String(c.id), selected: f.company === String(c.id) }, c.code))),
+				h('select', { 'aria-label': 'Status', onchange: set('status') },
+					[['open', 'Open'], ['closed', 'Closed'], ['cancelled', 'Cancelled'], ['all', 'All']].map(([k, l]) => h('option', { value: k, selected: f.status === k }, l))),
+				h('select', { 'aria-label': 'Supplier', onchange: set('supplier') }, h('option', { value: '' }, 'Any supplier'),
+					(T.suppliers || []).map((s) => h('option', { value: String(s.id), selected: f.supplier === String(s.id) }, s.name))),
+				h('input', { 'aria-label': 'Search POs', placeholder: 'PO, job, supplier, quote #', value: f.q, oninput: (e) => { f.q = e.target.value; clearTimeout(rTimer); rTimer = setTimeout(purLoadPos, 300) } })),
+			h('p', { class: 'clo-hint' }, `${T.pos.length} shown · ordered ${money2(T.pos.reduce((a, p) => a + Number(p.total || 0), 0))} · invoiced ${money2(T.pos.reduce((a, p) => a + Number(p.invoiced || 0), 0))}. New POs are made from a job (By job).`),
+			purPoTable(T.pos),
+		]
+	}
+
+	function purSuppliersView() {
+		const T = PU()
+		if (T.suppliers === null) { purLoadSuppliers(); return [h('p', {}, 'Loading…')] }
+		const I = T.imp
+		const buys = (s) => Object.entries(s.buysFor || {}).map(([cid, acct]) => companyName(Number(cid)) + (acct ? ' #' + acct : '')).join(', ')
+		return [
+			h('div', { class: 'clo-toolbar' },
+				h('input', { 'aria-label': 'Search suppliers', placeholder: 'Name, contact, phone', value: T.sq || '', oninput: (e) => { T.sq = e.target.value; render() } }),
+				h('button', { class: 'primary', onclick: () => purEditSupplier(null) }, '+ Add supplier')),
+			h('p', { class: 'clo-hint' }, 'One list for every company. Tick the companies that buy from each supplier; a supplier that won’t ship to a company just isn’t ticked for it (say why in the notes). Suppliers are never removed, only marked not active.'),
+			table([
+				['Name', (s) => h('strong', {}, s.name)],
+				['Contact', (s) => s.contact || ''],
+				['Phone', (s) => s.phone || ''],
+				['Email', (s) => s.email || ''],
+				['Buys here', (s) => buys(s) || h('span', { class: 'clo-warn' }, 'no company ticked')],
+				['', (s) => (s.active ? '' : 'not active')],
+			], T.suppliers.filter((s) => !T.sq || [s.name, s.contact, s.phone, s.email].some((v) => v && v.toLowerCase().includes(T.sq.toLowerCase()))), purEditSupplier, state.editing === 'supplier' && state.draft ? state.draft.id : null),
+			h('h3', { style: 'margin-top:24px' }, 'Load suppliers from a spreadsheet'),
+			h('p', { class: 'clo-hint' }, 'A .csv, .ods or .xlsx with a heading row: Name (or Supplier / Vendor), and any of Contact, Email, Phone, Address (or Street, City, State, Zip), Account number, Notes. A QuickBooks vendor list works. Suppliers already on the list only get empty fields filled in, unless you tick Overwrite.'),
+			h('input', { type: 'file', accept: '.csv,.ods,.xlsx,.txt,text/csv', 'aria-label': 'Supplier spreadsheet', onchange: (e) => { I.file = e.target.files[0] || null; I.result = null; render() } }),
+			h('div', { class: 'clo-field' }, h('span', {}, 'These suppliers sell to'),
+				state.data.companies.map((c) => h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', checked: I.companyIds.includes(c.id), onchange: () => { I.companyIds = I.companyIds.includes(c.id) ? I.companyIds.filter((x) => x !== c.id) : I.companyIds.concat([c.id]); render() } }), ' ', `${c.code} · ${c.name}`))),
+			h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', checked: !!I.overwrite, onchange: (e) => { I.overwrite = e.target.checked } }), ' Overwrite what’s already on the list with the sheet’s values'),
+			h('div', { class: 'clo-actions' }, h('button', {
+				class: 'primary', disabled: !I.file || I.companyIds.length === 0 || state.saving,
+				onclick: async () => {
+					state.saving = true; render()
+					const token = await uploadFile(I.file)
+					const r = token ? await api('POST', '/office-supplier-import', { token, companyIds: I.companyIds, overwrite: !!I.overwrite }) : { ok: false, data: { errors: ['The file didn’t upload.'] } }
+					state.saving = false
+					I.result = r.data || { errors: ['That didn’t work.'] }
+					await purLoadSuppliers()
+				},
+			}, state.saving ? 'Loading…' : 'Load suppliers')),
+			I.result ? h('div', { class: 'clo-result', role: 'status' },
+				I.result.added !== undefined ? h('p', {}, h('strong', {}, `Added ${I.result.added}, filled in ${I.result.filled}, unchanged ${I.result.unchanged}.`)) : null,
+				(I.result.errors || []).length ? h('div', { class: 'clo-err' }, I.result.errors.map((e) => h('div', {}, e))) : null,
+				(I.result.notes || []).length ? h('div', { class: 'clo-note' }, I.result.notes.map((e) => h('div', {}, e))) : null) : null,
+		]
+	}
+
+	// --- panels ------------------------------------------------------------------------------------
+	function purEditMaterial(m) {
+		state.editing = 'material'
+		state.errors = []
+		state.notes = []
+		state.draft = m ? { ...m, qty: qtyText(m.qty), weight: qtyText(m.weight) } : { jobId: Number(PU().jobId), unit: 'ea' }
+		render()
+	}
+	function materialPanel() {
+		const d = state.draft
+		const f = (k, label, hint) => field([k, label, 'text', hint])
+		return h('aside', { class: 'clo-panel', 'aria-label': 'Material line' },
+			h('h3', {}, d.id ? 'Material line' : 'New material line'),
+			f('shape', 'Shape', 'e.g. W, HSS, angle, plate, round bar, sheet'),
+			f('size', 'Size or stock size', 'e.g. 8x31, 4x4x1/4, 2" dia'),
+			f('grade', 'Grade', 'e.g. A992, A36, 6061-T6, 304'),
+			f('length', 'Length', 'e.g. 20\', 240", 4x8'),
+			f('qty', 'Quantity'),
+			f('unit', 'Unit', 'ea, ft, lb, sheet…'),
+			f('weight', 'Weight (lb)', 'Optional'),
+			f('parts', 'Part count', 'Machining: how many parts from this stock'),
+			field(['note', 'Note', 'textarea']),
+			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
+			h('div', { class: 'clo-actions' },
+				h('button', {
+					class: 'primary', disabled: state.saving,
+					onclick: async () => {
+						state.saving = true; render()
+						const r = await api('POST', '/office-material', { data: d })
+						state.saving = false
+						if (!r.ok) { state.errors = errsOf(r, 'Could not save.'); render(); return }
+						state.flash = 'Saved'
+						if (d.id) state.editing = null
+						else state.draft = { jobId: d.jobId, unit: d.unit || 'ea' }
+						await purLoadJob()
+						setTimeout(() => { state.flash = ''; render() }, 1500)
+					},
+				}, state.saving ? 'Saving…' : (d.id ? 'Save' : 'Add and start another')),
+				d.id ? h('button', {
+					onclick: async () => {
+						if (!confirm('Take this line off the material list? It stays in the log.')) return
+						const r = await api('POST', '/office-material-remove', { id: d.id })
+						if (!r.ok) { state.errors = errsOf(r, 'That didn’t work.'); render(); return }
+						state.editing = null
+						await purLoadJob()
+					},
+				}, 'Remove') : null,
+				h('button', { onclick: () => { state.editing = null; render() } }, d.id ? 'Close' : 'Done')))
+	}
+
+	function purEditSupplier(s) {
+		state.editing = 'supplier'
+		state.errors = []
+		state.notes = []
+		state.draft = s ? { ...s, buysFor: { ...(s.buysFor || {}) } } : { active: true, buysFor: {} }
+		render()
+	}
+	function supplierPanel() {
+		const d = state.draft
+		return h('aside', { class: 'clo-panel', 'aria-label': 'Supplier' },
+			h('h3', {}, d.id ? d.name : 'New supplier'),
+			field(['name', 'Name', 'text']),
+			field(['contact', 'Contact', 'text', 'Who you deal with there']),
+			field(['email', 'Email', 'text']),
+			field(['phone', 'Phone', 'text']),
+			field(['address', 'Address', 'textarea']),
+			h('div', { class: 'clo-field' }, h('span', {}, 'Which companies buy here, and their account number'),
+				state.data.companies.map((c) => {
+					const k = String(c.id)
+					const on = Object.prototype.hasOwnProperty.call(d.buysFor, k)
+					return h('div', { style: 'display:flex;gap:8px;align-items:center' },
+						h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', checked: on, onchange: () => { if (on) delete d.buysFor[k]; else d.buysFor[k] = ''; render() } }), ' ', c.code),
+						on ? h('input', { 'aria-label': c.code + ' account number', placeholder: 'Account number', value: d.buysFor[k] || '', oninput: (e) => { d.buysFor[k] = e.target.value } }) : null)
+				})),
+			field(['notes', 'Notes', 'textarea', 'e.g. won’t ship to one company, minimum order, cut charges']),
+			field(['active', 'Active (shown when picking a supplier)', 'check']),
+			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
+			h('div', { class: 'clo-actions' },
+				h('button', {
+					class: 'primary', disabled: state.saving,
+					onclick: async () => {
+						state.saving = true; render()
+						const r = await api('POST', '/office-supplier', { data: d })
+						state.saving = false
+						if (!r.ok) { state.errors = errsOf(r, 'Could not save.'); render(); return }
+						state.editing = null
+						state.flash = 'Saved ' + r.data.supplier.name
+						await purLoadSuppliers()
+						setTimeout(() => { state.flash = ''; render() }, 2000)
+					},
+				}, state.saving ? 'Saving…' : 'Save'),
+				h('button', { onclick: () => { state.editing = null; render() } }, 'Cancel')))
+	}
+
+	function purNewPo(lines, supplierId, rfqId, rfq) {
+		const T = PU()
+		const d = T.data
+		const shipTo = rfq ? rfq.shipTo || 'shop' : 'shop'
+		T.po = { jobId: Number(T.jobId), supplierId: supplierId || '', rfqId: rfqId || null, shipTo, shipAddress: rfq ? rfq.shipAddress : (d ? d.shopAddress : ''), poDate: today(), needBy: rfq ? rfq.needBy || '' : '', supplierQuote: '', note: '', lines, status: 'open', suppliersForJob: d ? d.suppliers : [] }
+		T.recv = {}
+		state.draft = T.po
+		state.editing = 'po'
+		state.errors = []
+		state.notes = []
+		render()
+	}
+	async function purOpenPo(id) {
+		const T = PU()
+		const r = await api('GET', '/office-po/' + id)
+		if (!r.ok) { T.err = errsOf(r, 'Couldn’t open the PO.').join(' '); render(); return }
+		const po = r.data.po
+		let sups = T.data && String(T.data.materials && T.jobId) === String(po.jobId) ? T.data.suppliers : null
+		if (!sups) {
+			if (T.suppliers === null) { const s = await api('GET', '/office-suppliers'); T.suppliers = s.ok ? s.data.suppliers : [] }
+			sups = T.suppliers.filter((s) => Object.prototype.hasOwnProperty.call(s.buysFor || {}, String(po.companyId)))
+		}
+		T.po = { ...po, lines: po.lines.map((l) => ({ ...l, price: l.price ?? '' })), suppliersForJob: sups }
+		T.recv = { on: today(), note: '', files: [] }
+		state.draft = T.po
+		state.editing = 'po'
+		state.errors = []
+		state.notes = []
+		render()
+	}
+	async function purAfterPo(po, msg) {
+		const T = PU()
+		const keep = T.po.suppliersForJob
+		T.po = { ...po, lines: po.lines.map((l) => ({ ...l, price: l.price ?? '' })), suppliersForJob: keep }
+		state.draft = T.po
+		state.flash = msg
+		if (T.view === 'job' && T.jobId) await purLoadJob()
+		else if (T.view === 'pos') await purLoadPos()
+		else render()
+		setTimeout(() => { state.flash = ''; render() }, 2500)
+	}
+
+	function poPanel() {
+		const T = PU()
+		const p = T.po
+		const open = !p.id || p.status === 'open'
+		const lineTotal = (l) => (l.qty !== '' && l.price !== '' && !isNaN(Number(l.qty)) && !isNaN(Number(l.price)) ? Math.round(Number(l.qty) * Number(l.price) * 100) / 100 : null)
+		const total = p.lines.reduce((a, l) => a + (lineTotal(l) || 0), 0)
+		const inp = (obj, k, label, type = 'text', extra = {}) => h('input', Object.assign({ type, 'aria-label': label, value: obj[k] ?? '', disabled: !open, oninput: (e) => { obj[k] = e.target.value; if (k === 'qty' || k === 'price') { const el = document.getElementById('clo-po-total'); if (el) el.textContent = money2(p.lines.reduce((a, x) => a + (lineTotal(x) || 0), 0)) } } }, extra))
+		const savePo = async () => {
+			state.saving = true; state.errors = []; render()
+			const body = { id: p.id, jobId: p.jobId, supplierId: p.supplierId ? Number(p.supplierId) : null, rfqId: p.rfqId, shipTo: p.shipTo, shipAddress: p.shipAddress, poDate: p.poDate, needBy: p.needBy, supplierQuote: p.supplierQuote, note: p.note,
+				lines: p.lines.map((l) => ({ id: l.id, materialId: l.materialId, description: l.description, qty: l.qty, unit: l.unit, price: l.price })) }
+			const r = await api('POST', '/office-po', { data: body })
+			state.saving = false
+			if (!r.ok) { state.errors = errsOf(r, 'Could not save the PO.'); render(); return null }
+			await purAfterPo(r.data.po, (p.id ? 'Saved ' : 'Made PO ') + r.data.po.number)
+			return r.data.po
+		}
+		const act = async (path, body, msg) => {
+			state.saving = true; state.errors = []; render()
+			const r = await api('POST', path, body)
+			state.saving = false
+			if (!r.ok) { state.errors = errsOf(r, 'That didn’t work.'); render(); return null }
+			if (r.data.po) await purAfterPo(r.data.po, msg)
+			return r.data
+		}
+		const R = T.recv || {}
+		return h('aside', { class: 'clo-panel', 'aria-label': 'Purchase order' },
+			h('h3', {}, p.id ? `PO ${p.number} · ${PO_STATUS[p.status]}` : 'New PO'),
+			p.id ? h('p', { class: 'clo-hint' }, p.jobLabel) : h('p', { class: 'clo-hint' }, 'The number is the job number and the next letter (e.g. 5100-A), given when you save.'),
+			p.flag ? h('div', { class: 'clo-err' }, `${flagText(p)}: PO ${money2(p.total)}, invoiced ${money2(p.invoiced)} (flagged when off by more than 2% or $50).`) : null,
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-po-sup' }, 'Supplier'),
+				h('select', { id: 'clo-po-sup', disabled: !open, onchange: (e) => { p.supplierId = e.target.value } },
+					h('option', { value: '' }, 'Pick a supplier…'),
+					p.id && !p.suppliersForJob.some((s) => s.id === p.supplierId) ? h('option', { value: String(p.supplierId), selected: true }, p.supplierName) : null,
+					p.suppliersForJob.map((s) => h('option', { value: String(s.id), selected: String(s.id) === String(p.supplierId) }, s.name))),
+				p.suppliersForJob.length === 0 ? h('span', { class: 'clo-hint' }, 'No suppliers are ticked for this company yet (Purchasing › Suppliers).') : null),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-po-ship' }, 'Ship to'),
+				h('select', { id: 'clo-po-ship', disabled: !open, onchange: (e) => { p.shipTo = e.target.value; const D = T.data; if (D && p.shipTo === 'shop') p.shipAddress = D.shopAddress; else if (D && p.shipTo === 'site') p.shipAddress = D.siteAddress; else if (p.shipTo === 'other') p.shipAddress = ''; render() } },
+					Object.entries(SHIP).map(([k, l]) => h('option', { value: k, selected: p.shipTo === k }, l)))),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-po-addr' }, 'Ship-to address (printed on the PO)'),
+				h('textarea', { id: 'clo-po-addr', rows: 3, disabled: !open, oninput: (e) => { p.shipAddress = e.target.value } }, p.shipAddress || '')),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-po-date' }, 'PO date'), inp(p, 'poDate', 'PO date', 'date', { id: 'clo-po-date' })),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-po-need' }, 'Needed by'), inp(p, 'needBy', 'Needed by', 'date', { id: 'clo-po-need' })),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-po-quote' }, 'Supplier’s quote number'), inp(p, 'supplierQuote', 'Supplier’s quote number', 'text', { id: 'clo-po-quote' })),
+			h('h4', {}, 'Lines'),
+			p.lines.map((l, i) => h('div', { class: 'clo-poline' },
+				h('textarea', { rows: 2, 'aria-label': 'Line ' + (i + 1) + ' description', placeholder: 'Material, size, grade, length', disabled: !open, oninput: (e) => { l.description = e.target.value } }, l.description || ''),
+				h('div', { class: 'clo-poline-nums' },
+					h('label', {}, 'Qty', inp(l, 'qty', 'Line ' + (i + 1) + ' quantity', 'text', { inputmode: 'decimal' })),
+					h('label', {}, 'Unit', inp(l, 'unit', 'Line ' + (i + 1) + ' unit')),
+					h('label', {}, 'Unit price $', inp(l, 'price', 'Line ' + (i + 1) + ' unit price', 'text', { inputmode: 'decimal' })),
+					h('span', { class: 'clo-poline-amt' }, money2(lineTotal(l)))),
+				h('div', { class: 'clo-hint' },
+					p.id ? `${qtyText(l.received || 0)} of ${qtyText(l.qty)} received` : '',
+					open && !(Number(l.received || 0) > 0) ? h('button', { style: 'margin-left:8px', 'aria-label': 'Remove line ' + (i + 1), onclick: () => { p.lines.splice(i, 1); render() } }, 'Remove line') : null))),
+			open ? h('button', { onclick: () => { p.lines.push({ description: '', qty: '', unit: 'ea', price: '' }); render() } }, '+ Line') : null,
+			h('p', {}, h('strong', {}, 'Total '), h('strong', { id: 'clo-po-total' }, money2(total)), h('span', { class: 'clo-hint' }, ' · freight can go on its own line')),
+			field(['note', 'Note on the PO', 'textarea']),
+			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
+			h('div', { class: 'clo-actions' },
+				open ? h('button', { class: 'primary', disabled: state.saving, onclick: savePo }, state.saving ? 'Saving…' : (p.id ? 'Save' : 'Save PO')) : null,
+				p.id ? h('button', {
+					disabled: state.saving,
+					onclick: async () => {
+						if (open && !(await savePo())) return
+						const r = await act('/office-po-pdf', { id: p.id }, 'PDF made')
+						if (r && r.file) PU().msg = 'PDF saved as ' + r.file.path + '. Email it to the supplier yourself.'
+						render()
+					},
+				}, p.pdfs && p.pdfs.length ? 'Make the PDF again (keeps the old one)' : 'Make the PDF') : null,
+				p.id && p.pdfs && p.pdfs.length ? h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/po/${p.id}/pdf`), target: '_blank', rel: 'noopener' }, 'Open PDF ↗') : null,
+				h('button', { onclick: () => { state.editing = null; render() } }, 'Close')),
+			p.id && p.pdfs && p.pdfs.length > 1 ? h('p', { class: 'clo-hint' }, 'Earlier PDFs: ', p.pdfs.slice(0, -1).map((x, i) => h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/po/${p.id}/pdf?n=${i}`), target: '_blank', rel: 'noopener' }, x.name + ' '))) : null,
+			p.id ? h('div', { class: 'clo-actions' },
+				p.status === 'open' ? h('button', { disabled: state.saving, onclick: () => act('/office-po-status', { id: p.id, status: 'closed' }, 'Closed ' + p.number) }, 'Close PO') : h('button', { disabled: state.saving, onclick: () => act('/office-po-status', { id: p.id, status: 'open' }, 'Reopened ' + p.number) }, 'Reopen'),
+				p.status === 'open' ? h('button', { disabled: state.saving, onclick: () => { if (confirm('Cancel PO ' + p.number + '? It stays on the list as cancelled.')) act('/office-po-status', { id: p.id, status: 'cancelled' }, 'Cancelled ' + p.number) } }, 'Cancel PO') : null) : null,
+			// Receiving
+			p.id && p.status === 'open' ? h('div', { class: 'clo-chat' },
+				h('h4', {}, 'Material received'),
+				p.lines.map((l) => h('div', { class: 'clo-field' },
+					h('label', { for: 'clo-rcv-' + l.id }, `${l.description} (${qtyText(l.received)} of ${qtyText(l.qty)} ${l.unit || ''} in)`),
+					h('div', { class: 'clo-rcv' },
+						h('input', { id: 'clo-rcv-' + l.id, inputmode: 'decimal', placeholder: 'qty in now', value: (R.qty || {})[l.id] || '', oninput: (e) => { R.qty = R.qty || {}; R.qty[l.id] = e.target.value } }),
+						Number(l.left) > 0 ? h('button', { onclick: () => { R.qty = R.qty || {}; R.qty[l.id] = l.left; render() } }, 'All ' + qtyText(l.left)) : null))),
+				h('div', { class: 'clo-field' }, h('label', { for: 'clo-rcv-on' }, 'Received on'), h('input', { id: 'clo-rcv-on', type: 'date', value: R.on || today(), oninput: (e) => { R.on = e.target.value } })),
+				h('div', { class: 'clo-field' }, h('label', { for: 'clo-rcv-slip' }, 'Packing slip (optional)'), h('input', { id: 'clo-rcv-slip', type: 'file', accept: 'image/*,application/pdf', multiple: true, onchange: (e) => { R.files = Array.from(e.target.files) } })),
+				h('div', { class: 'clo-field' }, h('label', { for: 'clo-rcv-note' }, 'Note'), h('input', { id: 'clo-rcv-note', value: R.note || '', oninput: (e) => { R.note = e.target.value } })),
+				h('button', {
+					disabled: state.saving,
+					onclick: async () => {
+						const uploads = []
+						for (const f of R.files || []) {
+							const token = await uploadFile(await prepareFile(f))
+							if (!token) { state.errors = ['The packing slip didn’t upload.']; render(); return }
+							uploads.push({ token, name: f.name })
+						}
+						const lines = Object.entries(R.qty || {}).filter(([, q]) => String(q).trim() !== '').map(([lineId, qty]) => ({ lineId: Number(lineId), qty }))
+						const r = await act('/po-receive', { data: { poId: p.id, receivedOn: R.on, note: R.note, lines, uploads } }, 'Received')
+						if (r) { T.recv = { on: today(), note: '', files: [] }; state.notes = r.notes || []; await purOpenPo(p.id); state.notes = r.notes || []; render() }
+					},
+				}, 'Record delivery')) : null,
+			p.id && p.deliveries && p.deliveries.length ? h('div', { class: 'clo-chat' },
+				h('h4', {}, 'Deliveries'),
+				p.deliveries.map((dv) => h('div', { class: 'clo-hint' },
+					`${fmtDay(dv.receivedOn)} · ${dv.personName || ''} · ` + dv.lines.map((x) => `${x.qty} ${x.description}`).join('; ') + (dv.note ? ' · ' + dv.note : ''), ' ',
+					dv.files.map((fl, i) => h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/delivery/${dv.id}/${i}`), target: '_blank', rel: 'noopener' }, 'slip ↗ ')),
+					p.status === 'open' ? h('button', { 'aria-label': 'Take back this delivery', onclick: async () => { if (!confirm('Take back this delivery? The quantities come off the lines; the packing slip stays filed.')) return; const r = await api('POST', '/office-delivery-remove', { id: dv.id }); if (!r.ok) { state.errors = errsOf(r, 'That didn’t work.'); render(); return } await purOpenPo(p.id) } }, '✕') : null))) : null,
+			state.notes.length ? h('div', { class: 'clo-note', role: 'status' }, state.notes.map((n) => h('div', {}, n))) : null,
+			// Invoices
+			p.id ? h('div', { class: 'clo-chat' },
+				h('h4', {}, 'Supplier invoices and receipts'),
+				p.invoices.length ? p.invoices.map((x) => h('div', {}, `${fmtDay(x.docDate)} · ${x.vendor || (x.kind === 'invoice' ? 'Invoice' : 'Receipt')}${x.invoiceNumber ? ' #' + x.invoiceNumber : ''} · ${money2(x.amount)}`, x.paidHow === 'invoice' ? (x.settledAt ? ' · paid' : ' · unpaid') : ''))
+					: h('p', { class: 'clo-hint' }, 'None linked yet.'),
+				h('p', {}, `PO ${money2(p.total)} · invoiced ${money2(p.invoiced)}`),
+				h('button', {
+					onclick: () => {
+						state.tab = 'receipts'
+						state.rfiles = []
+						edit('receipt')
+						Object.assign(state.draft, { kind: 'invoice', paidHow: 'invoice', jobId: p.jobId, poId: p.id, vendor: p.supplierName || '' })
+						render()
+					},
+				}, '+ Add the supplier’s invoice')) : null)
 	}
 
 	function nextNumbers() {
@@ -1405,7 +1912,7 @@
 		const f = state.file
 		return h('div', { class: 'clo-load' },
 			h('h3', {}, 'Back up'),
-			h('p', {}, 'Download everything CrewLedger keeps (companies, people, jobs, quotes, time, crew sheets, pay periods, receipts, time-off requests, PTO hours; pay rates only if you see pay rates) as one file for your own backup. Nothing is changed.'),
+			h('p', {}, 'Download everything CrewLedger keeps (companies, people, jobs, quotes, time, crew sheets, pay periods, receipts, time-off requests, PTO hours, suppliers, material lists, quote requests and POs; pay rates only if you see pay rates) as one file for your own backup. Nothing is changed.'),
 			h('button', { disabled: state.exporting, onclick: downloadAll }, state.exporting ? 'Preparing…' : 'Download all data'),
 			h('h3', { style: 'margin-top:24px' }, 'Load a setup file'),
 			h('p', {}, 'Load companies, people, jobs and quotes from a setup file (.json). New rows are added and empty fields filled in; anything already in CrewLedger is kept, and what the file would have changed is listed. Nothing is deleted. Folders are only linked: nothing in Files is made, moved, renamed or deleted. Deck cards named in the file are linked and retitled (their old title is kept in the card’s description), not duplicated.'),
@@ -1463,7 +1970,7 @@
 				noCompanies && isOffice() && !['load', 'companies'].includes(state.tab)
 					? h('div', { class: 'clo-note' }, 'Start by adding your companies, or load a setup file.') : null,
 				h('div', { class: 'clo-main' + (state.editing ? ' with-panel' : '') },
-					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, people: viewPeople, pto: viewPto, rates: viewRates, companies: viewCompanies, load: viewLoad })[state.tab]()),
+					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, purchasing: viewPurchasing, people: viewPeople, pto: viewPto, rates: viewRates, companies: viewCompanies, load: viewLoad })[state.tab]()),
 					panel()),
 			]
 		}
@@ -1471,7 +1978,7 @@
 		const focusKey = active && root.contains(active) ? (active.id || active.getAttribute('aria-label')) : null
 		const caret = focusKey && active.selectionStart !== undefined ? active.selectionStart : null
 		const tabs = !state.data || isOffice()
-			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['people', 'People'], ['pto', 'PTO']]
+			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['people', 'People'], ['pto', 'PTO']]
 				.concat(state.data && (state.data.seesRates || state.data.ratesNobodyYet) ? [['rates', 'Pay rates']] : [])
 				.concat([['companies', 'Companies'], ['load', 'Back up and load']])
 			: [['quotes', 'Quotes']]
@@ -1479,7 +1986,7 @@
 			h('header', { class: 'clo-head' },
 				h('h2', {}, 'CrewLedger office'),
 				h('nav', { class: 'clo-tabs', 'aria-label': 'Office sections' }, tabs.map(([k, l]) =>
-					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; if (k === 'pto') P().data = null; if (k === 'rates') R().data = null; render(); if (k === 'approve') apprInit() } }, l))),
+					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; if (k === 'pto') P().data = null; if (k === 'rates') R().data = null; if (k === 'purchasing') { PU().msg = ''; PU().err = ''; PU().pos = null; PU().suppliers = null } render(); if (k === 'approve') apprInit() } }, l))),
 				state.flash ? h('span', { class: 'clo-flash', role: 'status' }, state.flash) : null,
 				h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/') }, 'My time')),
 			body,

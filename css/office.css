@@ -74,3 +74,16 @@ button.clo-link { background: none; border: none; padding: 0; min-height: 0; col
 .clo-mini input{width:110px;min-height:34px}
 .clo-minirow select{max-width:100%}
 .clo-fit{table-layout:fixed}.clo-fit td,.clo-fit td *{overflow-wrap:anywhere;white-space:normal}
+.clo-field .clo-check input,.clo-check input[type=checkbox]{width:auto;min-height:auto}
+.clo-field .clo-check{font-weight:400}
+.clo-poline{border:1px solid var(--color-border);border-radius:var(--border-radius-large);padding:8px;margin-bottom:8px}
+.clo-poline textarea{width:100%;margin:0 0 6px}
+.clo-poline-nums{display:grid;grid-template-columns:1fr 1fr 1.3fr auto;gap:6px;align-items:end}
+.clo-poline-nums label{display:flex;flex-direction:column;font-size:12px;color:var(--color-text-maxcontrast);gap:2px}
+.clo-poline-nums input{width:100%;margin:0;min-width:0}
+.clo-poline-amt{font-weight:600;padding-bottom:8px;white-space:nowrap}
+.clo-rcv{display:flex;gap:6px}
+.clo-rcv input{flex:1;min-width:0}
+.clo-root .clo-check input[type=checkbox]{margin:0;height:16px;width:16px;min-height:0}
+.clo-field .clo-check{margin:2px 0}
+.clo-toolbar input[aria-label="Search suppliers"],.clo-toolbar input[aria-label="Search POs"]{min-width:240px}

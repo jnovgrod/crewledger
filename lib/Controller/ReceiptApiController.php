@@ -10,6 +10,7 @@ use OCA\CrewLedger\Db\EntryMapper;
 use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Db\JobMapper;
 use OCA\CrewLedger\Service\EntryService;
+use OCA\CrewLedger\Service\PurchasingService;
 use OCA\CrewLedger\Service\ReceiptService;
 use OCA\CrewLedger\Service\SetupService;
 use OCP\AppFramework\Http;
@@ -31,6 +32,7 @@ class ReceiptApiController extends OCSController {
 		private JobMapper $jobs,
 		private CompanyMapper $companies,
 		private EntryMapper $entryMapper,
+		private PurchasingService $purchasing,
 		private ?string $userId,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -84,6 +86,9 @@ class ReceiptApiController extends OCSController {
 			'kinds' => ReceiptService::KINDS,
 			'paid' => ReceiptService::PAID,
 			'todayJobId' => $today,
+			// 0.4.7: open POs a receipt can point to (material ordered ahead, paid at pickup). No prices.
+			'pos' => array_map(fn ($po) => ['id' => $po['id'], 'number' => $po['number'], 'jobId' => $po['jobId'], 'supplierName' => $po['supplierName']],
+				$this->purchasing->openForPhone($p, $office)),
 			'office' => $office,
 		]);
 	}
