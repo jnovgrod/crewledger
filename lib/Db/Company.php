@@ -46,6 +46,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setReceiptsFolder(?string $receiptsFolder)
  * @method ?string getCards()
  * @method void setCards(?string $cards)
+ * @method ?string getTimeoffChat()
+ * @method void setTimeoffChat(?string $timeoffChat)
  * @method void setQuotingCode(?string $quotingCode)
  * @method void setQuoteSubfolders(?string $quoteSubfolders)
  */
@@ -64,6 +66,7 @@ class Company extends Entity implements JsonSerializable {
 	protected $estimateTemplate = null;
 	protected $quoteSubfolders = null;
 	protected $quotingCode = null;
+	protected $timeoffChat = null;
 	protected $cards = null;
 	protected $receiptsFolder = null;
 	protected $jobNumbering = null;
@@ -92,6 +95,7 @@ class Company extends Entity implements JsonSerializable {
 		$this->addType('estimateTemplate', 'string');
 		$this->addType('receiptsFolder', 'string');
 		$this->addType('cards', 'string');
+		$this->addType('timeoffChat', 'string');
 		$this->addType('quotingCode', 'string');
 		$this->addType('quoteSubfolders', 'string');
 		$this->addType('jobNumbering', 'string');
@@ -123,6 +127,7 @@ class Company extends Entity implements JsonSerializable {
 			'estimateTemplate' => $this->estimateTemplate,
 			'quoteSubfolders' => $this->quoteSubfolders,
 			'quotingCode' => $this->quotingCode,
+			'timeoffChat' => $this->timeoffChat,
 			'cards' => $this->cards,
 			'receiptsFolder' => $this->receiptsFolder,
 			'jobNumbering' => $this->jobNumbering,

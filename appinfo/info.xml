@@ -18,7 +18,7 @@
 - Won quotes become jobs: job number, folders, crew chat and Deck card in one step
 - Deck cards for quotes and jobs, archived when a job closes or a quote has been lost a while
 - A Talk chat for each job, with the crew and a shared folder for photos and drawings]]></description>
-	<version>0.4.4</version>
+	<version>0.4.5</version>
 	<licence>agpl</licence>
 	<author mail="362876789+jnovgrod@users.noreply.github.com" homepage="https://github.com/jnovgrod">Jordan Novgrod</author>
 	<namespace>CrewLedger</namespace>

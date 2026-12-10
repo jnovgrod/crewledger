@@ -17,6 +17,7 @@
 		pickerFor: 'self',
 		fq: { data: null, draft: null, errors: [], saving: false, flash: '' },
 		rc: { data: null, draft: null, files: [], errors: [], saving: false, flash: '', jobQuery: '' },
+		to: { data: null, draft: null, errors: [], saving: false, flash: '' },
 		tried: false, errors: [], editingId: null, picker: false, query: '', sections: null, closedPrompt: null, saving: false, flash: '',
 	}
 
@@ -738,7 +739,7 @@
 					R.draft = { kind: 'receipt', paidHow: 'card', jobId: R.data.todayJobId || '', docDate: (() => { const t = new Date(); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 10) })(), vendor: '', amount: '', card: '', note: '' }
 					render()
 				},
-			}, '+ Add a receipt or invoice'),
+			}, '+ Add a receipt'),
 			h('div', { class: 'cl-sec' }, 'Yours'),
 			R.data.receipts.length === 0 ? h('p', { class: 'cl-muted' }, 'None yet.') : null,
 			h('div', { class: 'cl-list' }, R.data.receipts.map((x) => h('div', { class: 'cl-row' },
@@ -779,8 +780,7 @@
 					f.url ? h('img', { src: f.url, alt: '', style: 'height:48px;vertical-align:middle;margin-right:6px' }) : null,
 					f.name.length > 24 ? f.name.slice(0, 22) + '…' : f.name, ' ',
 					h('button', { class: 'cl-iconbtn', 'aria-label': 'Remove ' + f.name, onclick: () => { R.files.splice(i, 1); render() } }, '×')))) : null,
-				h('span', { class: 'cl-muted' }, 'Several photos for a long invoice are fine.')) : null,
-			chips('kind', D.kinds, (k) => { if (k === 'invoice') d.paidHow = 'invoice' }),
+				h('span', { class: 'cl-muted' }, 'Several photos for a long receipt are fine.')) : null,
 			h('div', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'Job or overhead code'),
 				h('input', { class: 'cl-input', placeholder: 'Search number, customer or code', value: R.jobQuery, 'aria-label': 'Search receipt jobs',
@@ -789,7 +789,9 @@
 					h('option', { value: '' }, 'Pick one…'),
 					job && !jobs.includes(job) ? h('option', { value: String(job.id), selected: true }, job.label) : null,
 					jobs.map((j) => h('option', { value: String(j.id), selected: String(j.id) === String(d.jobId) }, (j.kind === 'overhead' ? '(overhead) ' : '') + j.label)))),
-			h('div', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'How was it paid?'), chips('paidHow', D.paid)),
+			h('div', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'How was it paid?'),
+				// Invoices to pay are the office's; the field picks between these three.
+				chips('paidHow', Object.fromEntries(Object.entries(D.paid).filter(([k]) => k !== 'invoice' || d.paidHow === 'invoice')))),
 			d.paidHow === 'card' ? (co && co.cards.length
 				? h('div', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Which card?'),
 					h('div', { class: 'cl-chips' }, co.cards.map((c) => h('button', { class: 'cl-chip' + (d.card === c ? ' on' : ''), onclick: () => { d.card = c; render() } }, c))))
@@ -797,8 +799,6 @@
 			input('vendor', 'Vendor', { placeholder: 'e.g. the supply house' }),
 			input('amount', 'Amount', { inputmode: 'decimal', placeholder: '0.00' }),
 			input('docDate', 'Date', { type: 'date' }),
-			d.kind === 'invoice' || d.paidHow === 'invoice' ? input('invoiceNumber', 'Invoice number') : null,
-			d.paidHow === 'invoice' ? input('dueDate', 'Due date', { type: 'date' }) : null,
 			h('label', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Note'),
 				h('textarea', { class: 'cl-input', rows: 2, oninput: (e) => { d.note = e.target.value } }, d.note || '')),
 			!d.id ? h('p', { class: 'cl-muted' }, 'Leave vendor or amount empty if you’re in a hurry; the office can fill them in.') : null,
@@ -818,7 +818,7 @@
 						if (!token) { R.saving = false; R.errors = ['A photo didn’t send. Check the connection and try again.']; render(); return }
 						uploads.push({ token, name: f.name })
 					}
-					const body = { kind: d.kind, paidHow: d.paidHow, jobId: Number(d.jobId), card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, invoiceNumber: d.invoiceNumber, dueDate: d.dueDate, note: d.note }
+					const body = { kind: d.kind || 'receipt', paidHow: d.paidHow, jobId: Number(d.jobId), card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, note: d.note }
 					const r = d.id ? await api('POST', '/receipt-update', { id: d.id, data: body }) : await api('POST', '/receipts', { data: Object.assign(body, { uploads }) })
 					R.saving = false
 					if (!r.ok) { R.flash = ''; R.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
@@ -839,6 +839,78 @@
 		]
 	}
 
+	// --- time off requests (04): posted in the company's time-off chat ---------
+	const localToday = () => { const t = new Date(); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 10) }
+
+	async function loadTimeOff() {
+		const r = await api('GET', '/timeoff')
+		state.to.data = r.ok ? r.data : { mine: [], upcoming: [], chatSet: false, error: (r.data && r.data.message) || 'Couldn’t load time off.' }
+	}
+
+	function viewTimeOff() {
+		const T = state.to
+		if (!T.data) return [h('p', { class: 'cl-muted' }, 'Loading…')]
+		if (T.data.error) return [h('div', { class: 'cl-note warn' }, T.data.error)]
+		const d = T.draft
+		if (d) {
+			return [
+				h('label', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'First day off'),
+					h('input', { class: 'cl-input', type: 'date', value: d.from, min: localToday(), onchange: (e) => { d.from = e.target.value; if (!d.to || d.to < d.from) d.to = d.from; render() } })),
+				h('label', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Last day off'),
+					h('input', { class: 'cl-input', type: 'date', value: d.to, min: d.from || localToday(), onchange: (e) => { d.to = e.target.value } })),
+				h('label', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Reason'),
+					h('textarea', { class: 'cl-input', rows: 2, placeholder: 'e.g. vacation, appointment, family', oninput: (e) => { d.reason = e.target.value } }, d.reason || '')),
+				h('p', { class: 'cl-muted' }, 'This goes in the time-off chat, so everyone sees who is off when. The office notes it; no approval needed.'),
+				T.errors.length ? h('div', { class: 'cl-note warn', role: 'alert' }, T.errors.map((e) => h('div', {}, e))) : null,
+				h('button', {
+					class: 'cl-save', disabled: T.saving,
+					onclick: async () => {
+						T.errors = []
+						if (!d.from) T.errors.push('Pick the first day off.')
+						if (!(d.reason || '').trim()) T.errors.push('Give a reason.')
+						if (T.errors.length) { render(); return }
+						T.saving = true; render()
+						const r = await api('POST', '/timeoff', { from: d.from, to: d.to || d.from, reason: d.reason })
+						T.saving = false
+						if (!r.ok) { T.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
+						T.draft = null
+						T.flash = 'Posted: off ' + r.data.request.span + '.' + (r.data.notes && r.data.notes.length ? ' ' + r.data.notes.join(' ') : '')
+						await loadTimeOff()
+						render()
+					},
+				}, T.saving ? 'Sending…' : 'Send request'),
+				h('button', { class: 'cl-chip', onclick: () => { T.draft = null; T.errors = []; render() } }, 'Cancel'),
+			]
+		}
+		const today = localToday()
+		return [
+			T.flash ? h('div', { class: 'cl-note info', role: 'status' }, T.flash) : null,
+			!T.data.chatSet ? h('div', { class: 'cl-note warn' }, 'The office hasn’t picked the time-off chat yet, so requests are saved but not posted.') : null,
+			h('button', { class: 'cl-save', onclick: () => { T.flash = ''; T.errors = []; T.draft = { from: today, to: today, reason: '' }; render() } }, '+ Request time off'),
+			h('div', { class: 'cl-sec' }, 'Who’s off'),
+			T.data.upcoming.length === 0 ? h('p', { class: 'cl-muted' }, 'Nobody has asked for time off coming up.') : null,
+			h('div', { class: 'cl-list' }, T.data.upcoming.map((x) => h('div', { class: 'cl-row' },
+				h('span', {}, h('strong', {}, x.personName || ''), h('div', { class: 'cl-muted' }, x.span))))),
+			h('div', { class: 'cl-sec' }, 'Your requests'),
+			T.data.mine.length === 0 ? h('p', { class: 'cl-muted' }, 'None yet.') : null,
+			h('div', { class: 'cl-list' }, T.data.mine.map((x) => h('div', { class: 'cl-row' },
+				h('span', {},
+					h('div', {}, h('strong', {}, x.span), x.status === 'cancelled' ? h('span', { class: 'cl-muted' }, ' · cancelled') : null),
+					h('div', { class: 'cl-muted' }, x.reason || '')),
+				x.status !== 'cancelled' && x.endDate >= today ? h('button', {
+					class: 'cl-chip',
+					onclick: async () => {
+						if (!confirm(`Cancel time off ${x.span}? The chat gets a note that you’re not off after all.`)) return
+						const r = await api('POST', '/timeoff-cancel', { id: x.id })
+						if (!r.ok) { T.flash = ((r.data && r.data.errors) || ['That didn’t work.']).join(' '); render(); return }
+						T.flash = 'Cancelled.'
+						await loadTimeOff()
+						render()
+					},
+				}, 'Cancel') : null))),
+		]
+	}
+
 	function render() {
 		const root = document.getElementById('crewledger-app')
 		if (!root) return
@@ -850,29 +922,39 @@
 			kids.push(h('p', { class: 'cl-muted' }, 'Loading…'))
 		} else {
 			kids.push(h('div', { class: 'cl-head' },
-				h('h2', {}, { week: 'My week', crew: 'Crew sheets', day: 'My time', quotes: 'Quotes', receipts: 'Receipts' }[state.tab]),
+				h('h2', {}, { week: 'My week', crew: 'Crew sheets', day: 'My time', quotes: 'Quotes', receipts: 'Receipts', timeoff: 'Time off' }[state.tab]),
 				h('span', { class: 'cl-muted' }, `${state.me.person.displayName} · ${state.me.company ? state.me.company.name : ''}`,
 					state.me.canManage ? [' · ', h('a', { class: 'cl-link', href: OC.generateUrl('/apps/crewledger/office') }, 'Office')] : null)))
+			// The timesheet has its own views: crew sheets (foremen), my day, my week.
+			const sheetViews = state.me.person.isForeman ? [['crew', 'Crew'], ['day', 'My day'], ['week', 'Week']] : [['day', 'Day'], ['week', 'Week']]
+			const onSheet = sheetViews.some(([k]) => k === state.tab)
+			const go = async (k) => {
+				state.tab = k
+				C().draft = null
+				if (k === 'week') await loadWeek()
+				else if (k === 'crew') await loadCrew()
+				else if (k === 'quotes') await loadQuotes()
+				else if (k === 'receipts') await loadReceipts()
+				else if (k === 'timeoff') await loadTimeOff()
+				else await loadDay()
+				render()
+			}
+			if (onSheet) {
+				state.lastSheet = state.tab
+				kids.push(h('div', { class: 'cl-chips', role: 'tablist', 'aria-label': 'Timesheet views' }, sheetViews.map(([k, l]) =>
+					h('button', { class: 'cl-chip' + (state.tab === k ? ' on' : ''), role: 'tab', 'aria-selected': state.tab === k ? 'true' : 'false', onclick: () => go(k) }, l))))
+			}
 			if (state.tab === 'crew') kids.push(...(C().draft ? viewCrewSheet() : viewCrewList()))
 			else if (state.tab === 'quotes') kids.push(...viewQuotes())
 			else if (state.tab === 'receipts') kids.push(...viewReceipts())
+			else if (state.tab === 'timeoff') kids.push(...viewTimeOff())
 			else kids.push(...(state.tab === 'week' ? viewWeek() : viewDay()))
-			const tabs = (state.me.person.isForeman ? [['crew', 'Crew'], ['day', 'My day'], ['week', 'Week']] : [['day', 'Day'], ['week', 'Week']])
+			const tabs = [['sheet', 'Timesheet'], ['receipts', 'Receipts'], ['timeoff', 'Time off']]
 				.concat(state.me.person.startQuotes ? [['quotes', 'Quotes']] : [])
-				.concat([['receipts', 'Receipts']])
-			kids.push(h('nav', { class: 'cl-tabs', style: `grid-template-columns:repeat(${tabs.length},minmax(0,1fr))`, 'aria-label': 'Time sections' },
+			kids.push(h('nav', { class: 'cl-tabs', style: `grid-template-columns:repeat(${tabs.length},minmax(0,1fr))`, 'aria-label': 'Sections' },
 				tabs.map(([k, l]) => h('button', {
-					class: state.tab === k ? 'on' : '',
-					onclick: async () => {
-						state.tab = k
-						C().draft = null
-						if (k === 'week') await loadWeek()
-						else if (k === 'crew') await loadCrew()
-						else if (k === 'quotes') await loadQuotes()
-						else if (k === 'receipts') await loadReceipts()
-						else await loadDay()
-						render()
-					},
+					class: (k === 'sheet' ? onSheet : state.tab === k) ? 'on' : '',
+					onclick: () => go(k === 'sheet' ? (state.lastSheet || sheetViews[0][0]) : k),
 				}, l))))
 			if (state.tab === 'crew' && C().adding) kids.push(viewAddPeople())
 			if (state.picker) kids.push(viewPicker())

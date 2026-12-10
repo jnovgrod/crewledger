@@ -8,6 +8,7 @@ use OCA\CrewLedger\AppInfo\Application;
 use OCA\CrewLedger\Service\EntryRules;
 use OCA\CrewLedger\Service\EntryService;
 use OCA\CrewLedger\Service\FieldQuoteService;
+use OCA\CrewLedger\Service\TimeOffService;
 use OCA\CrewLedger\Service\PickerService;
 use OCA\CrewLedger\Service\SetupService;
 use OCP\AppFramework\Http;
@@ -24,6 +25,7 @@ class TimeApiController extends OCSController {
 		private PickerService $picker,
 		private SetupService $setup,
 		private FieldQuoteService $fieldQuotes,
+		private TimeOffService $timeOff,
 		private ?string $userId,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -146,5 +148,36 @@ class TimeApiController extends OCSController {
 		@set_time_limit(0);
 		$r = $this->fieldQuotes->start($person, (string)$this->userId, $data);
 		return new DataResponse($r, $r['errors'] === [] ? Http::STATUS_CREATED : Http::STATUS_UNPROCESSABLE_ENTITY);
+	}
+
+	/** Your time-off requests and who in your company is off coming up. */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/timeoff')]
+	public function timeOff(): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		return new DataResponse($this->timeOff->overview($person));
+	}
+
+	/** Ask for time off: posted in the company's time-off chat. */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/timeoff')]
+	public function requestTimeOff(string $from, ?string $to = null, string $reason = ''): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		$r = $this->timeOff->request($person, (string)$this->userId, $from, $to, $reason);
+		return new DataResponse($r, $r['errors'] === [] ? Http::STATUS_CREATED : Http::STATUS_UNPROCESSABLE_ENTITY);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/timeoff-cancel')]
+	public function cancelTimeOff(int $id): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		$errors = $this->timeOff->cancel($id, $person, (string)$this->userId, $this->setup->canManage($this->userId));
+		return new DataResponse(['errors' => $errors], $errors === [] ? Http::STATUS_OK : Http::STATUS_UNPROCESSABLE_ENTITY);
 	}
 }

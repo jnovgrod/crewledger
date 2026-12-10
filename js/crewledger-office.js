@@ -166,6 +166,7 @@
 			['localityCodes', 'Locality numbers', 'text', 'e.g. 1 = Some City; 2 = Some County. A county not on the list is 0.'],
 			['receiptsFolder', 'Receipts folder', 'text', 'Where receipts for overhead (and jobs without an office folder) are filed, by year and month, e.g. “Data/Receipts”. Job receipts go in the job’s office folder › Receipts.'],
 			['cards', 'Company cards', 'text', 'One per card, separated by ; e.g. “1234 Amex; 5678 Visa shop”. Shown as choices when a receipt was paid by card.'],
+			['timeoffChat', 'Time off chat', 'text', 'The chat where time-off requests from the phone are posted: paste the chat’s link, or type its exact name (e.g. “Time off”).'],
 			['quotingCode', 'Quoting code', 'text', 'The overhead code quoting time goes on, e.g. 0099. Time on a quote is logged there with the quote named, and moves to the job if the quote is won. Empty = the overhead code named “Quoting”.'],
 			['lostCardDays', 'Archive lost Deck cards after (days)', 'text', 'Empty = 30. 0 = never. A closed job’s card is archived when it closes and comes back if it’s reopened.'],
 			['crewGroup', 'Crew group', 'text', 'Nextcloud group kept in step with this company’s people; everyone in it joins each job chat. Leave empty for the default.'],

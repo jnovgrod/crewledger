@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.5 – unreleased
+- The phone app has three sections at the bottom: **Timesheet** (Crew / My day / Week for foremen, Day / Week for everyone else), **Receipts** and **Time off** (plus Quotes for people who start quotes)
+- Phone receipts are simpler: always a receipt, bought by the person entering it, paid by company card unless they pick paid personally or company check or cash; no invoice number or due date (supplier invoices stay in the office)
+- **Time off requests** from the phone: first and last day (a date picker) and a reason. Posted by the person in their company's time-off chat (company setting "Time off chat": the chat's link or exact name), so everyone sees who is off when; the person is added to the chat if needed. The phone shows who's off coming up and your own requests; cancelling posts "Not off … after all". Requests are noted, not approved
+
 ## 0.4.4 – 2026-12-09
 - **+ New job** (Jobs tab) gives the next job number from the company's counter, the same way Won does (leave the number empty; type one only for an odd case, or tick "Sales rep's job" and type his number). It then makes the office folder `<Jobs folder>/<year>/<number> Customer description`, the crew folder, the job chat and a Deck card in Won, and shows how each step went, with "Retry steps that didn't work". Overhead codes and standing jobs are added with "+ Overhead or standing job" (the old form)
 - Setup file: `quoteNext` on a company sets where this year's quote numbering starts (e.g. 201 for AB26-201), only while that counter hasn't started; the load lists what it did. Job numbering needs nothing: it continues after the highest job number already loaded
