@@ -68,6 +68,27 @@
 			['crewFolders', 'Crew folders (in your Files)', 'textarea', 'One per line. Linked only, shared into the job chat.'],
 			['notes', 'Notes', 'textarea'],
 		],
+		newjob: () => {
+			const c = state.data.companies.find((x) => x.id === Number(state.draft.companyId))
+			const next = state.data.jobNext && c && state.data.jobNext[c.id] ? state.data.jobNext[c.id].job : null
+			const rep = c && c.salesRefPrefix
+			return [
+				['companyId', 'Company', 'select', companyOptions()],
+				state.draft.salesRep
+					? ['number', 'Sales rep’s job number', 'text', `His job number, e.g. 1234 or 26-1234; it becomes ${rep || ''}26-1234.`]
+					: ['number', 'Job number', 'text', next ? `Leave empty for the next number: ${next}. Type one only for an odd case.` : 'Leave empty for the next number.'],
+				rep ? ['salesRep', `Sales rep’s job (number ${rep} + his job number)`, 'check'] : null,
+				['customer', 'Customer', 'text'],
+				['description', 'Description', 'text', 'Part number, scope or building'],
+				['workType', 'Type of work', 'select', [['', '—']].concat(Object.entries(WORK_LABEL)), 'Decides the crew folder and Deck board'],
+				['jobCode', 'Job code', 'text', 'Type of work code from the company’s list, e.g. PM or SS'],
+				['sitePlace', 'Job site town', 'text', 'Leave empty for shop-only work'],
+				['siteState', 'Job site state', 'text', 'Two letters, e.g. MD'],
+				['siteCounty', 'Site county or city', 'text', 'From the company’s locality list'],
+				['prevailing', 'Prevailing wage job', 'check'],
+				['notes', 'Notes', 'textarea'],
+			].filter(Boolean)
+		},
 		quote: () => [
 			['companyId', 'Company', 'select', companyOptions()],
 			['customer', 'Customer', 'text'],
@@ -154,7 +175,8 @@
 		} else {
 			const firstCo = state.data.companies[0] ? state.data.companies[0].id : null
 			state.draft = {
-				job: { companyId: firstCo, kind: 'job', status: 'open', pinned: false, prevailing: false },
+				job: { companyId: firstCo, kind: 'overhead', status: 'open', pinned: false, prevailing: false },
+				newjob: { companyId: firstCo, salesRep: false, prevailing: false, workType: '' },
 				quote: { companyId: state.qfilter.company ? Number(state.qfilter.company) : firstCo, estimatorId: '', workType: '', salesRep: false },
 				person: { companyId: firstCo, entryMode: 'self', onPayroll: true, active: true, uid: '' },
 				company: { payPeriodDays: 7, jobNumbering: 'serial' },
@@ -169,6 +191,25 @@
 		state.saving = true
 		render()
 		const kind = state.editing
+		if (kind === 'newjob') {
+			const r = await api('POST', '/office-new-job', { data: state.draft })
+			state.saving = false
+			if (!r.ok) {
+				state.errors = (r.data && (r.data.errors || [r.data.message])) || ['Could not add the job.']
+				render()
+				return
+			}
+			state.data.jobs.push(r.data.job)
+			if (r.data.jobNext) state.data.jobNext = r.data.jobNext
+			// Open the new job so its number and how each step went are seen.
+			state.editing = 'job'
+			state.draft = { ...r.data.job }
+			state.errors = []
+			state.flash = 'Added job ' + r.data.job.number
+			render()
+			setTimeout(() => { state.flash = ''; render() }, 4000)
+			return
+		}
 		const newQuote = kind === 'quote' && !state.draft.id
 		const r = newQuote
 			? await api('POST', '/office-quote', { data: state.draft })
@@ -366,7 +407,7 @@
 	// --- views -----------------------------------------------------------------
 	function field([name, label, type, extra]) {
 		const v = state.draft[name]
-		const set = (val) => { state.draft[name] = val }
+		const set = (val) => { state.draft[name] = val; if (state.editing === 'newjob' && (name === 'companyId' || name === 'salesRep')) render() }
 		const id = 'clo-f-' + name
 		if (type === 'check') {
 			return h('label', { class: 'clo-check' },
@@ -512,10 +553,11 @@
 
 	function stepList(job) {
 		const steps = parseSteps(job)
-		return h('ul', { class: 'clo-steps' }, Object.keys(STEP_LABEL).map((k) => {
+		const byHand = !job.quoteId
+		return h('ul', { class: 'clo-steps' }, Object.keys(STEP_LABEL).filter((k) => !(byHand && k === 'hours')).map((k) => {
 			const st = steps[k]
 			const mark = !st ? '…' : (st.ok ? '✓' : '✗')
-			return h('li', { class: st && !st.ok ? 'clo-warn' : '' }, `${mark} ${STEP_LABEL[k]}`, st && st.msg ? h('span', { class: 'clo-hint' }, ' — ' + st.msg) : null)
+			return h('li', { class: st && !st.ok ? 'clo-warn' : '' }, `${mark} ${byHand && k === 'folder' ? 'Office folder made' : STEP_LABEL[k]}`, st && st.msg ? h('span', { class: 'clo-hint' }, ' — ' + st.msg) : null)
 		}))
 	}
 
@@ -564,10 +606,11 @@
 
 	function jobWonSection() {
 		const d = state.draft
-		if (d.kind !== 'job' || !d.quoteId) return null
+		const byHand = !d.quoteId && parseSteps(d).via === 'new job'
+		if (d.kind !== 'job' || (!d.quoteId && !byHand)) return null
 		const quote = jobById(d.quoteId)
 		const m = d.targetMargin !== null && d.targetMargin !== undefined ? (d.targetMargin * 100).toFixed(1) + ' %' : '—'
-		return h('div', { class: 'clo-chat' }, h('h4', {}, 'From quote ' + (quote ? quote.number : '')),
+		return h('div', { class: 'clo-chat' }, h('h4', {}, byHand ? 'Added by hand' : 'From quote ' + (quote ? quote.number : '')),
 			h('p', {}, `Hour budget ${d.budgetHours ?? '—'} h · sold ${money(d.soldValue) || '—'} · target margin ${m}`),
 			d.crewFolders ? h('p', { class: 'clo-hint' }, 'Crew folder: ', d.crewFolders.split('\n').map((p) => h('a', { class: 'clo-back', href: filesUrl(p), target: '_blank', rel: 'noopener' }, p + ' ↗ '))) : null,
 			stepList(d),
@@ -623,12 +666,13 @@
 	function panel() {
 		if (!state.editing) return null
 		if (state.editing === 'quote' && !isOffice()) return followupPanel()
-		const title = { job: 'job', quote: 'quote', person: 'person', company: 'company' }[state.editing]
+		const title = { job: state.draft.id ? 'job' : 'code or standing job', newjob: 'job', quote: 'quote', person: 'person', company: 'company' }[state.editing]
 		return h('aside', { class: 'clo-panel', 'aria-label': 'Edit ' + title },
 			h('h3', {}, state.editing === 'quote' && state.draft.id ? 'Quote ' + state.draft.number : (state.draft.id ? 'Edit ' : 'New ') + title),
 			state.notes.length ? h('div', { class: 'clo-note', role: 'status' }, state.notes.map((n) => h('div', {}, n))) : null,
 			state.editing === 'quote' && state.draft.id ? quoteSection() : null,
 			state.editing === 'quote' && state.draft.id ? wonSection() : null,
+			state.editing === 'newjob' ? h('p', { class: 'clo-hint' }, 'CrewLedger gives the number, makes the office folder (Jobs folder / year / number customer description), the crew folder, the job chat and a Deck card in Won.') : null,
 			FORMS[state.editing]().map(field),
 			state.editing === 'quote' && !state.draft.id ? quoteSection() : null,
 			state.editing === 'job' && state.draft.id ? jobWonSection() : null,
@@ -678,7 +722,8 @@
 						await load()
 					},
 				}, 'Make chats for open jobs') : null,
-				h('button', { class: 'primary', onclick: () => edit('job') }, '+ New job')),
+				h('button', { onclick: () => edit('job') }, '+ Overhead or standing job'),
+				h('button', { class: 'primary', onclick: () => edit('newjob') }, '+ New job')),
 			table([
 				['Co', (j) => companyName(j.companyId)],
 				['Number', (j) => h('strong', {}, j.number)],
@@ -687,7 +732,7 @@
 				['Customer', (j) => j.customer || ''],
 				['Code', (j) => j.jobCode || ''],
 				['Description', (j) => j.description || ''],
-				['Site', (j) => j.siteState ? `${j.sitePlace}, ${j.siteState}` : ''],
+				['Site', (j) => [j.sitePlace, j.siteState].filter(Boolean).join(', ')],
 				['PW', (j) => yesNo(j.prevailing)],
 				['Status', (j) => j.status],
 				['Chat', (j) => (j.talkToken ? h('a', { class: 'clo-back', href: chatUrl(j.talkToken), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : '')],
@@ -898,7 +943,7 @@
 			state.result ? h('div', { class: 'clo-result', role: 'status' },
 				state.result.companies !== undefined ? h('p', {}, h('strong', {}, `Loaded ${state.result.companies} companies, ${state.result.people} people, ${state.result.jobs} jobs, ${state.result.quotes || 0} quotes; ${state.result.cards || 0} Deck cards linked.`)) : null,
 				state.result.errors.length ? h('div', { class: 'clo-err' }, h('strong', {}, 'Skipped:'), state.result.errors.map((e) => h('div', {}, e))) : null,
-				state.result.notes.length ? h('div', { class: 'clo-note' }, h('strong', {}, 'Needs a login before they can enter time:'), state.result.notes.map((e) => h('div', {}, e))) : null,
+				state.result.notes.length ? h('div', { class: 'clo-note' }, h('strong', {}, 'Notes:'), state.result.notes.map((e) => h('div', {}, e))) : null,
 				(state.result.linkNotes || []).length ? h('div', { class: 'clo-note' }, h('strong', {}, 'Folder and Deck links to check:'), state.result.linkNotes.map((e) => h('div', {}, e))) : null,
 				(state.result.changes || []).length ? h('div', { class: 'clo-note' }, h('strong', {}, `Kept CrewLedger’s values (${state.result.changes.length}); tick “Overwrite” to use the file’s:`), state.result.changes.map((e) => h('div', {}, e))) : null) : null)
 	}

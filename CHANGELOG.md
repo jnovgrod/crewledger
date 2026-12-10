@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.4.3 – unreleased
+## 0.4.4 – unreleased
+- **+ New job** (Jobs tab) gives the next job number from the company's counter, the same way Won does (leave the number empty; type one only for an odd case, or tick "Sales rep's job" and type his number). It then makes the office folder `<Jobs folder>/<year>/<number> Customer description`, the crew folder, the job chat and a Deck card in Won, and shows how each step went, with "Retry steps that didn't work". Overhead codes and standing jobs are added with "+ Overhead or standing job" (the old form)
+- Setup file: `quoteNext` on a company sets where this year's quote numbering starts (e.g. 201 for AB26-201), only while that counter hasn't started; the load lists what it did. Job numbering needs nothing: it continues after the highest job number already loaded
+- Jobs tab: a site with a state but no town no longer shows "null, MD"
+
+## 0.4.3 – 2026-12-09
 - Paid by both companies **from a date**: People › "Both companies pay from". Before that date the main company pays for all their hours; from it, each company pays for its own. The People list shows both companies (e.g. "AB + CD")
 - Loading a setup file again now ticks a setting the file has ticked if it was unticked here (0.4.2 kept the "no", so "works for both companies" didn't stick for someone already on the list). Active and approver are still never changed by a reload
 - Quoting time: hours on a quote go on the company's Quoting code (e.g. 0099) with the quote named, and move to the job if the quote is won. Picking the Quoting code on the phone asks "which quote?" (or "no particular quote"). Company setting "Quoting code"; empty = the overhead code named "Quoting". Approvals and payroll sheets show the quote number next to the code

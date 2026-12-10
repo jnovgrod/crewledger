@@ -11,6 +11,7 @@ use OCA\CrewLedger\Db\JobMapper;
 use OCA\CrewLedger\Service\DeckService;
 use OCA\CrewLedger\Service\ExportService;
 use OCA\CrewLedger\Service\PeopleMerge;
+use OCA\CrewLedger\Service\SetupCounters;
 use OCA\CrewLedger\Service\JobNumbers;
 use OCA\CrewLedger\Service\QuoteService;
 use OCA\CrewLedger\Service\SetupService;
@@ -41,6 +42,7 @@ class OfficeApiController extends OCSController {
 		private DeckService $deck,
 		private ExportService $export,
 		private PeopleMerge $merge,
+		private SetupCounters $counters,
 		private ITimeFactory $time,
 		private ?string $userId,
 	) {
@@ -169,7 +171,9 @@ class OfficeApiController extends OCSController {
 		if (!$this->setup->canManage($this->userId)) {
 			return $this->denied();
 		}
-		return new DataResponse($this->setup->import($file, (string)$this->userId, $overwrite));
+		$r = $this->setup->import($file, (string)$this->userId, $overwrite);
+		$r['notes'] = array_merge($r['notes'] ?? [], $this->counters->apply($file));
+		return new DataResponse($r);
 	}
 
 	/**
@@ -418,13 +422,34 @@ class OfficeApiController extends OCSController {
 	}
 
 	/**
+	 * Add a job by hand: next number from the counter (or a typed / sales rep's number), then its
+	 * office folder, crew folder, chat and Deck card, as for a won quote.
+	 *
+	 * @param array<string, mixed> $data
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-new-job')]
+	public function newJob(array $data): DataResponse {
+		if (!$this->setup->canManage($this->userId)) {
+			return $this->denied();
+		}
+		$r = $this->won->newJob($data, (string)$this->userId);
+		if ($r['job'] === null) {
+			return new DataResponse(['errors' => $r['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
+		@set_time_limit(0);
+		$f = $this->won->finish($r['job'], (string)$this->userId);
+		return new DataResponse(['job' => $f['job']->jsonSerialize(), 'steps' => $f['steps'], 'jobNext' => $this->jobNext()]);
+	}
+
+	/**
 	 * Retry the Won steps that didn't work (e.g. after fixing a folder setting).
 	 */
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-job-finish')]
 	public function finishWon(int $jobId): DataResponse {
 		$job = $this->jobs->getById($jobId);
-		if ($job === null || $job->getKind() !== 'job' || !$job->getQuoteId()) {
+		if ($job === null || $job->getKind() !== 'job' || (!$job->getQuoteId() && ($this->won->steps($job)['via'] ?? '') !== 'new job')) {
 			return new DataResponse(['message' => 'Unknown won job.'], Http::STATUS_NOT_FOUND);
 		}
 		if (!$this->canFollowUp($job)) {

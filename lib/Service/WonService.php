@@ -158,6 +158,88 @@ class WonService {
 		return ['job' => $job, 'errors' => []];
 	}
 
+	/**
+	 * A job added by hand (no quote): the next number from the company's counter, or a sales rep's or
+	 * other typed number; then the same steps as Won (office folder named with the number, crew folder,
+	 * chat, Deck card in Won). Overhead codes and standing jobs are still added with the plain form.
+	 *
+	 * @param array<string, mixed> $d companyId, number (empty = next), salesRep, customer, description,
+	 *                                workType, sitePlace, siteState, siteCounty, jobCode, prevailing, notes
+	 * @return array{job: ?Job, errors: list<string>}
+	 */
+	public function newJob(array $d, string $uid): array {
+		$c = $this->companies->getById((int)($d['companyId'] ?? 0));
+		if ($c === null) {
+			return ['job' => null, 'errors' => ['Pick the company.']];
+		}
+		$customer = trim((string)($d['customer'] ?? ''));
+		if ($customer === '') {
+			return ['job' => null, 'errors' => ['Enter the customer.']];
+		}
+		$code = strtoupper(trim((string)($d['jobCode'] ?? '')));
+		$codes = JobCode::codes($c->getJobCodes());
+		if ($code !== '' && $codes !== [] && !isset($codes[$code])) {
+			return ['job' => null, 'errors' => ["Job code {$code} isn’t on " . $c->getCode() . '’s list (' . implode(', ', array_keys($codes)) . ').']];
+		}
+		$state = strtoupper(trim((string)($d['siteState'] ?? '')));
+		if ($state !== '' && !preg_match('/^[A-Z]{2}$/', $state)) {
+			return ['job' => null, 'errors' => ['Job site state: two letters, e.g. MD.']];
+		}
+		$work = in_array($d['workType'] ?? '', ['fab', 'mach', 'mix', 'field'], true) ? (string)$d['workType'] : null;
+		$typed = trim((string)($d['number'] ?? ''));
+		$salesRep = !empty($d['salesRep']) && trim((string)$c->getSalesRefPrefix()) !== '';
+		$number = null;
+		if ($salesRep) {
+			$s = JobNumbers::salesRefNumber($c, $typed);
+			if ($s['number'] === null) {
+				return ['job' => null, 'errors' => [$typed === '' ? 'Enter the sales rep’s job number.' : (string)$s['error']]];
+			}
+			$number = $s['number'];
+		} elseif ($typed !== '') {
+			$number = strtoupper($typed);
+			if (!JobNumbers::validNumber($number)) {
+				return ['job' => null, 'errors' => ['Job numbers use letters, digits, - and . only.']];
+			}
+		}
+		if ($number !== null && $this->quotes->numberUsed($c, $number)) {
+			return ['job' => null, 'errors' => ["{$number} is already used. Leave the number empty to get the next one."]];
+		}
+		$year = (int)$this->time->getDateTime()->format('Y');
+		$now = $this->time->getTime();
+		$this->db->beginTransaction();
+		try {
+			$job = new Job();
+			$job->setCompanyId((int)$c->getId());
+			$job->setNumber($number ?? $this->numbers->allocate($c, $year));
+			$job->setKind('job');
+			$job->setStatus('open');
+			$job->setCustomer($customer);
+			$job->setDescription(trim((string)($d['description'] ?? '')) ?: null);
+			$job->setWorkType($work);
+			$job->setSitePlace(trim((string)($d['sitePlace'] ?? '')) ?: null);
+			$job->setSiteState($state ?: null);
+			$job->setSiteCounty(trim((string)($d['siteCounty'] ?? '')) ?: null);
+			$job->setJobCode($code ?: null);
+			$job->setPrevailing(!empty($d['prevailing']));
+			$job->setSalesRep($salesRep);
+			$job->setSalesRef($salesRep ? substr((string)$number, strlen(strtoupper(trim((string)$c->getSalesRefPrefix())))) : null);
+			$job->setNotes(trim((string)($d['notes'] ?? '')) ?: null);
+			$job->setPinned(false);
+			$job->setCreatedAt($now);
+			$job->setWonAt($now);
+			$job->setWonBy($uid);
+			$job->setWonSteps(json_encode(['via' => 'new job']) ?: null);
+			$job = $this->jobs->insert($job);
+			$this->log('job', (int)$job->getId(), 'create', $uid, ['number' => $job->getNumber(), 'via' => 'new job']);
+			$this->db->commit();
+		} catch (\Throwable $e) {
+			$this->db->rollBack();
+			$this->logger->error('CrewLedger could not add a job', ['exception' => $e]);
+			return ['job' => null, 'errors' => ['The job wasn’t added: ' . $e->getMessage()]];
+		}
+		return ['job' => $job, 'errors' => []];
+	}
+
 	private static function isLock(\Throwable $e): bool {
 		for ($x = $e; $x !== null; $x = $x->getPrevious()) {
 			if ($x instanceof \OCP\DB\Exception && in_array($x->getReason(), [\OCP\DB\Exception::REASON_DEADLOCK, \OCP\DB\Exception::REASON_LOCK_WAIT_TIMEOUT], true)) {
@@ -226,7 +308,13 @@ class WonService {
 
 		$run('folder', function () use ($c, $quote, &$job, $year, $uid) {
 			if ($quote === null) {
-				return ['ok' => true, 'msg' => 'No quote to move.'];
+				// A job added by hand: an office folder named with its number.
+				$r = $this->folders->ensureOfficeFolder($c, $job, $year, $uid);
+				if ($r['path'] === null) {
+					return ['ok' => false, 'msg' => implode(' ', $r['errors'])];
+				}
+				$job->setFolderPath($r['path']);
+				return ['ok' => true, 'msg' => trim($r['path'] . '. ' . implode(' ', $r['notes']))];
 			}
 			$r = $this->folders->moveQuoteFolder($c, $quote, $job, $year, $uid);
 			if ($r['path'] === null) {

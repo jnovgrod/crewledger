@@ -155,6 +155,43 @@ class JobFolders {
 	 *
 	 * @return array{path: ?string, errors: list<string>, notes: list<string>}
 	 */
+	/**
+	 * The office folder of a job added by hand: `<Jobs folder>/<year>/<number> Customer description`.
+	 * An existing folder of that name is used, not replaced.
+	 *
+	 * @return array{path: ?string, errors: list<string>, notes: list<string>}
+	 */
+	public function ensureOfficeFolder(Company $c, Job $job, int $year, string $uid): array {
+		$home = $this->root->getUserFolder($uid);
+		if ($job->getFolderPath()) {
+			try {
+				if ($home->get($job->getFolderPath()) instanceof Folder) {
+					return ['path' => $job->getFolderPath(), 'errors' => [], 'notes' => []];
+				}
+			} catch (\Throwable) {
+			}
+		}
+		$base = trim((string)$c->getJobsFolder(), '/ ');
+		if ($base === '' || !QuoteService::safePath($base)) {
+			return ['path' => null, 'errors' => ['No office folder: set “Jobs folder” for ' . $c->getCode() . ' on the Companies tab (e.g. “Data/Jobs”; the year is added).'], 'notes' => []];
+		}
+		$name = self::officeName($job, null);
+		try {
+			$parent = $this->mkdirs($home, array_merge(explode('/', $base), [(string)$year]), $base);
+			if ($parent->nodeExists($name)) {
+				$f = $parent->get($name);
+				if (!$f instanceof Folder) {
+					return ['path' => null, 'errors' => ["“{$base}/{$year}/{$name}” is a file, not a folder."], 'notes' => []];
+				}
+				return ['path' => $home->getRelativePath($f->getPath()), 'errors' => [], 'notes' => ['That folder was already there; it’s linked as is.']];
+			}
+			$f = $parent->newFolder($name);
+			return ['path' => $home->getRelativePath($f->getPath()), 'errors' => [], 'notes' => []];
+		} catch (\Throwable $e) {
+			return ['path' => null, 'errors' => ['No office folder: ' . $e->getMessage()], 'notes' => []];
+		}
+	}
+
 	public function moveQuoteFolder(Company $c, Job $quote, Job $job, int $year, string $uid): array {
 		$home = $this->root->getUserFolder($uid);
 		$base = trim((string)$c->getJobsFolder(), '/ ');

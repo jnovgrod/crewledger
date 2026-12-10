@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\CrewLedger\Command;
 
+use OCA\CrewLedger\Service\SetupCounters;
 use OCA\CrewLedger\Service\SetupService;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
@@ -17,6 +18,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 class Import extends Command {
 	public function __construct(
 		private SetupService $setup,
+		private SetupCounters $counters,
 	) {
 		parent::__construct();
 	}
@@ -36,6 +38,7 @@ class Import extends Command {
 			return 1;
 		}
 		$r = $this->setup->import($data, 'occ', (bool)$input->getOption('overwrite'));
+		$r['notes'] = array_merge($r['notes'], $this->counters->apply($data));
 		$output->writeln("{$r['companies']} companies, {$r['people']} people, {$r['jobs']} jobs, {$r['quotes']} quotes");
 		foreach ($r['notes'] as $n) {
 			$output->writeln('  note: ' . $n);
