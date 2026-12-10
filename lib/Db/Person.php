@@ -48,8 +48,14 @@ use OCP\AppFramework\Db\Entity;
  * @method void setActive(?bool $active)
  * @method ?string getPwClass()
  * @method void setPwClass(?string $pwClass)
+ * @method ?string getExpectedHours()
+ * @method void setExpectedHours(?string $expectedHours)
+ * @method ?bool getSupervisor()
+ * @method void setSupervisor(?bool $supervisor)
  */
 class Person extends Entity implements JsonSerializable {
+	protected $expectedHours = null;
+	protected $supervisor = null;
 	protected $uid = null;
 	protected $email = null;
 	protected $firstName = null;
@@ -74,6 +80,8 @@ class Person extends Entity implements JsonSerializable {
 
 	protected $pwClass = null;
 	public function __construct() {
+		$this->addType('expectedHours', 'string');
+		$this->addType('supervisor', 'boolean');
 		$this->addType('pwClass', 'string');
 		$this->addType('uid', 'string');
 		$this->addType('email', 'string');
@@ -100,6 +108,8 @@ class Person extends Entity implements JsonSerializable {
 	public function jsonSerialize(): array {
 		return [
 			'id' => $this->id,
+			'expectedHours' => $this->expectedHours,
+			'supervisor' => $this->supervisor,
 			'uid' => $this->uid,
 			'email' => $this->email,
 			'firstName' => $this->firstName,

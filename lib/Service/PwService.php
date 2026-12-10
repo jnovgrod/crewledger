@@ -36,6 +36,7 @@ class PwService {
 		private PayRateMapper $pay,
 		private AuditMapper $audit,
 		private ITimeFactory $time,
+		private BenefitService $benefits,
 	) {
 	}
 
@@ -268,7 +269,9 @@ class PwService {
 				continue;
 			}
 			$perHour = $payRate->getPayType() === 'salary' ? (float)$payRate->getAmount() / PayRateService::YEAR_HOURS : (float)$payRate->getAmount();
-			$s = self::shortfall((float)$rate->getBase(), (float)$rate->getFringe(), $perHour, (float)$payRate->getBenefitPerHour());
+			// 0.4.8: the benefit calculator's fringe credit when the person has benefit lines, else the typed value.
+			$fringe = $this->benefits->fringeFor($pid, $date) ?? (float)$payRate->getBenefitPerHour();
+			$s = self::shortfall((float)$rate->getBase(), (float)$rate->getFringe(), $perHour, $fringe);
 			$rows[$k]['required'] = $s['required'];
 			$rows[$k]['paid'] = round($s['paid'], 2);
 			$rows[$k]['short'] = max((float)$rows[$k]['short'], $s['short']);

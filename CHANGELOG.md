@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.8 – 2026-12-10
+- **Benefit value per hour, worked out** (Pay rates tab, only people who see pay rates). Per person, dated lines for what the company pays: health insurance ($ per month or year), dental/vision, life/disability, 401(k) or other retirement (% of wages or dollars), other bona fide benefits ($ per hour worked). When a cost changes (health insurance goes up), add it again with the same name from the new date: the numbers change from that date and the old amount stays in the history. Amount 0 = stopped.
+- **PTO and paid holidays** are counted as benefits too: PTO hours from the PTO tab and the company's paid holiday hours, at the person's pay rate.
+- **Annualization (prevailing-wage fringe):** a year's cost is spread over the hours the person works in the year, on all work (paid hours − PTO − holidays, or a figure typed for the person). The panel shows hours worked so far (from CrewLedger's time entries, PTO, holidays and unpaid time off left out), what that's on track for, and flags when the person is on track to work fewer hours than planned, with the credit at those hours. Projections start once there are 60 days of hours.
+- **Two numbers per person:** fringe credit per hour (used by the prevailing-wage check instead of the typed benefit value, once a person has benefits entered) and job cost per hour (pay + benefits + the company's payroll taxes, workers' comp and other job costs, which never count as fringe).
+- **Company hours and job costs** (Pay rates tab): paid holiday hours per year, paid hours per year (default 2080), and dated job-cost lines (% of wages or $).
+- **Supervisor** (People tab): pay rates can be given only to people ticked Supervisor (the first person who turns them on for themselves is the exception).
+- The backup download holds benefit lines for people who see pay rates.
+
 ## 0.4.7 – 2026-12-10
 - **Purchasing** (office tab "Purchasing", approvers and admins): **By job**, **Purchase orders** and **Suppliers**
 - **Supplier list**: one list for every company. Each supplier has a contact, email, phone, address and notes, and a tick for each company that buys there with that company's account number (a supplier that won't ship to a company just isn't ticked for it). Suppliers are never removed, only marked not active. Load them from a spreadsheet (.csv, .ods or .xlsx with a heading row, e.g. a QuickBooks vendor list: name, contact, email, phone, address or street/city/state/zip, account number, notes) or from a `suppliers` list in the setup file; suppliers already on the list only get empty fields filled in unless you tick Overwrite

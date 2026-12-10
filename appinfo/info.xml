@@ -20,7 +20,7 @@
 - A Talk chat for each job, with the crew and a shared folder for photos and drawings
 - Receipts and supplier invoices from the phone or the office, filed with the job
 - Purchasing: a supplier list, a material list per job, quote requests, purchase orders as PDFs, receiving from the phone, and invoices checked against their PO]]></description>
-	<version>0.4.7</version>
+	<version>0.4.8</version>
 	<licence>agpl</licence>
 	<author mail="362876789+jnovgrod@users.noreply.github.com" homepage="https://github.com/jnovgrod">Jordan Novgrod</author>
 	<namespace>CrewLedger</namespace>

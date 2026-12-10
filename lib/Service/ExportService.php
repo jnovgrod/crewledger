@@ -34,6 +34,7 @@ class ExportService {
 		private ITimeFactory $time,
 		private PayRateService $rates,
 		private \OCA\CrewLedger\Db\SupplierMapper $suppliers,
+		private BenefitService $benefits,
 	) {
 	}
 
@@ -124,7 +125,7 @@ class ExportService {
 			'purchaseOrderLines' => $table('cl_po_lines'),
 			'deliveries' => $table('cl_po_deliveries'),
 		] + ($withRates
-			? ['payRates' => $this->rates->export()]
-			: ['payRates' => '(left out: only people ticked “Sees pay rates” get pay rates in their download)']);
+			? ['payRates' => $this->rates->export(), 'benefits' => $this->benefits->export()]
+			: ['payRates' => '(left out: only people ticked “Sees pay rates” get pay rates in their download)', 'benefits' => '(left out with pay rates)']);
 	}
 }

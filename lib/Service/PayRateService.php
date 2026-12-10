@@ -221,6 +221,10 @@ class PayRateService {
 					: 'Only someone who sees pay rates can change who sees them.'];
 			}
 		}
+		// 0.4.8 (decided 2026-12-10): after the first person, pay rates go only to people ticked Supervisor.
+		if ($on && $me !== null && (int)$target->getId() !== (int)$me->getId() && !$target->getSupervisor()) {
+			return [$target->getDisplayName() . ' isn’t ticked Supervisor (People tab). Pay rates go only to supervisors.'];
+		}
 		if ($on && (!$target->getActive() || $target->getUid() === null)) {
 			return ['Only an active person with a Nextcloud account can see pay rates.'];
 		}

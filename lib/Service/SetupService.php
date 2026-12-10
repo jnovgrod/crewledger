@@ -35,11 +35,13 @@ class SetupService {
 			'jobNumbering' => 's', 'salesRefPrefix' => 's', 'quoteDigits' => 'i', 'crewFolders' => 's', 'deckBoards' => 's', 'deckStacks' => 's',
 			'lostCardDays' => 'i', 'jobCodes' => 's', 'stateCodes' => 's', 'localityCodes' => 's', 'quotingCode' => 's', 'receiptsFolder' => 's', 'cards' => 's', 'timeoffChat' => 's', 'salesRepName' => 's',
 			'poAddress' => 's', 'poLogo' => 's', 'poTerms' => 's', 'poTaxExempt' => 's', 'purchasingFolder' => 's',
+			'holidayHours' => 's', 'paidHours' => 's',
 		],
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
 			'companyId' => 'i', 'role' => 's', 'isForeman' => 'b', 'payType' => 's', 'onPayroll' => 'b',
 			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b', 'multiCompany' => 'b', 'multiCompanyFrom' => 's', 'startQuotes' => 'b', 'pwClass' => 's',
+			'expectedHours' => 's', 'supervisor' => 'b',
 		],
 		'job' => [
 			'companyId' => 'i', 'number' => 's', 'kind' => 's', 'status' => 's', 'customer' => 's', 'description' => 's',
@@ -55,8 +57,8 @@ class SetupService {
 		'company' => ['code' => 16, 'name' => 128, 'shopPlace' => 128, 'shopState' => 2, 'payPeriodAnchor' => 10, 'crewGroup' => 64, 'jobsFolder' => 255,
 			'quotePrefix' => 4, 'quotesFolder' => 255, 'estimateTemplate' => 512, 'quoteSubfolders' => 255,
 			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255, 'jobCodes' => 1000, 'stateCodes' => 1000, 'localityCodes' => 1000, 'quotingCode' => 32, 'receiptsFolder' => 255, 'cards' => 1000, 'timeoffChat' => 255, 'salesRepName' => 128,
-			'poAddress' => 1000, 'poLogo' => 512, 'poTerms' => 20000, 'poTaxExempt' => 1000, 'purchasingFolder' => 255],
-		'person' => ['multiCompanyFrom' => 10, 'uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8, 'pwClass' => 64],
+			'poAddress' => 1000, 'poLogo' => 512, 'poTerms' => 20000, 'poTaxExempt' => 1000, 'purchasingFolder' => 255, 'holidayHours' => 8, 'paidHours' => 8],
+		'person' => ['multiCompanyFrom' => 10, 'uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8, 'pwClass' => 64, 'expectedHours' => 8],
 		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000, 'jobCode' => 8, 'siteCounty' => 64, 'pwDetermination' => 64, 'pwDeterminationDate' => 10, 'pwContract' => 64, 'pwPrime' => 128, 'pwOtRule' => 16],
 	];
 
@@ -359,6 +361,15 @@ class SetupService {
 		}
 		if ($e instanceof Company && $e->getReceiptsFolder() !== null && $e->getReceiptsFolder() !== '' && !QuoteService::safePath($e->getReceiptsFolder())) {
 			$errors[] = 'The receipts folder can’t contain .. or \\ : * ? " < > |';
+		}
+		// 0.4.8: hours used to spread benefit costs (holidays paid per year, paid hours per year, a person's expected hours worked).
+		foreach (['holidayHours' => [0, 400, 'Holiday hours per year'], 'paidHours' => [500, 3000, 'Paid hours per year'], 'expectedHours' => [100, 3000, 'Expected hours worked per year']] as $f => [$lo, $hi, $label]) {
+			if (($f === 'expectedHours' && $e instanceof Person) || ($f !== 'expectedHours' && $e instanceof Company)) {
+				$v = trim((string)$e->{'get' . ucfirst($f)}());
+				if ($v !== '' && (!is_numeric($v) || (float)$v < $lo || (float)$v > $hi)) {
+					$errors[] = "{$label}: a number from {$lo} to {$hi}.";
+				}
+			}
 		}
 		if ($e instanceof Company) {
 			foreach (['purchasingFolder' => 'The purchasing folder', 'poLogo' => 'The logo file'] as $f => $label) {

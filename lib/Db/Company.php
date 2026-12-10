@@ -62,8 +62,14 @@ use OCP\AppFramework\Db\Entity;
  * @method void setPoTaxExempt(?string $poTaxExempt)
  * @method ?string getPurchasingFolder()
  * @method void setPurchasingFolder(?string $purchasingFolder)
+ * @method ?string getHolidayHours()
+ * @method void setHolidayHours(?string $holidayHours)
+ * @method ?string getPaidHours()
+ * @method void setPaidHours(?string $paidHours)
  */
 class Company extends Entity implements JsonSerializable {
+	protected $holidayHours = null;
+	protected $paidHours = null;
 	protected $code = null;
 	protected $name = null;
 	protected $shopPlace = null;
@@ -99,6 +105,8 @@ class Company extends Entity implements JsonSerializable {
 	protected $poTaxExempt = null;
 	protected $purchasingFolder = null;
 	public function __construct() {
+		$this->addType('holidayHours', 'string');
+		$this->addType('paidHours', 'string');
 		$this->addType('salesRepName', 'string');
 		$this->addType('poAddress', 'string');
 		$this->addType('poLogo', 'string');
@@ -137,6 +145,8 @@ class Company extends Entity implements JsonSerializable {
 	public function jsonSerialize(): array {
 		return [
 			'id' => $this->id,
+			'holidayHours' => $this->holidayHours,
+			'paidHours' => $this->paidHours,
 			'code' => $this->code,
 			'name' => $this->name,
 			'shopPlace' => $this->shopPlace,
