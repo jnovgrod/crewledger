@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.5 – unreleased
+## 0.4.5 – 2026-12-10
 - The phone app has three sections at the bottom: **Timesheet** (Crew / My day / Week for foremen, Day / Week for everyone else), **Receipts** and **Time off** (plus Quotes for people who start quotes)
 - Phone receipts are simpler: always a receipt, bought by the person entering it, paid by company card unless they pick paid personally or company check or cash; no invoice number or due date (supplier invoices stay in the office)
 - **Time off requests** from the phone: first and last day (a date picker) and a reason. Posted by the person in their company's time-off chat (company setting "Time off chat": the chat's link or exact name), so everyone sees who is off when; the person is added to the chat if needed. The phone shows who's off coming up and your own requests; cancelling posts "Not off … after all". Requests are noted, not approved
