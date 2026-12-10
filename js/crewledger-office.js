@@ -7,7 +7,7 @@
 (function () {
 	'use strict'
 
-	const { h, api } = window.CrewLedger
+	const { h, api, prepareFile, uploadFile } = window.CrewLedger
 
 	const KIND_LABEL = { job: 'Job', standing: 'Standing job', quote: 'Quote', overhead: 'Overhead', timeoff: 'Time off' }
 	const ENTRY_LABEL = { self: 'Enters own time', crew: 'Foreman sheet', none: 'Crew only, no login' }
@@ -19,7 +19,8 @@
 		appr: { companyId: null, periods: [], start: null, review: null, busy: false, msg: '', err: '', backId: null, backNote: '', confirm: null, reason: '' },
 		tab: 'approve', data: null, error: '', editing: null, draft: null, errors: [], saving: false, flash: '',
 		filter: { company: '', status: 'open', q: '' }, file: null, fileName: '', result: null,
-		qfilter: { company: '', status: 'open', q: '' }, notes: [], counterEdit: null, counterValue: '',
+		qfilter: { company: '', status: 'open', q: '' },
+		rf: { company: '', month: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 7), status: 'all', how: '', q: '' }, rrows: null, rfiles: [], notes: [], counterEdit: null, counterValue: '',
 		steps: null,
 	}
 	const isOffice = () => state.data && state.data.role !== 'followup'
@@ -68,6 +69,27 @@
 			['crewFolders', 'Crew folders (in your Files)', 'textarea', 'One per line. Linked only, shared into the job chat.'],
 			['notes', 'Notes', 'textarea'],
 		],
+		receipt: () => {
+			const RK = { receipt: 'Receipt', invoice: 'Supplier invoice' }
+			const RP = { card: 'Company card', personal: 'Paid personally', invoice: 'Invoice to pay', company: 'Company check or cash' }
+			const job = jobById(Number(state.draft.jobId))
+			const co = job ? state.data.companies.find((c) => c.id === job.companyId) : null
+			const jobs = state.data.jobs.filter((j) => ['job', 'standing', 'overhead'].includes(j.kind) && (j.status === 'open' || j.id === Number(state.draft.jobId)))
+				.sort((a, b) => (a.companyId - b.companyId) || String(a.number).localeCompare(String(b.number)))
+			return [
+				['jobId', 'Job or overhead code', 'select', [['', 'Pick one…']].concat(jobs.map((j) => [j.id, `${companyName(j.companyId)} ${j.number} ${j.kind === 'overhead' ? j.description || '' : j.customer || ''}`]))],
+				['kind', 'Type', 'select', Object.entries(RK)],
+				['paidHow', 'How it was paid', 'select', Object.entries(RP)],
+				state.draft.paidHow === 'card' ? ['card', 'Card', 'text', co && co.cards ? 'This company’s cards: ' + co.cards : 'Last 4 digits or the card’s name'] : null,
+				['vendor', 'Vendor', 'text'],
+				['amount', 'Amount', 'text', 'e.g. 123.45'],
+				['docDate', 'Date on it', 'date'],
+				['invoiceNumber', 'Invoice number', 'text'],
+				state.draft.paidHow === 'invoice' ? ['dueDate', 'Due', 'date'] : null,
+				['personId', 'Who bought it / added it', 'select', [['', '—']].concat(state.data.people.map((p) => [p.id, p.displayName]))],
+				['note', 'Note', 'textarea'],
+			].filter(Boolean)
+		},
 		newjob: () => {
 			const c = state.data.companies.find((x) => x.id === Number(state.draft.companyId))
 			const next = state.data.jobNext && c && state.data.jobNext[c.id] ? state.data.jobNext[c.id].job : null
@@ -142,6 +164,8 @@
 			['jobCodes', 'Job codes (type of work)', 'text', 'e.g. SS = Structural steel; PM = Plant maintenance. Empty = any letters.'],
 			['stateCodes', 'State numbers (for the full job number)', 'text', 'e.g. VA = 1; MD = 2'],
 			['localityCodes', 'Locality numbers', 'text', 'e.g. 1 = Some City; 2 = Some County. A county not on the list is 0.'],
+			['receiptsFolder', 'Receipts folder', 'text', 'Where receipts for overhead (and jobs without an office folder) are filed, by year and month, e.g. “Data/Receipts”. Job receipts go in the job’s office folder › Receipts.'],
+			['cards', 'Company cards', 'text', 'One per card, separated by ; e.g. “1234 Amex; 5678 Visa shop”. Shown as choices when a receipt was paid by card.'],
 			['quotingCode', 'Quoting code', 'text', 'The overhead code quoting time goes on, e.g. 0099. Time on a quote is logged there with the quote named, and moves to the job if the quote is won. Empty = the overhead code named “Quoting”.'],
 			['lostCardDays', 'Archive lost Deck cards after (days)', 'text', 'Empty = 30. 0 = never. A closed job’s card is archived when it closes and comes back if it’s reopened.'],
 			['crewGroup', 'Crew group', 'text', 'Nextcloud group kept in step with this company’s people; everyone in it joins each job chat. Leave empty for the default.'],
@@ -177,6 +201,7 @@
 			state.draft = {
 				job: { companyId: firstCo, kind: 'overhead', status: 'open', pinned: false, prevailing: false },
 				newjob: { companyId: firstCo, salesRep: false, prevailing: false, workType: '' },
+				receipt: { kind: 'invoice', paidHow: 'invoice', jobId: '', docDate: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10), personId: (state.data.me && state.data.me.personId) || '' },
 				quote: { companyId: state.qfilter.company ? Number(state.qfilter.company) : firstCo, estimatorId: '', workType: '', salesRep: false },
 				person: { companyId: firstCo, entryMode: 'self', onPayroll: true, active: true, uid: '' },
 				company: { payPeriodDays: 7, jobNumbering: 'serial' },
@@ -191,6 +216,29 @@
 		state.saving = true
 		render()
 		const kind = state.editing
+		if (kind === 'receipt') {
+			const d = state.draft
+			const uploads = []
+			if (!d.id) {
+				if (!state.rfiles.length) { state.saving = false; state.errors = ['Add the scan, PDF or photo.']; render(); return }
+				for (const f of state.rfiles) {
+					const token = await uploadFile(await prepareFile(f))
+					if (!token) { state.saving = false; state.errors = ['A file didn’t upload. Try again.']; render(); return }
+					uploads.push({ token, name: f.name })
+				}
+			}
+			const body = { jobId: d.jobId ? Number(d.jobId) : null, kind: d.kind, paidHow: d.paidHow, card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, invoiceNumber: d.invoiceNumber, dueDate: d.dueDate, note: d.note, personId: d.personId === '' ? null : d.personId }
+			const r = d.id ? await api('POST', '/receipt-update', { id: d.id, data: body }) : await api('POST', '/receipts', { data: Object.assign(body, { uploads }) })
+			state.saving = false
+			if (!r.ok) { state.errors = (r.data && (r.data.errors || [r.data.message])) || ['Could not save.']; render(); return }
+			state.rfiles = []
+			state.draft = { ...r.data.receipt }
+			state.notes = r.data.notes || []
+			state.flash = d.id ? 'Saved' : 'Added'
+			await loadReceipts()
+			setTimeout(() => { state.flash = ''; render() }, 2500)
+			return
+		}
 		if (kind === 'newjob') {
 			const r = await api('POST', '/office-new-job', { data: state.draft })
 			state.saving = false
@@ -666,7 +714,7 @@
 	function panel() {
 		if (!state.editing) return null
 		if (state.editing === 'quote' && !isOffice()) return followupPanel()
-		const title = { job: state.draft.id ? 'job' : 'code or standing job', newjob: 'job', quote: 'quote', person: 'person', company: 'company' }[state.editing]
+		const title = { receipt: 'receipt or invoice', job: state.draft.id ? 'job' : 'code or standing job', newjob: 'job', quote: 'quote', person: 'person', company: 'company' }[state.editing]
 		return h('aside', { class: 'clo-panel', 'aria-label': 'Edit ' + title },
 			h('h3', {}, state.editing === 'quote' && state.draft.id ? 'Quote ' + state.draft.number : (state.draft.id ? 'Edit ' : 'New ') + title),
 			state.notes.length ? h('div', { class: 'clo-note', role: 'status' }, state.notes.map((n) => h('div', {}, n))) : null,
@@ -677,6 +725,7 @@
 			state.editing === 'quote' && !state.draft.id ? quoteSection() : null,
 			state.editing === 'job' && state.draft.id ? jobWonSection() : null,
 			state.editing === 'person' && state.draft.id ? mergeSection() : null,
+			state.editing === 'receipt' ? receiptSection() : null,
 			chatSection(),
 			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
 			h('div', { class: 'clo-actions' },
@@ -738,6 +787,105 @@
 				['Chat', (j) => (j.talkToken ? h('a', { class: 'clo-back', href: chatUrl(j.talkToken), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : '')],
 			], rows, (j) => edit('job', j), state.editing === 'job' && state.draft.id),
 		]
+	}
+
+	// --- receipts and supplier invoices (06) -----------------------------------
+	const RPAID = { card: 'Company card', personal: 'Paid personally', invoice: 'Invoice to pay', company: 'Company check or cash' }
+	const money2 = (v) => (v === null || v === undefined || v === '' ? '' : '$' + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+	const rStatus = (x) => x.paidHow === 'personal' ? (x.settledAt ? 'Paid back ' + fmtDay(x.settledAt) : 'To pay back')
+		: x.paidHow === 'invoice' ? (x.settledAt ? 'Paid ' + fmtDay(x.settledAt) : 'Unpaid' + (x.dueDate ? ', due ' + fmtDay(x.dueDate) : '')) : ''
+	const rQuery = () => {
+		const f = state.rf
+		const p = new URLSearchParams()
+		if (f.company) p.set('companyId', f.company)
+		if (f.month) p.set('month', f.month)
+		if (f.status !== 'all') p.set('status', f.status)
+		if (f.how) p.set('paidHow', f.how)
+		if (f.q.trim()) p.set('q', f.q.trim())
+		return p.toString()
+	}
+	async function loadReceipts() {
+		const r = await api('GET', '/office-receipts?' + rQuery())
+		state.rrows = r.ok ? r.data.receipts : []
+		render()
+	}
+	let rTimer = null
+
+	function viewReceipts() {
+		const f = state.rf
+		if (state.rrows === null) { loadReceipts(); return [h('p', {}, 'Loading…')] }
+		const rows = state.rrows
+		const total = rows.reduce((a, x) => a + Number(x.amount || 0), 0)
+		const owed = rows.filter((x) => x.open).reduce((a, x) => a + Number(x.amount || 0), 0)
+		const set = (k) => (e) => { f[k] = e.target.value; loadReceipts() }
+		return [
+			h('div', { class: 'clo-toolbar' },
+				h('select', { 'aria-label': 'Company', onchange: set('company') }, h('option', { value: '' }, 'All companies'),
+					state.data.companies.map((c) => h('option', { value: String(c.id), selected: f.company === String(c.id) }, c.code))),
+				h('input', { type: 'month', 'aria-label': 'Month', value: f.month, onchange: set('month') }),
+				h('select', { 'aria-label': 'Status', onchange: set('status') },
+					[['all', 'All'], ['open', 'Still owed (to pay / pay back)'], ['paid', 'Settled']].map(([k, l]) => h('option', { value: k, selected: f.status === k }, l))),
+				h('select', { 'aria-label': 'How paid', onchange: set('how') }, h('option', { value: '' }, 'Any way paid'),
+					Object.entries(RPAID).map(([k, l]) => h('option', { value: k, selected: f.how === k }, l))),
+				h('input', { 'aria-label': 'Search receipts', placeholder: 'Vendor, job, invoice #, who', value: f.q,
+					oninput: (e) => { f.q = e.target.value; clearTimeout(rTimer); rTimer = setTimeout(loadReceipts, 300) } }),
+				h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/receipts/export') + '?' + rQuery() }, 'Download list (.ods)'),
+				h('button', { class: 'primary', onclick: () => { state.rfiles = []; edit('receipt') } }, '+ Add receipt or invoice')),
+			h('p', { class: 'clo-hint' }, `${rows.length} shown · total ${money2(total)}${owed ? ' · still owed ' + money2(owed) : ''}`),
+			table([
+				['Date', (x) => fmtDay(x.docDate)],
+				['Co', (x) => companyName(x.companyId)],
+				['Job', (x) => x.jobLabel || ''],
+				['Vendor', (x) => [x.vendor || (x.kind === 'invoice' ? 'Invoice' : 'Receipt'), x.invoiceNumber ? ' #' + x.invoiceNumber : ''].join('')],
+				['Amount', (x) => money2(x.amount)],
+				['Paid how', (x) => RPAID[x.paidHow] + (x.card ? ' ' + x.card : '')],
+				['Who', (x) => x.personName || ''],
+				['Status', (x) => h('span', { class: x.open ? 'clo-warn' : '' }, rStatus(x))],
+				['File', (x) => x.files.map((fl, i) => h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/receipt/${x.id}/${i}`), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, x.files.length > 1 ? `p${i + 1} ` : 'Open'))],
+			], rows, (x) => edit('receipt', x), state.editing === 'receipt' && state.draft.id),
+		]
+	}
+
+	function receiptSection() {
+		const d = state.draft
+		if (!d.id) {
+			return h('div', { class: 'clo-field' },
+				h('label', { for: 'clo-r-files' }, 'Scan, PDF or photo'),
+				h('input', { id: 'clo-r-files', type: 'file', accept: 'image/*,application/pdf', multiple: true, onchange: (e) => { state.rfiles = Array.from(e.target.files) } }),
+				h('span', { class: 'clo-hint' }, 'Filed in the job’s office folder › Receipts, or for overhead in the company’s receipts folder by month.'))
+		}
+		const owedKind = d.paidHow === 'personal' || d.paidHow === 'invoice'
+		const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+		const settle = async (date) => {
+			state.saving = true; render()
+			const r = await api('POST', '/office-receipt-settle', { id: d.id, date })
+			state.saving = false
+			if (!r.ok) { state.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
+			state.draft = { ...r.data.receipt }
+			await loadReceipts()
+		}
+		return h('div', { class: 'clo-chat' },
+			h('h4', {}, 'File' + (d.files.length > 1 ? 's' : '')),
+			h('p', {}, d.files.map((fl, i) => h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/receipt/${d.id}/${i}`), target: '_blank', rel: 'noopener' }, fl.name + ' ↗ ')),
+				d.files[0] ? h('span', { class: 'clo-hint' }, ' Filed at ' + d.files[0].path.replace(/\/[^/]*$/, '')) : null),
+			d.ocrPending ? h('p', { class: 'clo-hint' }, 'The server is still reading the picture.') : null,
+			owedKind ? h('div', {},
+				h('h4', {}, d.paidHow === 'personal' ? 'Paying back ' + (d.personName || '') : 'Paying the supplier'),
+				h('p', {}, d.settledAt ? (d.paidHow === 'personal' ? 'Paid back ' : 'Paid ') + fmtDay(d.settledAt) : 'Not yet.'),
+				h('div', { class: 'clo-actions' },
+					d.settledAt
+						? h('button', { disabled: state.saving, onclick: () => settle('') }, 'Mark not paid')
+						: [h('input', { type: 'date', id: 'clo-r-paid', value: today, 'aria-label': 'Paid on' }),
+							h('button', { disabled: state.saving, onclick: () => settle(document.getElementById('clo-r-paid').value || today) }, d.paidHow === 'personal' ? 'Mark paid back' : 'Mark paid')])) : null,
+			h('div', { class: 'clo-actions' }, h('button', {
+				disabled: state.saving,
+				onclick: async () => {
+					if (!confirm('Take this receipt off the list? Its file stays where it’s filed.')) return
+					const r = await api('POST', '/receipt-remove', { id: d.id })
+					if (!r.ok) { state.errors = (r.data && r.data.errors) || ['That didn’t work.']; render(); return }
+					state.editing = null; await loadReceipts()
+				},
+			}, 'Remove from list')))
 	}
 
 	function nextNumbers() {
@@ -960,7 +1108,7 @@
 				noCompanies && isOffice() && !['load', 'companies'].includes(state.tab)
 					? h('div', { class: 'clo-note' }, 'Start by adding your companies, or load a setup file.') : null,
 				h('div', { class: 'clo-main' + (state.editing ? ' with-panel' : '') },
-					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, people: viewPeople, companies: viewCompanies, load: viewLoad })[state.tab]()),
+					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, people: viewPeople, companies: viewCompanies, load: viewLoad })[state.tab]()),
 					panel()),
 			]
 		}
@@ -968,7 +1116,7 @@
 		const focusKey = active && root.contains(active) ? (active.id || active.getAttribute('aria-label')) : null
 		const caret = focusKey && active.selectionStart !== undefined ? active.selectionStart : null
 		const tabs = !state.data || isOffice()
-			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['people', 'People'], ['companies', 'Companies'], ['load', 'Back up and load']]
+			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['people', 'People'], ['companies', 'Companies'], ['load', 'Back up and load']]
 			: [['quotes', 'Quotes']]
 		root.replaceChildren(...[
 			h('header', { class: 'clo-head' },

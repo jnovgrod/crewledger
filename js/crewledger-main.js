@@ -16,10 +16,11 @@
 		crew: { sheets: [], people: null, draft: null, adding: false, warnings: [], errors: [], tried: false, saving: false },
 		pickerFor: 'self',
 		fq: { data: null, draft: null, errors: [], saving: false, flash: '' },
+		rc: { data: null, draft: null, files: [], errors: [], saving: false, flash: '', jobQuery: '' },
 		tried: false, errors: [], editingId: null, picker: false, query: '', sections: null, closedPrompt: null, saving: false, flash: '',
 	}
 
-	const { h, api } = window.CrewLedger
+	const { h, api, prepareFile, uploadFile } = window.CrewLedger
 
 	const addDays = (iso, n) => {
 		const d = new Date(iso + 'T12:00:00')
@@ -709,6 +710,135 @@
 		]
 	}
 
+	// --- receipts and supplier invoices (06) ------------------------------------
+	const money = (v) => (v === null || v === undefined || v === '' ? '' : '$' + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+
+	async function loadReceipts() {
+		const r = await api('GET', '/receipts')
+		state.rc.data = r.ok ? r.data : { receipts: [], jobs: [], companies: [], kinds: {}, paid: {}, error: (r.data && r.data.message) || 'Couldn’t load receipts.' }
+	}
+
+	function receiptStatus(x) {
+		if (x.paidHow === 'personal') return x.settledAt ? 'Paid back ' + x.settledAt : 'To pay you back'
+		if (x.paidHow === 'invoice') return x.settledAt ? 'Paid ' + x.settledAt : 'Unpaid' + (x.dueDate ? ', due ' + x.dueDate : '')
+		return ''
+	}
+
+	function viewReceipts() {
+		const R = state.rc
+		if (!R.data) return [h('p', { class: 'cl-muted' }, 'Loading…')]
+		if (R.data.error) return [h('div', { class: 'cl-note warn' }, R.data.error)]
+		if (R.draft) return viewReceiptForm()
+		return [
+			R.flash ? h('div', { class: 'cl-note info', role: 'status' }, R.flash) : null,
+			h('button', {
+				class: 'cl-save',
+				onclick: () => {
+					R.flash = ''; R.errors = []; R.files = []; R.jobQuery = ''
+					R.draft = { kind: 'receipt', paidHow: 'card', jobId: R.data.todayJobId || '', docDate: (() => { const t = new Date(); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 10) })(), vendor: '', amount: '', card: '', note: '' }
+					render()
+				},
+			}, '+ Add a receipt or invoice'),
+			h('div', { class: 'cl-sec' }, 'Yours'),
+			R.data.receipts.length === 0 ? h('p', { class: 'cl-muted' }, 'None yet.') : null,
+			h('div', { class: 'cl-list' }, R.data.receipts.map((x) => h('div', { class: 'cl-row' },
+				h('span', {},
+					h('div', {}, h('strong', {}, x.vendor || (R.data.kinds[x.kind] || 'Receipt')), ' ', h('span', {}, money(x.amount))),
+					h('div', { class: 'cl-muted' }, [x.docDate, x.jobLabel, R.data.paid[x.paidHow] + (x.card ? ' ' + x.card : ''), receiptStatus(x), x.ocrPending ? 'reading the picture…' : null].filter(Boolean).join(' · '))),
+				h('span', {},
+					x.files.length ? h('a', { class: 'cl-link', href: OC.generateUrl(`/apps/crewledger/receipt/${x.id}/0`), target: '_blank', rel: 'noopener' }, 'View') : null,
+					!x.settledAt ? h('button', { class: 'cl-chip', onclick: () => { R.errors = []; R.files = []; R.draft = { ...x }; render() } }, 'Edit') : null)))),
+		]
+	}
+
+	function viewReceiptForm() {
+		const R = state.rc
+		const d = R.draft
+		const D = R.data
+		const job = D.jobs.find((j) => String(j.id) === String(d.jobId))
+		const co = job ? D.companies.find((c) => c.id === job.companyId) : null
+		const input = (key, label, extra) => h('label', { class: 'cl-field' },
+			h('span', { class: 'cl-label' }, label),
+			h('input', Object.assign({ class: 'cl-input', value: d[key] || '', oninput: (e) => { d[key] = e.target.value } }, extra || {})))
+		const chips = (key, opts, after) => h('div', { class: 'cl-chips' }, Object.entries(opts).map(([k, l]) =>
+			h('button', { class: 'cl-chip' + (d[key] === k ? ' on' : ''), onclick: () => { d[key] = k; if (after) after(k); render() } }, l)))
+		const q = R.jobQuery.trim().toLowerCase()
+		const jobs = D.jobs.filter((j) => !q || j.label.toLowerCase().includes(q)).slice(0, 60)
+		const picker = h('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true, style: 'display:none', id: 'cl-rc-file',
+			onchange: async (e) => { for (const f of e.target.files) R.files.push({ name: f.name, file: f, url: f.type.startsWith('image/') ? URL.createObjectURL(f) : null }); e.target.value = ''; render() } })
+		const camera = h('input', { type: 'file', accept: 'image/*', capture: 'environment', style: 'display:none', id: 'cl-rc-cam',
+			onchange: async (e) => { for (const f of e.target.files) R.files.push({ name: f.name, file: f, url: URL.createObjectURL(f) }); e.target.value = ''; render() } })
+		return [
+			!d.id ? h('div', { class: 'cl-field' },
+				h('span', { class: 'cl-label' }, 'Photo or scan'),
+				picker, camera,
+				h('div', { class: 'cl-chips' },
+					h('button', { class: 'cl-chip', onclick: () => document.getElementById('cl-rc-cam').click() }, '📷 Take photo'),
+					h('button', { class: 'cl-chip', onclick: () => document.getElementById('cl-rc-file').click() }, 'Choose file or PDF')),
+				R.files.length ? h('div', { class: 'cl-chips' }, R.files.map((f, i) => h('span', { class: 'cl-chip on' },
+					f.url ? h('img', { src: f.url, alt: '', style: 'height:48px;vertical-align:middle;margin-right:6px' }) : null,
+					f.name.length > 24 ? f.name.slice(0, 22) + '…' : f.name, ' ',
+					h('button', { class: 'cl-iconbtn', 'aria-label': 'Remove ' + f.name, onclick: () => { R.files.splice(i, 1); render() } }, '×')))) : null,
+				h('span', { class: 'cl-muted' }, 'Several photos for a long invoice are fine.')) : null,
+			chips('kind', D.kinds, (k) => { if (k === 'invoice') d.paidHow = 'invoice' }),
+			h('div', { class: 'cl-field' },
+				h('span', { class: 'cl-label' }, 'Job or overhead code'),
+				h('input', { class: 'cl-input', placeholder: 'Search number, customer or code', value: R.jobQuery, 'aria-label': 'Search receipt jobs',
+					oninput: (e) => { R.jobQuery = e.target.value; render() } }),
+				h('select', { class: 'cl-input', 'aria-label': 'Job', onchange: (e) => { d.jobId = e.target.value; render() } },
+					h('option', { value: '' }, 'Pick one…'),
+					job && !jobs.includes(job) ? h('option', { value: String(job.id), selected: true }, job.label) : null,
+					jobs.map((j) => h('option', { value: String(j.id), selected: String(j.id) === String(d.jobId) }, (j.kind === 'overhead' ? '(overhead) ' : '') + j.label)))),
+			h('div', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'How was it paid?'), chips('paidHow', D.paid)),
+			d.paidHow === 'card' ? (co && co.cards.length
+				? h('div', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Which card?'),
+					h('div', { class: 'cl-chips' }, co.cards.map((c) => h('button', { class: 'cl-chip' + (d.card === c ? ' on' : ''), onclick: () => { d.card = c; render() } }, c))))
+				: input('card', 'Which card? (last 4 digits)', { inputmode: 'numeric', maxlength: 30 })) : null,
+			input('vendor', 'Vendor', { placeholder: 'e.g. the supply house' }),
+			input('amount', 'Amount', { inputmode: 'decimal', placeholder: '0.00' }),
+			input('docDate', 'Date', { type: 'date' }),
+			d.kind === 'invoice' || d.paidHow === 'invoice' ? input('invoiceNumber', 'Invoice number') : null,
+			d.paidHow === 'invoice' ? input('dueDate', 'Due date', { type: 'date' }) : null,
+			h('label', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Note'),
+				h('textarea', { class: 'cl-input', rows: 2, oninput: (e) => { d.note = e.target.value } }, d.note || '')),
+			!d.id ? h('p', { class: 'cl-muted' }, 'Leave vendor or amount empty if you’re in a hurry; the office can fill them in.') : null,
+			R.errors.length ? h('div', { class: 'cl-note warn', role: 'alert' }, R.errors.map((e) => h('div', {}, e))) : null,
+			h('button', {
+				class: 'cl-save', disabled: R.saving,
+				onclick: async () => {
+					R.errors = []
+					if (!d.jobId) R.errors.push('Pick the job or overhead code.')
+					if (!d.id && !R.files.length) R.errors.push('Add a photo or scan.')
+					if (R.errors.length) { render(); return }
+					R.saving = true; R.flash = 'Sending…'; render()
+					const uploads = []
+					for (const f of R.files) {
+						const blob = await prepareFile(f.file)
+						const token = await uploadFile(blob)
+						if (!token) { R.saving = false; R.errors = ['A photo didn’t send. Check the connection and try again.']; render(); return }
+						uploads.push({ token, name: f.name })
+					}
+					const body = { kind: d.kind, paidHow: d.paidHow, jobId: Number(d.jobId), card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, invoiceNumber: d.invoiceNumber, dueDate: d.dueDate, note: d.note }
+					const r = d.id ? await api('POST', '/receipt-update', { id: d.id, data: body }) : await api('POST', '/receipts', { data: Object.assign(body, { uploads }) })
+					R.saving = false
+					if (!r.ok) { R.flash = ''; R.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
+					R.draft = null; R.files = []
+					R.flash = (d.id ? 'Saved.' : 'Added.') + (r.data.notes && r.data.notes.length ? ' ' + r.data.notes.join(' ') : '')
+					await loadReceipts()
+					render()
+				},
+			}, R.saving ? 'Sending…' : (d.id ? 'Save' : 'Add')),
+			h('div', { class: 'cl-chips' },
+				h('button', { class: 'cl-chip', onclick: () => { R.draft = null; R.files = []; R.errors = []; render() } }, 'Cancel'),
+				d.id ? h('button', { class: 'cl-chip', onclick: async () => {
+					if (!confirm('Take this off your list? The photo stays filed with the job.')) return
+					const r = await api('POST', '/receipt-remove', { id: d.id })
+					if (!r.ok) { R.errors = (r.data && r.data.errors) || ['That didn’t work.']; render(); return }
+					R.draft = null; R.flash = 'Removed from the list.'; await loadReceipts(); render()
+				} }, 'Remove') : null),
+		]
+	}
+
 	function render() {
 		const root = document.getElementById('crewledger-app')
 		if (!root) return
@@ -720,14 +850,16 @@
 			kids.push(h('p', { class: 'cl-muted' }, 'Loading…'))
 		} else {
 			kids.push(h('div', { class: 'cl-head' },
-				h('h2', {}, { week: 'My week', crew: 'Crew sheets', day: 'My time', quotes: 'Quotes' }[state.tab]),
+				h('h2', {}, { week: 'My week', crew: 'Crew sheets', day: 'My time', quotes: 'Quotes', receipts: 'Receipts' }[state.tab]),
 				h('span', { class: 'cl-muted' }, `${state.me.person.displayName} · ${state.me.company ? state.me.company.name : ''}`,
 					state.me.canManage ? [' · ', h('a', { class: 'cl-link', href: OC.generateUrl('/apps/crewledger/office') }, 'Office')] : null)))
 			if (state.tab === 'crew') kids.push(...(C().draft ? viewCrewSheet() : viewCrewList()))
 			else if (state.tab === 'quotes') kids.push(...viewQuotes())
+			else if (state.tab === 'receipts') kids.push(...viewReceipts())
 			else kids.push(...(state.tab === 'week' ? viewWeek() : viewDay()))
 			const tabs = (state.me.person.isForeman ? [['crew', 'Crew'], ['day', 'My day'], ['week', 'Week']] : [['day', 'Day'], ['week', 'Week']])
 				.concat(state.me.person.startQuotes ? [['quotes', 'Quotes']] : [])
+				.concat([['receipts', 'Receipts']])
 			kids.push(h('nav', { class: 'cl-tabs', style: `grid-template-columns:repeat(${tabs.length},minmax(0,1fr))`, 'aria-label': 'Time sections' },
 				tabs.map(([k, l]) => h('button', {
 					class: state.tab === k ? 'on' : '',
@@ -737,6 +869,7 @@
 						if (k === 'week') await loadWeek()
 						else if (k === 'crew') await loadCrew()
 						else if (k === 'quotes') await loadQuotes()
+						else if (k === 'receipts') await loadReceipts()
 						else await loadDay()
 						render()
 					},
@@ -746,7 +879,7 @@
 			if (state.closedPrompt) kids.push(viewClosedPrompt())
 		}
 		const focusLabel = document.activeElement && document.activeElement.getAttribute('aria-label')
-		const focused = ['Search jobs', 'Search quotes'].includes(focusLabel)
+		const focused = ['Search jobs', 'Search quotes', 'Search receipt jobs'].includes(focusLabel)
 		root.replaceChildren(...kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false))
 		if (focused) {
 			const s = root.querySelector(`[aria-label="${focusLabel}"]`)
