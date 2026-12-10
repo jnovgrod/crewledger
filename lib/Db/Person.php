@@ -46,6 +46,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setIsApprover(?bool $isApprover)
  * @method ?bool getActive()
  * @method void setActive(?bool $active)
+ * @method ?string getPwClass()
+ * @method void setPwClass(?string $pwClass)
  */
 class Person extends Entity implements JsonSerializable {
 	protected $uid = null;
@@ -70,7 +72,9 @@ class Person extends Entity implements JsonSerializable {
 	/** Sees pay rates (0.4.6). Never set by the setup file or the person form: only through PayRateService::setAccess. */
 	protected $seesRates = null;
 
+	protected $pwClass = null;
 	public function __construct() {
+		$this->addType('pwClass', 'string');
 		$this->addType('uid', 'string');
 		$this->addType('email', 'string');
 		$this->addType('firstName', 'string');
@@ -116,6 +120,7 @@ class Person extends Entity implements JsonSerializable {
 			'startQuotes' => $this->startQuotes,
 			'multiCompanyFrom' => $this->multiCompanyFrom,
 			'seesRates' => (bool)$this->seesRates,
+			'pwClass' => $this->pwClass,
 		];
 	}
 }

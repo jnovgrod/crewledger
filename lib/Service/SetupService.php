@@ -33,18 +33,19 @@ class SetupService {
 			'crewGroup' => 's', 'jobsFolder' => 's', 'talkAuto' => 'b',
 			'quotePrefix' => 's', 'quotesFolder' => 's', 'estimateTemplate' => 's', 'quoteSubfolders' => 's',
 			'jobNumbering' => 's', 'salesRefPrefix' => 's', 'quoteDigits' => 'i', 'crewFolders' => 's', 'deckBoards' => 's', 'deckStacks' => 's',
-			'lostCardDays' => 'i', 'jobCodes' => 's', 'stateCodes' => 's', 'localityCodes' => 's', 'quotingCode' => 's', 'receiptsFolder' => 's', 'cards' => 's', 'timeoffChat' => 's',
+			'lostCardDays' => 'i', 'jobCodes' => 's', 'stateCodes' => 's', 'localityCodes' => 's', 'quotingCode' => 's', 'receiptsFolder' => 's', 'cards' => 's', 'timeoffChat' => 's', 'salesRepName' => 's',
 		],
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
 			'companyId' => 'i', 'role' => 's', 'isForeman' => 'b', 'payType' => 's', 'onPayroll' => 'b',
-			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b', 'multiCompany' => 'b', 'multiCompanyFrom' => 's', 'startQuotes' => 'b',
+			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b', 'multiCompany' => 'b', 'multiCompanyFrom' => 's', 'startQuotes' => 'b', 'pwClass' => 's',
 		],
 		'job' => [
 			'companyId' => 'i', 'number' => 's', 'kind' => 's', 'status' => 's', 'customer' => 's', 'description' => 's',
 			'sitePlace' => 's', 'siteState' => 's', 'salesRef' => 's', 'salesRep' => 'b', 'pinned' => 'b', 'prevailing' => 'b', 'notes' => 's',
 			'dueDate' => 's', 'estimatorId' => 'i', 'workType' => 's', 'followupDate' => 's', 'followupNotes' => 's',
 			'folderPath' => 's', 'crewFolders' => 's', 'jobCode' => 's', 'siteCounty' => 's',
+			'pwDetermination' => 's', 'pwDeterminationDate' => 's', 'pwContract' => 's', 'pwPrime' => 's', 'pwOtRule' => 's',
 		],
 	];
 
@@ -52,9 +53,9 @@ class SetupService {
 	private const MAX = [
 		'company' => ['code' => 16, 'name' => 128, 'shopPlace' => 128, 'shopState' => 2, 'payPeriodAnchor' => 10, 'crewGroup' => 64, 'jobsFolder' => 255,
 			'quotePrefix' => 4, 'quotesFolder' => 255, 'estimateTemplate' => 512, 'quoteSubfolders' => 255,
-			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255, 'jobCodes' => 1000, 'stateCodes' => 1000, 'localityCodes' => 1000, 'quotingCode' => 32, 'receiptsFolder' => 255, 'cards' => 1000, 'timeoffChat' => 255],
-		'person' => ['multiCompanyFrom' => 10, 'uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8],
-		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000, 'jobCode' => 8, 'siteCounty' => 64],
+			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255, 'jobCodes' => 1000, 'stateCodes' => 1000, 'localityCodes' => 1000, 'quotingCode' => 32, 'receiptsFolder' => 255, 'cards' => 1000, 'timeoffChat' => 255, 'salesRepName' => 128],
+		'person' => ['multiCompanyFrom' => 10, 'uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8, 'pwClass' => 64],
+		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000, 'jobCode' => 8, 'siteCounty' => 64, 'pwDetermination' => 64, 'pwDeterminationDate' => 10, 'pwContract' => 64, 'pwPrime' => 128, 'pwOtRule' => 16],
 	];
 
 	private const ENUMS = [
@@ -64,6 +65,7 @@ class SetupService {
 		'job.status' => ['open', 'closed', 'won', 'lost'],
 		'job.workType' => ['fab', 'mach', 'mix', 'field'],
 		'company.jobNumbering' => ['serial', 'yearly'],
+		'job.pwOtRule' => ['weekly40', 'daily8', ''],
 	];
 
 	public function __construct(

@@ -44,6 +44,9 @@ class ApprovalService {
 		private IRootFolder $root,
 		private ITimeFactory $time,
 		private ?string $userId,
+		private SignoffService $signoff,
+		private PwService $pw,
+		private PayRateService $rates,
 	) {
 	}
 
@@ -105,8 +108,13 @@ class ApprovalService {
 	 *
 	 * @return array<string, mixed>
 	 */
-	public function review(Company $c, string $start): array {
-		$end = $this->endOf($c, $start);
+	/**
+	 * The entries this company pays for in a period (someone who works for both companies is paid by
+	 * each for its own work: only this company's share).
+	 *
+	 * @return array{0: list<Person>, 1: list<Entry>, 2: array<int, Job>}
+	 */
+	private function payEntries(Company $c, string $start, string $end): array {
 		$people = $this->payees($c);
 		$byId = [];
 		foreach ($people as $p) {
@@ -114,8 +122,13 @@ class ApprovalService {
 		}
 		$entries = $this->entries->findForPeople(array_keys($byId), $start, $end);
 		$jobs = $this->jobsFor($entries);
-		// Someone who works for both companies is paid by each for its own work: only this company's share here.
 		$entries = array_values(array_filter($entries, fn (Entry $e) => EntryRules::payCompanyId($byId[$e->getPersonId()], $jobs[$e->getJobId()] ?? null, $e->getWorkDate()) === $c->getId()));
+		return [$people, $entries, $jobs];
+	}
+
+	public function review(Company $c, string $start): array {
+		$end = $this->endOf($c, $start);
+		[$people, $entries, $jobs] = $this->payEntries($c, $start, $end);
 
 		$dayTotals = [];
 		foreach ($entries as $e) {
@@ -180,6 +193,7 @@ class ApprovalService {
 			'end' => $end,
 			'status' => $period?->getStatus() ?? 'open',
 			'filePath' => self::displayPath($period?->getFilePath()),
+			'signoff' => $this->signoffInfo($c, $start, $end, $period),
 			'people' => $rows,
 			'counts' => [
 				'submitted' => count(array_filter($entries, fn (Entry $e) => $e->getStatus() === 'submitted')),
@@ -360,6 +374,32 @@ class ApprovalService {
 	}
 
 	/**
+	 * The sales rep sign-off sheet for the period: hours on the rep's jobs, and once closed the sheet
+	 * and whether it's signed (0.4.6).
+	 *
+	 * @return ?array<string, mixed> null when the company has no sales rep jobs with hours in the period
+	 */
+	private function signoffInfo(Company $c, string $start, string $end, ?Period $p): ?array {
+		$rows = $this->signoff->rows($c, $start, $end);
+		if ($rows === [] && !$p?->getSignoffPath()) {
+			return null;
+		}
+		return [
+			'repName' => SignoffService::repName($c),
+			'hours' => round(array_sum(array_column($rows, 'hours')), 2),
+			'jobs' => array_values(array_unique(array_column($rows, 'job'))),
+			'path' => self::displayPath($p?->getSignoffPath()),
+			'signedAt' => $p?->getSignoffSignedAt(),
+			'signedBy' => $p?->getSignoffSignedBy(),
+			'scanPath' => self::displayPath($p?->getSignoffScanPath()),
+		];
+	}
+
+	public function periodRow(Company $c, string $start): ?Period {
+		return $this->period($c, $start);
+	}
+
+	/**
 	 * @return array{errors: list<string>, filePath: ?string}
 	 */
 	public function close(Company $c, string $start, string $uid): array {
@@ -383,13 +423,19 @@ class ApprovalService {
 		} catch (\RuntimeException $ex) {
 			return ['errors' => [$ex->getMessage()], 'filePath' => null];
 		}
-		$content = $this->sheet($c, $review)->toString();
+		// Prevailing-wage check (05): site hours on prevailing jobs against the jobs' rates. It shows pay,
+		// so it's only worked out when the person closing sees pay rates.
+		[, $payEntries] = $this->payEntries($c, $start, $end);
+		$pwRows = $this->pw->checkEntries($payEntries);
+		$seesRates = $this->rates->canSee($uid);
+		$content = $this->sheet($c, $review, $pwRows, $seesRates)->toString();
 		if ($folder->nodeExists($name)) {
 			$folder->get($name)->putContent($content);
 		} else {
 			$folder->newFile($name, $content);
 		}
 		$path = $folder->getPath() . '/' . $name;
+		$signoffPath = $this->signoff->writeAtClose($c, $start, $end, $folder);
 
 		$p = $this->period($c, $start);
 		$isNew = $p === null;
@@ -400,6 +446,10 @@ class ApprovalService {
 		$p->setStatus('closed');
 		$p->setClosedAt($this->time->getTime());
 		$p->setFilePath($path);
+		$p->setSignoffPath($signoffPath);
+		$p->setSignoffSignedAt(null);
+		$p->setSignoffSignedBy(null);
+		$p->setSignoffScanPath(null);
 		$p = $isNew ? $this->periods->insert($p) : $this->periods->update($p);
 		$this->log('period', $p->getId(), 'close', null, $uid, $path);
 		return ['errors' => [], 'filePath' => self::displayPath($path)];
@@ -432,6 +482,7 @@ class ApprovalService {
 				// the sheet was moved or deleted; nothing to mark
 			}
 		}
+		$this->signoff->atReopen($p, $this->entryService->today(), $uid);
 		$p->setStatus('reopened');
 		$this->periods->update($p);
 		$this->log('period', $p->getId(), 'reopen', $reason, $uid, $old);
@@ -457,7 +508,7 @@ class ApprovalService {
 	}
 
 	/** @param array<string, mixed> $review */
-	public function sheet(Company $c, array $review): OdsWriter {
+	public function sheet(Company $c, array $review, array $pwRows = [], bool $seesRates = false): OdsWriter {
 		$b = fn ($v) => ['v' => $v, 'b' => true];
 		$title = "{$c->getName()} payroll · {$review['start']} to {$review['end']}";
 		$pay = [[$b($title)], [], array_map($b, ['Name', 'Pay type', 'Regular', 'Overtime', 'PTO', 'Holiday', 'Total', 'Unpaid time off'])];
@@ -492,6 +543,28 @@ class ApprovalService {
 		$w->addSheet('Payroll', $pay, ['5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '3.5cm']);
 		$w->addSheet('By state', $state, ['5cm', '2cm', '3cm', '3cm', '3cm']);
 		$w->addSheet('Detail', $detail, ['4.5cm', '2.5cm', '2.5cm', '4.5cm', '2cm', '2cm', '3cm', '1.5cm', '9cm', '2.5cm']);
+		if ($pwRows !== []) {
+			$pw = [[$b($title . ' · prevailing wage')], []];
+			if ($seesRates) {
+				$pw[] = array_map($b, ['Name', 'Job', 'Classification', 'Site hours', 'Required / h (base + fringe)', 'Paid / h (pay + benefits)', 'Short / h', 'Extra owed', 'Notes']);
+				$owed = 0.0;
+				foreach ($pwRows as $r) {
+					$pw[] = [$r['person'], $r['job'], $r['classification'] ?? '', $r['hours'], $r['required'] ?? '', $r['paid'] ?? '', $r['short'] ?? '', $r['owed'] ?: '', implode('; ', $r['notes'])];
+					$owed += $r['owed'];
+				}
+				$pw[] = [$b('Total extra owed'), '', '', '', '', '', '', $b(round($owed, 2)), ''];
+				$pw[] = [];
+				$pw[] = ['Site hours on prevailing-wage jobs. Pay above the base rate counts toward fringe; any shortfall below base + fringe is extra cash owed for those hours. Overtime premiums aren’t included here.'];
+			} else {
+				$pw[] = array_map($b, ['Name', 'Job', 'Classification', 'Site hours', 'Notes']);
+				foreach ($pwRows as $r) {
+					$pw[] = [$r['person'], $r['job'], $r['classification'] ?? '', $r['hours'], ''];
+				}
+				$pw[] = [];
+				$pw[] = ['The pay check against prevailing-wage rates is left out: this period was closed by someone who doesn’t see pay rates.'];
+			}
+			$w->addSheet('Prevailing wage', $pw, ['4.5cm', '2.5cm', '3.5cm', '2.5cm', '4cm', '4cm', '2.5cm', '2.5cm', '8cm']);
+		}
 		return $w;
 	}
 

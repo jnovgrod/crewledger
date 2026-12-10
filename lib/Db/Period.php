@@ -20,6 +20,14 @@ use OCP\AppFramework\Db\Entity;
  * @method void setClosedAt(?int $closedAt)
  * @method ?string getFilePath()
  * @method void setFilePath(?string $filePath)
+ * @method ?string getSignoffPath()
+ * @method void setSignoffPath(?string $signoffPath)
+ * @method ?int getSignoffSignedAt()
+ * @method void setSignoffSignedAt(?int $signoffSignedAt)
+ * @method ?string getSignoffSignedBy()
+ * @method void setSignoffSignedBy(?string $signoffSignedBy)
+ * @method ?string getSignoffScanPath()
+ * @method void setSignoffScanPath(?string $signoffScanPath)
  */
 class Period extends Entity implements JsonSerializable {
 	protected $companyId = null;
@@ -29,7 +37,15 @@ class Period extends Entity implements JsonSerializable {
 	protected $closedAt = null;
 	protected $filePath = null;
 
+	protected $signoffPath = null;
+	protected $signoffSignedAt = null;
+	protected $signoffSignedBy = null;
+	protected $signoffScanPath = null;
 	public function __construct() {
+		$this->addType('signoffScanPath', 'string');
+		$this->addType('signoffSignedBy', 'string');
+		$this->addType('signoffSignedAt', 'integer');
+		$this->addType('signoffPath', 'string');
 		$this->addType('companyId', 'integer');
 		$this->addType('startDate', 'string');
 		$this->addType('endDate', 'string');
@@ -47,6 +63,10 @@ class Period extends Entity implements JsonSerializable {
 			'status' => $this->status,
 			'closedAt' => $this->closedAt,
 			'filePath' => $this->filePath,
+			'signoffPath' => $this->signoffPath,
+			'signoffSignedAt' => $this->signoffSignedAt,
+			'signoffSignedBy' => $this->signoffSignedBy,
+			'signoffScanPath' => $this->signoffScanPath,
 		];
 	}
 }

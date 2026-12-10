@@ -10,6 +10,7 @@ use OCA\CrewLedger\Db\CompanyMapper;
 use OCA\CrewLedger\Service\ApprovalService;
 use OCA\CrewLedger\Service\EntryRules;
 use OCA\CrewLedger\Service\SetupService;
+use OCA\CrewLedger\Service\SignoffService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\ApiRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -26,6 +27,7 @@ class ApprovalApiController extends OCSController {
 		private ApprovalService $approvals,
 		private SetupService $setup,
 		private CompanyMapper $companies,
+		private SignoffService $signoff,
 		private ?string $userId,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -119,6 +121,30 @@ class ApprovalApiController extends OCSController {
 			return $c;
 		}
 		$errors = $this->approvals->reopen($c, $start, $reason, (string)$this->userId);
+		return new DataResponse(['errors' => $errors], $errors ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
+	}
+
+	/** The sales rep signed the sheet: mark it, with the scan if one was added (0.4.6). */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/signoff-signed')]
+	public function signoffSigned(int $companyId, string $start, ?string $token = null, ?string $fileName = null): DataResponse {
+		$c = $this->guard($companyId);
+		if ($c instanceof DataResponse) {
+			return $c;
+		}
+		@set_time_limit(0);
+		$r = $this->signoff->markSigned($this->approvals->periodRow($c, $start), (string)$this->userId, $token, $fileName);
+		return new DataResponse(['errors' => $r['errors']], $r['errors'] ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/signoff-unsigned')]
+	public function signoffUnsigned(int $companyId, string $start): DataResponse {
+		$c = $this->guard($companyId);
+		if ($c instanceof DataResponse) {
+			return $c;
+		}
+		$errors = $this->signoff->unmark($this->approvals->periodRow($c, $start), (string)$this->userId);
 		return new DataResponse(['errors' => $errors], $errors ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
 	}
 }

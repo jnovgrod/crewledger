@@ -50,6 +50,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setTimeoffChat(?string $timeoffChat)
  * @method void setQuotingCode(?string $quotingCode)
  * @method void setQuoteSubfolders(?string $quoteSubfolders)
+ * @method ?string getSalesRepName()
+ * @method void setSalesRepName(?string $salesRepName)
  */
 class Company extends Entity implements JsonSerializable {
 	protected $code = null;
@@ -80,7 +82,9 @@ class Company extends Entity implements JsonSerializable {
 	protected $stateCodes = null;
 	protected $localityCodes = null;
 
+	protected $salesRepName = null;
 	public function __construct() {
+		$this->addType('salesRepName', 'string');
 		$this->addType('code', 'string');
 		$this->addType('name', 'string');
 		$this->addType('shopPlace', 'string');
@@ -140,6 +144,7 @@ class Company extends Entity implements JsonSerializable {
 			'jobCodes' => $this->jobCodes,
 			'stateCodes' => $this->stateCodes,
 			'localityCodes' => $this->localityCodes,
+			'salesRepName' => $this->salesRepName,
 		];
 	}
 }

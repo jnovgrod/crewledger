@@ -54,6 +54,16 @@ use OCP\AppFramework\Db\Entity;
  * @method void setWorkType(?string $workType)
  * @method ?int getCreatedAt()
  * @method void setCreatedAt(?int $createdAt)
+ * @method ?string getPwDetermination()
+ * @method void setPwDetermination(?string $pwDetermination)
+ * @method ?string getPwDeterminationDate()
+ * @method void setPwDeterminationDate(?string $pwDeterminationDate)
+ * @method ?string getPwContract()
+ * @method void setPwContract(?string $pwContract)
+ * @method ?string getPwPrime()
+ * @method void setPwPrime(?string $pwPrime)
+ * @method ?string getPwOtRule()
+ * @method void setPwOtRule(?string $pwOtRule)
  */
 class Job extends Entity implements JsonSerializable {
 	protected $companyId = null;
@@ -93,7 +103,17 @@ class Job extends Entity implements JsonSerializable {
 	protected $siteCounty = null;
 	protected $startedBy = null;
 
+	protected $pwDetermination = null;
+	protected $pwDeterminationDate = null;
+	protected $pwContract = null;
+	protected $pwPrime = null;
+	protected $pwOtRule = null;
 	public function __construct() {
+		$this->addType('pwOtRule', 'string');
+		$this->addType('pwPrime', 'string');
+		$this->addType('pwContract', 'string');
+		$this->addType('pwDeterminationDate', 'string');
+		$this->addType('pwDetermination', 'string');
 		$this->addType('companyId', 'integer');
 		$this->addType('number', 'string');
 		$this->addType('kind', 'string');
@@ -171,6 +191,11 @@ class Job extends Entity implements JsonSerializable {
 			'jobCode' => $this->jobCode,
 			'siteCounty' => $this->siteCounty,
 			'startedBy' => $this->startedBy,
+			'pwDetermination' => $this->pwDetermination,
+			'pwDeterminationDate' => $this->pwDeterminationDate,
+			'pwContract' => $this->pwContract,
+			'pwPrime' => $this->pwPrime,
+			'pwOtRule' => $this->pwOtRule,
 		];
 	}
 }

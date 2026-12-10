@@ -92,6 +92,11 @@ class ReceiptService {
 		return md5($uid) . '_' . $token . '_' . sprintf('%02d', $i);
 	}
 
+	/** An uploaded file (sent in pieces with uploadFile), for other parts of CrewLedger; the pieces are removed. */
+	public function takeUpload(string $uid, string $token): ?string {
+		return $this->assemble($uid, $token);
+	}
+
 	/** The uploaded file, put together from its parts (which are then removed). */
 	private function assemble(string $uid, string $token): ?string {
 		if (!self::okToken($token)) {

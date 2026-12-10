@@ -68,3 +68,9 @@ button.clo-link { background: none; border: none; padding: 0; min-height: 0; col
 /* Won steps */
 .clo-steps { list-style: none; padding: 0; margin: 6px 0; }
 .clo-steps li { margin: 2px 0; }
+/* 0.4.6: small inline forms (prevailing-wage rates, sign-off) */
+.clo-minirow{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-end;margin:8px 0}
+.clo-mini{display:flex;flex-direction:column;font-size:12px;color:var(--color-text-maxcontrast)}
+.clo-mini input{width:110px;min-height:34px}
+.clo-minirow select{max-width:100%}
+.clo-fit{table-layout:fixed}.clo-fit td,.clo-fit td *{overflow-wrap:anywhere;white-space:normal}

@@ -24,6 +24,7 @@
 		steps: null,
 		ptoTab: { year: new Date().getFullYear(), company: '', data: null, err: '', sel: null, add: null },
 		ratesTab: { data: null, err: '', sel: null, draft: null, grant: '' },
+		pwJob: null,
 	}
 	const isOffice = () => state.data && state.data.role !== 'followup'
 	const today = () => {
@@ -66,6 +67,13 @@
 			['siteState', 'Job site state', 'text', 'Two letters, e.g. MD'],
 			['salesRef', 'Sales reference', 'text', 'Sales rep’s job number'],
 			['prevailing', 'Prevailing wage job', 'check'],
+			...(state.draft && state.draft.prevailing ? [
+				['pwDetermination', 'Wage determination number', 'text', 'e.g. the number on the determination in the contract'],
+				['pwDeterminationDate', 'Determination date', 'date'],
+				['pwContract', 'Contract number', 'text'],
+				['pwPrime', 'Prime contractor', 'text'],
+				['pwOtRule', 'Overtime on this job', 'select', [['', 'Over 40 h a week (usual)'], ['daily8', 'Over 8 h a day or 40 h a week']]],
+			] : []),
 			['pinned', 'Pin to top of job picker', 'check'],
 			['folderPath', 'Office folder (in your Files)', 'text', 'Linked only; CrewLedger doesn’t move or rename it. Standing jobs: Data/Jobs/Standing/…'],
 			['crewFolders', 'Crew folders (in your Files)', 'textarea', 'One per line. Linked only, shared into the job chat.'],
@@ -140,6 +148,7 @@
 			['entryMode', 'How time is entered', 'select', Object.entries(ENTRY_LABEL)],
 			['payType', 'Pay type', 'select', [['', '—'], ['hourly', 'Hourly'], ['salary', 'Salary']]],
 			['role', 'Role', 'text', 'e.g. welder, ironworker, office'],
+			['pwClass', 'Prevailing-wage classification', 'text', 'Their usual trade on prevailing-wage jobs, e.g. Ironworker or Millwright; must match a classification in the job’s rates'],
 			['onPayroll', 'On payroll', 'check'],
 			['isForeman', 'Foreman (fills in crew sheets)', 'check'],
 			['canBeCrew', 'Can be put on a crew sheet', 'check'],
@@ -161,6 +170,7 @@
 			['crewFolders', 'Crew folders', 'text', 'Where the crew-side job folder goes, shared into the job chat. One folder, or by type of work: “fab: Welding; mach: Shop Files”. Fab and machining goes with machining.'],
 			['jobNumbering', 'Job numbers', 'select', [['serial', '4 digits, continuing (8866)'], ['yearly', 'Year and count (26-101)']]],
 			['salesRefPrefix', 'Sales rep job prefix', 'text', 'e.g. SP. A quote marked “sales rep’s quote” becomes job SP + the rep’s job number, typed in when it’s won. Leave empty if none.'],
+			['salesRepName', 'Sales rep’s name', 'text', 'Printed on the sign-off sheet of hours on the sales rep’s jobs, made when a pay period closes. Empty = “Sales rep”.'],
 			['deckBoards', 'Deck boards', 'text', 'Board for this company’s quote cards, or by type of work: “fab: Fabrication; mach: Machining”.'],
 			['deckStacks', 'Deck stacks', 'text', 'New quotes, won, lost, separated by commas. Empty = Quoted, Won, Lost. Missing stacks are added.'],
 			['jobCodes', 'Job codes (type of work)', 'text', 'e.g. SS = Structural steel; PM = Plant maintenance. Empty = any letters.'],
@@ -403,6 +413,115 @@
 					h('td', {}, entryActions(e, closed)))))) : null)
 	}
 
+	// --- Prevailing wage per job (0.4.6) -----------------------------------------------------
+	const PW = () => state.pwJob
+	async function pwLoad(jobId) {
+		const r = await api('GET', '/office-pw?jobId=' + jobId)
+		state.pwJob = { jobId, data: r.ok ? r.data : null, err: r.ok ? '' : ((r.data && r.data.message) || 'Couldn’t load the rates.'), add: { classification: '', base: '', fringe: '', effectiveFrom: '' }, copyFrom: '', check: null, from: addDaysIso(today(), -27), to: today() }
+		render()
+	}
+	const addDaysIso = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
+	function pwSection() {
+		const d = state.draft
+		const T = PW()
+		if (!T || T.jobId !== d.id) { pwLoad(d.id); return h('div', { class: 'clo-chat' }, h('h4', {}, 'Prevailing-wage rates'), h('p', {}, 'Loading…')) }
+		if (!T.data) return h('div', { class: 'clo-err' }, T.err)
+		const A2 = T.add
+		const done = (r, msg) => {
+			if (!r.ok) { T.err = ((r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']).join(' '); render(); return false }
+			T.err = ''
+			if (r.data.rates) T.data.rates = r.data.rates
+			state.flash = msg
+			setTimeout(() => { state.flash = ''; render() }, 2500)
+			render()
+			return true
+		}
+		const inp = (k, label, ph, type = 'text') => h('label', { class: 'clo-mini' }, h('span', {}, label),
+			h('input', { type, value: A2[k], placeholder: ph || '', 'aria-label': label, oninput: (e) => { A2[k] = e.target.value } }))
+		return h('div', { class: 'clo-chat' },
+			h('h4', {}, 'Prevailing-wage rates on this job'),
+			h('p', { class: 'clo-hint' }, 'From the job’s wage determination: base and fringe per hour for each classification. Leave “from” empty unless a rate changes part way through the job. Each person’s classification is on the People tab. Only site hours count.'),
+			T.data.rates.length ? h('table', { class: 'clo-table clo-entries' },
+				h('thead', {}, h('tr', {}, ['Classification', 'Base', 'Fringe', ''].map((c) => h('th', {}, c)))),
+				h('tbody', {}, T.data.rates.map((r) => h('tr', {},
+					h('td', {}, r.classification, r.effectiveFrom ? h('div', { class: 'clo-hint' }, 'from ' + fmtDay(r.effectiveFrom)) : null),
+					h('td', {}, usd(r.base)), h('td', {}, usd(r.fringe)),
+					h('td', {}, h('button', { 'aria-label': 'Remove this rate', onclick: async () => {
+						if (!confirm(`Remove the ${r.classification} rate? It’s kept in the log.`)) return
+						done(await api('POST', '/office-pw-rate-remove', { id: r.id }), 'Rate removed')
+					} }, '✕')))))) : h('p', { class: 'clo-hint' }, 'No rates on this job yet.'),
+			h('div', { class: 'clo-minirow' },
+				inp('classification', 'Classification', 'Ironworker'), inp('base', 'Base / h', '45.50'), inp('fringe', 'Fringe / h', '22.10'), inp('effectiveFrom', 'From (optional)', '', 'date'),
+				h('button', { onclick: async () => {
+					if (done(await api('POST', '/office-pw-rate', { data: { jobId: d.id, ...A2 } }), 'Rate added')) { T.add = { classification: '', base: '', fringe: '', effectiveFrom: '' }; render() }
+				} }, 'Add rate')),
+			T.data.copyFrom.length ? h('div', { class: 'clo-minirow' },
+				h('select', { 'aria-label': 'Copy rates from another job', onchange: (e) => { T.copyFrom = e.target.value } },
+					[h('option', { value: '' }, 'Same determination as another job? Copy its rates…')].concat(T.data.copyFrom.map((j) =>
+						h('option', { value: String(j.id), selected: String(T.copyFrom) === String(j.id) }, `${companyName(j.companyId)} ${j.number} ${j.customer || ''}${j.determination ? ' · ' + j.determination : ''} (${j.rates} rates)`)))),
+				h('button', { disabled: !T.copyFrom, onclick: async () => {
+					const r = await api('POST', '/office-pw-copy', { fromJobId: Number(T.copyFrom), toJobId: d.id })
+					done(r, r.ok ? `Copied ${r.data.copied} rates` : '')
+				} }, 'Copy')) : null,
+			T.data.seesRates ? [
+				h('h4', { style: 'margin-top:12px' }, 'Check pay against these rates'),
+				h('div', { class: 'clo-minirow' },
+					h('label', { class: 'clo-mini' }, h('span', {}, 'From'), h('input', { type: 'date', value: T.from, onchange: (e) => { T.from = e.target.value } })),
+					h('label', { class: 'clo-mini' }, h('span', {}, 'To'), h('input', { type: 'date', value: T.to, onchange: (e) => { T.to = e.target.value } })),
+					h('button', { onclick: async () => {
+						const r = await api('GET', `/office-pw-check?jobId=${d.id}&from=${T.from}&to=${T.to}`)
+						T.check = r.ok ? r.data : { error: (r.data && r.data.message) || 'Couldn’t check.' }
+						render()
+					} }, 'Check')),
+				T.check ? (T.check.error ? h('div', { class: 'clo-err' }, T.check.error) : [
+					h('p', { class: 'clo-hint' }, `${fmtH(T.check.siteHours)} site hours${T.check.otherHours ? ` (${fmtH(T.check.otherHours)} shop hours not counted)` : ''}. Pay above base counts toward fringe; any shortfall is extra cash owed.`),
+					T.check.rows.length ? h('table', { class: 'clo-table clo-entries clo-fit' },
+						h('thead', {}, h('tr', {}, h('th', {}, 'Person'), h('th', { style: 'width:56px' }, 'Site h'), h('th', { style: 'width:76px' }, 'Owed'))),
+						h('tbody', {}, T.check.rows.map((r) => h('tr', {},
+							h('td', {}, r.person, h('div', { class: 'clo-hint' }, (r.classification || 'no classification') + (r.required !== null ? ` · needs ${usd(r.required)}/h, paid ${usd(r.paid)}/h` : '')),
+								r.notes.map((n) => h('div', { class: 'clo-warn' }, n))),
+							h('td', {}, fmtH(r.hours)),
+							h('td', {}, r.owed ? h('strong', { class: 'clo-warn' }, usd(r.owed)) : (r.required !== null ? 'none' : '—')))))) : h('p', { class: 'clo-hint' }, 'No site hours on this job in those dates.'),
+				]) : null,
+			] : h('p', { class: 'clo-hint' }, 'Checking pay against these rates is for people who see pay rates.'),
+			T.err ? h('div', { class: 'clo-err' }, T.err) : null)
+	}
+
+	// --- Sales rep sign-off sheet (0.4.6) ------------------------------------------------------
+	function signoffBar(rv, closed) {
+		const s = rv.signoff
+		if (!s) return null
+		const a = A()
+		const url = OC.generateUrl(`/apps/crewledger/signoff/${a.companyId}/${a.start}`)
+		const jobs = s.jobs.join(', ')
+		if (!closed) {
+			return h('div', { class: 'clo-note' }, `${s.repName} sign-off: ${fmtH(s.hours)} h on ${jobs} this period. The sheet is made when the period closes. `,
+				h('a', { class: 'clo-back', href: url, target: '_blank', rel: 'noopener' }, 'Preview ↗'))
+		}
+		if (!s.path) return null
+		return h('div', { class: 'clo-note' },
+			h('strong', {}, `${s.repName} sign-off: `), `${fmtH(s.hours)} h on ${jobs}. `,
+			h('a', { class: 'clo-back', href: url, target: '_blank', rel: 'noopener' }, 'Print the sheet ↗'),
+			s.signedAt
+				? [h('div', {}, `Signed · marked by ${s.signedBy} on ${new Date(s.signedAt * 1000).toLocaleDateString()}`,
+					s.scanPath ? [' · ', h('a', { class: 'clo-back', href: url + '?scan=1', target: '_blank', rel: 'noopener' }, 'signed copy ↗')] : null, ' ',
+					h('button', { onclick: () => { if (confirm('Mark the sign-off sheet as not signed? The scan stays in Files.')) apprDo('/approvals/signoff-unsigned', { companyId: a.companyId, start: a.start }, 'Marked not signed') } }, 'Not signed after all'))]
+				: h('div', { class: 'clo-minirow' },
+					h('span', {}, 'Not signed yet. Payroll isn’t held up for it. '),
+					h('input', { type: 'file', accept: '.pdf,image/*', 'aria-label': 'Signed scan', onchange: (e) => { a.scan = e.target.files[0] || null } }),
+					h('button', { class: 'primary', disabled: a.busy, onclick: async () => {
+						let token = null
+						if (a.scan) {
+							a.busy = true; render()
+							token = await uploadFile(await prepareFile(a.scan))
+							a.busy = false
+							if (!token) { a.err = 'The scan didn’t upload. Try again.'; render(); return }
+						}
+						await apprDo('/approvals/signoff-signed', { companyId: a.companyId, start: a.start, token, fileName: a.scan ? a.scan.name : null }, a.scan ? 'Marked signed; scan saved next to the sheet' : 'Marked signed')
+						a.scan = null
+					} }, a.scan ? 'Add scan and mark signed' : 'Mark signed')))
+	}
+
 	function viewApprove() {
 		const a = A()
 		if (!state.data.companies.length) return h('div', { class: 'clo-note' }, 'Add a company first.')
@@ -452,13 +571,13 @@
 					: h('button', { disabled: a.busy || remaining > 0, title: remaining > 0 ? 'Approve or resolve every entry first' : '', onclick: () => { a.confirm = 'close'; render() } }, 'Close pay period'),
 				remaining > 0 ? h('span', { class: 'clo-hint' }, `${remaining} left to approve or resolve before closing`) : null)
 		}
-		return [toolbar, closeBar, a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null, people.map((r) => personCard(r, closed))]
+		return [toolbar, closeBar, signoffBar(rv, closed), a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null, people.map((r) => personCard(r, closed))]
 	}
 
 	// --- views -----------------------------------------------------------------
 	function field([name, label, type, extra]) {
 		const v = state.draft[name]
-		const set = (val) => { state.draft[name] = val; if (state.editing === 'newjob' && (name === 'companyId' || name === 'salesRep')) render() }
+		const set = (val) => { state.draft[name] = val; if ((state.editing === 'newjob' && (name === 'companyId' || name === 'salesRep')) || name === 'prevailing') render() }
 		const id = 'clo-f-' + name
 		if (type === 'check') {
 			return h('label', { class: 'clo-check' },
@@ -959,6 +1078,7 @@
 			FORMS[state.editing]().map(field),
 			state.editing === 'quote' && !state.draft.id ? quoteSection() : null,
 			state.editing === 'job' && state.draft.id ? jobWonSection() : null,
+			state.editing === 'job' && state.draft.id && state.draft.prevailing ? pwSection() : null,
 			state.editing === 'person' && state.draft.id ? mergeSection() : null,
 			state.editing === 'receipt' ? receiptSection() : null,
 			chatSection(),

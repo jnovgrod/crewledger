@@ -95,6 +95,7 @@ class ExportService {
 			'receipts' => $table('cl_receipts'),
 			'timeOffRequests' => $table('cl_timeoff'),
 			'ptoHours' => $table('cl_pto'),
+			'prevailingWageRates' => $table('cl_pw_rates'),
 		] + ($withRates
 			? ['payRates' => $this->rates->export()]
 			: ['payRates' => '(left out: only people ticked “Sees pay rates” get pay rates in their download)']);
