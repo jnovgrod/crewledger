@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.4 – unreleased
+## 0.4.4 – 2026-12-09
 - **+ New job** (Jobs tab) gives the next job number from the company's counter, the same way Won does (leave the number empty; type one only for an odd case, or tick "Sales rep's job" and type his number). It then makes the office folder `<Jobs folder>/<year>/<number> Customer description`, the crew folder, the job chat and a Deck card in Won, and shows how each step went, with "Retry steps that didn't work". Overhead codes and standing jobs are added with "+ Overhead or standing job" (the old form)
 - Setup file: `quoteNext` on a company sets where this year's quote numbering starts (e.g. 201 for AB26-201), only while that counter hasn't started; the load lists what it did. Job numbering needs nothing: it continues after the highest job number already loaded
 - Jobs tab: a site with a state but no town no longer shows "null, MD"
