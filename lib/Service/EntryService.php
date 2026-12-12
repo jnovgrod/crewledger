@@ -75,7 +75,9 @@ class EntryService {
 	}
 
 	/** Job fields that stay in the office: notes, the office folder and every money figure. */
-	public const OFFICE_ONLY = ['notes' => true, 'folderPath' => true, 'soldValue' => true, 'targetMargin' => true, 'budgetHours' => true, 'estimateTotals' => true, 'wonSteps' => true];
+	public const OFFICE_ONLY = ['notes' => true, 'folderPath' => true, 'soldValue' => true, 'targetMargin' => true, 'budgetHours' => true, 'estimateTotals' => true, 'wonSteps' => true,
+		// 0.5.0 / 0.5.1: the typed sold-value note, the customer's PO and the unit price stay in the office too
+		'budgetNote' => true, 'customerPo' => true, 'unitPrice' => true];
 
 	/**
 	 * The company's Quoting overhead code: the one set on the company (e.g. 0099), or else its open

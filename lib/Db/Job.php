@@ -62,6 +62,24 @@ use OCP\AppFramework\Db\Entity;
  * @method void setPwContract(?string $pwContract)
  * @method ?string getPwPrime()
  * @method void setPwPrime(?string $pwPrime)
+ * @method ?string getCustomerPo()
+ * @method void setCustomerPo(?string $customerPo)
+ * @method ?string getPartNumber()
+ * @method void setPartNumber(?string $partNumber)
+ * @method ?string getPartRev()
+ * @method void setPartRev(?string $partRev)
+ * @method ?string getQty()
+ * @method void setQty(?string $qty)
+ * @method ?string getUnitPrice()
+ * @method void setUnitPrice(?string $unitPrice)
+ * @method ?string getShipDate()
+ * @method void setShipDate(?string $shipDate)
+ * @method ?string getPartialShipment()
+ * @method void setPartialShipment(?string $partialShipment)
+ * @method ?string getWhereNote()
+ * @method void setWhereNote(?string $whereNote)
+ * @method ?string getDueNote()
+ * @method void setDueNote(?string $dueNote)
  * @method ?string getClosedAt()
  * @method void setClosedAt(?string $closedAt)
  * @method ?string getBudgetNote()
@@ -112,10 +130,28 @@ class Job extends Entity implements JsonSerializable {
 	protected $pwContract = null;
 	protected $pwPrime = null;
 	protected $pwOtRule = null;
+	protected $customerPo = null;
+	protected $partNumber = null;
+	protected $partRev = null;
+	protected $qty = null;
+	protected $unitPrice = null;
+	protected $shipDate = null;
+	protected $partialShipment = null;
+	protected $whereNote = null;
+	protected $dueNote = null;
 	protected $closedAt = null;
 	protected $budgetNote = null;
 	public function __construct() {
 		$this->addType('pwOtRule', 'string');
+		$this->addType('customerPo', 'string');
+		$this->addType('partNumber', 'string');
+		$this->addType('partRev', 'string');
+		$this->addType('qty', 'string');
+		$this->addType('unitPrice', 'string');
+		$this->addType('shipDate', 'string');
+		$this->addType('partialShipment', 'string');
+		$this->addType('whereNote', 'string');
+		$this->addType('dueNote', 'string');
 		$this->addType('closedAt', 'string');
 		$this->addType('budgetNote', 'string');
 		$this->addType('pwPrime', 'string');
@@ -204,6 +240,15 @@ class Job extends Entity implements JsonSerializable {
 			'pwContract' => $this->pwContract,
 			'pwPrime' => $this->pwPrime,
 			'pwOtRule' => $this->pwOtRule,
+			'customerPo' => $this->customerPo,
+			'partNumber' => $this->partNumber,
+			'partRev' => $this->partRev,
+			'qty' => $this->qty,
+			'unitPrice' => $this->unitPrice,
+			'shipDate' => $this->shipDate,
+			'partialShipment' => $this->partialShipment,
+			'whereNote' => $this->whereNote,
+			'dueNote' => $this->dueNote,
 			'closedAt' => $this->closedAt,
 			'budgetNote' => $this->budgetNote,
 		];

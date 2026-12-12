@@ -49,6 +49,7 @@ class SetupService {
 			'dueDate' => 's', 'estimatorId' => 'i', 'workType' => 's', 'followupDate' => 's', 'followupNotes' => 's',
 			'folderPath' => 's', 'crewFolders' => 's', 'jobCode' => 's', 'siteCounty' => 's',
 			'pwDetermination' => 's', 'pwDeterminationDate' => 's', 'pwContract' => 's', 'pwPrime' => 's', 'pwOtRule' => 's',
+			'customerPo' => 's', 'partNumber' => 's', 'partRev' => 's', 'qty' => 's', 'unitPrice' => 's', 'shipDate' => 's', 'partialShipment' => 's', 'whereNote' => 's', 'dueNote' => 's',
 		],
 	];
 
@@ -59,7 +60,8 @@ class SetupService {
 			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255, 'jobCodes' => 1000, 'stateCodes' => 1000, 'localityCodes' => 1000, 'quotingCode' => 32, 'receiptsFolder' => 255, 'cards' => 1000, 'timeoffChat' => 255, 'salesRepName' => 128,
 			'poAddress' => 1000, 'poLogo' => 512, 'poTerms' => 20000, 'poTaxExempt' => 1000, 'purchasingFolder' => 255, 'holidayHours' => 8, 'paidHours' => 8],
 		'person' => ['multiCompanyFrom' => 10, 'uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8, 'pwClass' => 64, 'expectedHours' => 8, 'compShop' => 16, 'compField' => 16, 'siteShare' => 6],
-		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000, 'jobCode' => 8, 'siteCounty' => 64, 'pwDetermination' => 64, 'pwDeterminationDate' => 10, 'pwContract' => 64, 'pwPrime' => 128, 'pwOtRule' => 16],
+		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000, 'jobCode' => 8, 'siteCounty' => 64, 'pwDetermination' => 64, 'pwDeterminationDate' => 10, 'pwContract' => 64, 'pwPrime' => 128, 'pwOtRule' => 16,
+			'customerPo' => 64, 'partNumber' => 255, 'partRev' => 16, 'qty' => 16, 'unitPrice' => 16, 'shipDate' => 10, 'partialShipment' => 500, 'whereNote' => 255, 'dueNote' => 64],
 	];
 
 	private const ENUMS = [
@@ -519,6 +521,24 @@ class SetupService {
 			if ($e->getFollowupDate() !== null && !EntryRules::isDate($e->getFollowupDate())) {
 				$errors[] = 'Follow-up date must be a date.';
 			}
+			if (($e->getShipDate() ?? '') !== '' && !EntryRules::isDate((string)$e->getShipDate())) {
+				$errors[] = 'Ship date must be a date.';
+			}
+			// Quantity and unit price (0.5.1): plain numbers; "$1,250.00" is read as 1250.00.
+			foreach (['qty' => 'Quantity', 'unitPrice' => 'Unit price'] as $f => $label) {
+				$get = 'get' . ucfirst($f);
+				$v = $e->$get();
+				if ($v === null || $v === '') {
+					continue;
+				}
+				$n = str_replace([',', '$', ' '], '', (string)$v);
+				if (!is_numeric($n) || (float)$n < 0 || (float)$n > 99999999) {
+					$errors[] = "$label must be a number, e.g. 12 or 1250.00.";
+				} else {
+					$set = 'set' . ucfirst($f);
+					$e->$set((string)(0 + $n));
+				}
+			}
 			if ($e->getEstimatorId() !== null && $this->people->getById($e->getEstimatorId()) === null) {
 				$errors[] = 'Pick the estimator from the People list.';
 			}
@@ -570,6 +590,54 @@ class SetupService {
 			}
 		} elseif ($j->getClosedAt() !== null) {
 			$j->setClosedAt(null);
+		}
+	}
+
+	/**
+	 * Sold value and hour budget from a setup file (0.5.1; the S/O log's Total and EST HRS).
+	 * Sold value: the customer's order is what was sold, so it replaces a value read from the
+	 * estimate at Won (the estimate's figure stays in its saved totals). A value typed
+	 * in CrewLedger (Jobs tab › Sold value and budget, logged as job_budget) is kept unless Overwrite.
+	 * Hour budget: only fills an empty one. Changes are logged as job_budget "load".
+	 *
+	 * @param array{soldValue: mixed, budgetHours: mixed} $money
+	 * @param list<string> $changes
+	 */
+	private function loadSold(Job $job, array $money, string $label, bool $overwrite, string $byUid, array &$changes): void {
+		$num = function ($v): ?float {
+			if ($v === null || $v === '' || is_bool($v) || is_array($v)) {
+				return null;
+			}
+			$s = str_replace([',', '$', ' '], '', (string)$v);
+			return is_numeric($s) && (float)$s >= 0 && (float)$s <= 100000000 ? round((float)$s, 2) : null;
+		};
+		$sold = $num($money['soldValue']);
+		$hours = $num($money['budgetHours']);
+		$before = ['soldValue' => $job->getSoldValue(), 'budgetHours' => $job->getBudgetHours()];
+		$changed = false;
+		if ($sold !== null && ($job->getSoldValue() === null || abs((float)$job->getSoldValue() - $sold) > 0.004)) {
+			$typed = $this->audit->findOneWhere(['entity' => 'job_budget', 'entity_id' => (int)$job->getId(), 'action' => 'update']) !== null;
+			if ($typed && !$overwrite && $job->getSoldValue() !== null) {
+				$changes[] = "{$label}: soldValue was typed in CrewLedger (" . number_format((float)$job->getSoldValue(), 2) . '), the file has ' . number_format($sold, 2) . ' — kept CrewLedger’s.';
+			} else {
+				$job->setSoldValue($sold);
+				$changed = true;
+			}
+		}
+		if ($hours !== null && ($job->getBudgetHours() === null || $overwrite)) {
+			$job->setBudgetHours($hours);
+			$changed = true;
+		}
+		if ($changed) {
+			$this->jobs->update($job);
+			$a = new \OCA\CrewLedger\Db\Audit();
+			$a->setEntity('job_budget');
+			$a->setEntityId((int)$job->getId());
+			$a->setAction('load');
+			$a->setUid($byUid);
+			$a->setData(json_encode(['before' => $before, 'after' => ['soldValue' => $job->getSoldValue(), 'budgetHours' => $job->getBudgetHours()]]) ?: null);
+			$a->setCreatedAt($this->time->getTime());
+			$this->audit->insert($a);
 		}
 	}
 
@@ -750,6 +818,9 @@ class SetupService {
 				continue;
 			}
 			$card = $j['deckCard'] ?? null;
+			// Sold value and hour budget (0.5.1, from the S/O log): applied after the save, by their own rule.
+			$money = ['soldValue' => $j['soldValue'] ?? null, 'budgetHours' => $j['budgetHours'] ?? null];
+			unset($j['soldValue'], $j['budgetHours']);
 			$office = isset($j['officeFolder']) ? trim((string)$j['officeFolder'], ' /') : null;
 			$crew = array_key_exists('crewFolder', $j) ? self::folderList($j['crewFolder']) : null;
 			unset($j['deckCard'], $j['officeFolder'], $j['crewFolder'], $j['number']);
@@ -776,6 +847,9 @@ class SetupService {
 				}
 				$res['jobs']++;
 				$job = $this->jobs->getById((int)$r['row']['id']);
+				if ($job !== null) {
+					$this->loadSold($job, $money, $num, $overwrite, $byUid, $res['changes']);
+				}
 				if ($i === 0 && $job !== null) {
 					$firstJob[$cid . '|' . mb_strtoupper(trim($raw))] = $job;
 					if ($job->getFolderPath()) {

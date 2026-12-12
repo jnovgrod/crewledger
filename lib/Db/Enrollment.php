@@ -28,12 +28,15 @@ use OCP\AppFramework\Db\Entity;
  * @method void setUpdatedBy(?string $updatedBy)
  * @method ?int getUpdatedAt()
  * @method void setUpdatedAt(?int $updatedAt)
+ * @method ?string getPremium()
+ * @method void setPremium(?string $premium)
  */
 class Enrollment extends Entity implements JsonSerializable {
 	protected $personId = null;
 	protected $kind = null;
 	protected $planId = null;
 	protected $tier = null;
+	protected $premium = null;
 	protected $effectiveFrom = null;
 	protected $createdBy = null;
 	protected $createdAt = null;
@@ -45,6 +48,7 @@ class Enrollment extends Entity implements JsonSerializable {
 		$this->addType('kind', 'string');
 		$this->addType('planId', 'integer');
 		$this->addType('tier', 'string');
+		$this->addType('premium', 'string');
 		$this->addType('effectiveFrom', 'string');
 		$this->addType('createdBy', 'string');
 		$this->addType('createdAt', 'integer');
@@ -58,6 +62,7 @@ class Enrollment extends Entity implements JsonSerializable {
 			'personId' => $this->personId,
 			'kind' => $this->kind,
 			'planId' => $this->planId,
+			'premium' => $this->premium,
 			'tier' => $this->tier,
 			'effectiveFrom' => $this->effectiveFrom,
 			'createdBy' => $this->createdBy,

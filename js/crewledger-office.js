@@ -75,6 +75,19 @@
 				['pwPrime', 'Prime contractor', 'text'],
 				['pwOtRule', 'Overtime on this job', 'select', [['', 'Over 40 h a week (usual)'], ['daily8', 'Over 8 h a day or 40 h a week']]],
 			] : []),
+			// The customer's order (0.5.1; the old S/O log's columns). PO and price stay in the office.
+			...(state.draft && ['job', 'standing'].includes(state.draft.kind) ? [
+				['customerPo', 'Customer PO number', 'text'],
+				['partNumber', 'Part number', 'text', 'Or what’s being made, if there’s no part number'],
+				['partRev', 'Revision', 'text'],
+				['qty', 'Quantity', 'text', 'e.g. 800'],
+				['unitPrice', 'Unit price ($)', 'text', 'e.g. 8.10. The job’s sold value (the order total) is under Sold value and budget below.'],
+				['dueDate', 'Due date', 'date'],
+				['dueNote', 'Due date note', 'text', 'e.g. Multiple releases'],
+				['shipDate', 'Ship date', 'date'],
+				['partialShipment', 'Partial shipment', 'text', 'e.g. shipped 270 of 800'],
+				['whereNote', 'Where it sits', 'text', 'Supplier, outside processor or “outsourced”. For work sent out, a PO to that supplier also tracks it (Purchasing).'],
+			] : []),
 			['pinned', 'Pin to top of job picker', 'check'],
 			['folderPath', 'Office folder (in your Files)', 'text', 'Linked only; CrewLedger doesn’t move or rename it. Standing jobs: Data/Jobs/Standing/…'],
 			['crewFolders', 'Crew folders (in your Files)', 'textarea', 'One per line. Linked only, shared into the job chat.'],
@@ -1180,9 +1193,10 @@
 			h('div', { class: 'clo-chat' },
 				h('h4', {}, 'Insurance'),
 				P.enrollments.length ? h('table', { class: 'clo-table clo-entries' },
-					h('thead', {}, h('tr', {}, ['From', 'Plan', 'Tier', ''].map((x) => h('th', {}, x)))),
+					h('thead', {}, h('tr', {}, ['From', 'Plan', 'Tier', 'Own premium', ''].map((x) => h('th', {}, x)))),
 					h('tbody', {}, P.enrollments.map((e) => h('tr', {},
 						h('td', {}, fmtDay(e.effectiveFrom)), h('td', {}, e.planName || e.kindLabel), h('td', {}, e.tierLabel),
+						h('td', {}, e.premium !== null && e.premium !== undefined && e.premium !== '' ? usd(e.premium) + ' / month' : h('span', { class: 'clo-hint' }, 'tier’s')),
 						h('td', {}, h('button', { 'aria-label': 'Remove', onclick: () => lcRemove('enrollment', e.id, 'Remove this line? It’s kept in the log. To show a change, add a new line from its date instead.') }, '✕')))))) : h('p', { class: 'clo-hint' }, 'Not on any plan in CrewLedger.'),
 				enr ? h('div', { class: 'clo-minirow' },
 					h('label', { class: 'clo-mini' }, 'Plan', h('select', { onchange: (e) => { enr.plan = e.target.value; render() } },
@@ -1190,16 +1204,18 @@
 							.concat(Object.entries(P.planKinds).map(([k, l]) => h('option', { value: 'waived:' + k, selected: enr.plan === 'waived:' + k }, `No ${l.toLowerCase()} plan (waived)`))))),
 					!String(enr.plan).startsWith('waived:') ? h('label', { class: 'clo-mini' }, 'Tier', h('select', { onchange: (e) => { enr.tier = e.target.value } },
 						Object.entries(P.tiers).map(([k, l]) => h('option', { value: k, selected: enr.tier === k }, l)))) : null,
+					!String(enr.plan).startsWith('waived:') ? lcInput(enr, 'premium', 'This person’s premium ($ / month)', { inputmode: 'decimal', placeholder: 'tier’s premium' }) : null,
 					lcInput(enr, 'effectiveFrom', 'From', { type: 'date' }),
 					h('button', {
 						class: 'primary', disabled: state.saving,
 						onclick: () => {
 							const w = String(enr.plan).startsWith('waived:')
-							lcSave('enrollment', w ? { personId: pid, tier: 'waived', kind: enr.plan.slice(7), effectiveFrom: enr.effectiveFrom } : { personId: pid, planId: Number(enr.plan), tier: enr.tier, effectiveFrom: enr.effectiveFrom }, () => { D.enr = null })
+							lcSave('enrollment', w ? { personId: pid, tier: 'waived', kind: enr.plan.slice(7), effectiveFrom: enr.effectiveFrom } : { personId: pid, planId: Number(enr.plan), tier: enr.tier, premium: enr.premium || '', effectiveFrom: enr.effectiveFrom }, () => { D.enr = null })
 						},
 					}, 'Save'),
 					h('button', { onclick: () => { D.enr = null; render() } }, 'Cancel'))
-					: h('button', { onclick: () => { D.enr = { plan: plans[0] ? String(plans[0].id) : '', tier: 'single', effectiveFrom: today() }; render() } }, '+ Put on a plan / change tier'),
+					: h('button', { onclick: () => { D.enr = { plan: plans[0] ? String(plans[0].id) : '', tier: 'single', premium: '', effectiveFrom: today() }; render() } }, '+ Put on a plan / change tier or premium'),
+				h('p', { class: 'clo-hint' }, 'If the carrier prices each person (e.g. by age), type this person’s monthly premium from the bill; the plan’s split (company % or the employee’s set amount for the tier) is applied to it. At renewal, add a new line from its date.'),
 				!plans.length ? h('p', { class: 'clo-hint' }, 'No plans set up for this company yet: Insurance plans view.') : null),
 
 			h('div', { class: 'clo-chat' },

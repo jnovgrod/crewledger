@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 – 2026-12-12
+- **The customer's order on each job** (Jobs tab › a job): customer PO number, part number, revision, quantity, unit price, due date and a due-date note (e.g. "Multiple releases"), ship date, partial shipment, and **where it sits** (supplier, outside processor or "outsourced"). The PO number, unit price and the typed sold-value note stay in the office; the phone never gets them.
+- **Setup files take these fields too, plus the sold value and hour budget.** A reload fills only empty fields, as before. The sold value is an exception: the order total from the file replaces a value read from the estimate at Won (the estimate's figure stays in its saved totals), but a sold value typed in CrewLedger is kept unless Overwrite is ticked. Loading a sold value is logged.
+- **Health premium per person:** a plan entry (Labor cost › a worker › Insurance) can carry that person's own monthly premium, for plans priced per person (e.g. by age). The plan's split still applies: a company % of the person's premium, or the employee's set amount for the tier with the company paying the rest. Empty = the tier's premium. At renewal, add a new line from its date.
+
 ## 0.5.0 – 2026-12-12
 - **New Reports tab** (office: approvers and admins). Each report runs for one company or all of them combined, for a date range, and saves as a .ods file.
   - **Job profit:** jobs closed in a date range (or open jobs to date), with whole-job figures: approved hours against the hour budget, hours not approved yet, materials and outside costs (receipts and supplier invoices), what's still committed on open POs, labor (each hour × that worker's job cost per hour from the Labor cost tab), the overtime premium, contribution, margin against the target margin, and contribution per hour. Totals per company and combined. Labor and profit are only shown to people who see pay rates; other approvers see hours and materials.

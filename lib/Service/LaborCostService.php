@@ -197,11 +197,16 @@ class LaborCostService {
 			$tier = (string)$e->getTier();
 			$r = self::latest($this->rates->findWhere(['plan_id' => (int)$plan->getId()], 'effective_from'), $date, fn (InsRate $x) => (string)$x->getTier())[$tier] ?? null;
 			if ($r === null) {
-				$notes[] = "{$plan->getName()}: no premium entered for " . (self::TIERS[$tier] ?? $tier) . ' on this date.';
+				$notes[] = $e->getPremium() !== null && $e->getPremium() !== ''
+					? "{$plan->getName()}: enter the " . (self::TIERS[$tier] ?? $tier) . ' tier on the plan (Insurance plans) for the company’s share; this person’s own premium is used for the amount.'
+					: "{$plan->getName()}: no premium entered for " . (self::TIERS[$tier] ?? $tier) . ' on this date.';
 				continue;
 			}
-			$share = self::companyShare((string)$plan->getSplit(), (float)$r->getPremium(), (float)$r->getValue());
-			$lines[] = ['label' => $plan->getName() . ' · ' . (self::TIERS[$tier] ?? $tier), 'kind' => $kind, 'monthly' => $share, 'premium' => (float)$r->getPremium(), 'employee' => round((float)$r->getPremium() - $share, 2)];
+			// The person's own premium (0.5.1) replaces the tier's; the plan's split applies to it.
+			$own = $e->getPremium() !== null && $e->getPremium() !== '' ? (float)$e->getPremium() : null;
+			$premium = $own ?? (float)$r->getPremium();
+			$share = self::companyShare((string)$plan->getSplit(), $premium, (float)$r->getValue());
+			$lines[] = ['label' => $plan->getName() . ' · ' . (self::TIERS[$tier] ?? $tier) . ($own !== null ? ' (own premium)' : ''), 'kind' => $kind, 'monthly' => $share, 'premium' => $premium, 'employee' => round($premium - $share, 2), 'own' => $own !== null];
 		}
 		return ['lines' => $lines, 'kinds' => array_keys($on), 'notes' => $notes];
 	}
@@ -467,6 +472,18 @@ class LaborCostService {
 						$e->setPlanId((int)$plan->getId());
 						$e->setKind((string)$plan->getKind());
 					}
+					// This person's own monthly premium (0.5.1; premiums priced per person, e.g. by age).
+					// Empty = the plan's tier premium.
+					if (array_key_exists('premium', $d)) {
+						$prem = trim((string)$d['premium']) === '' ? null : self::num($d['premium']);
+						if ($prem !== null && (!self::isNum($prem, 20000) || (float)$prem <= 0)) {
+							$errors[] = 'This person’s premium: dollars a month, e.g. 612.40 (or leave it empty for the tier’s premium).';
+						}
+						$e->setPremium($prem);
+					}
+				}
+				if ($tier === 'waived') {
+					$e->setPremium(null);
 				}
 				$date();
 				break;
