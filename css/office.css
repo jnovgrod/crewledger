@@ -87,3 +87,15 @@ button.clo-link { background: none; border: none; padding: 0; min-height: 0; col
 .clo-root .clo-check input[type=checkbox]{margin:0;height:16px;width:16px;min-height:0}
 .clo-field .clo-check{margin:2px 0}
 .clo-toolbar input[aria-label="Search suppliers"],.clo-toolbar input[aria-label="Search POs"]{min-width:240px}
+/* 0.4.9: Labor cost */
+.clo-main.with-panel.wide{grid-template-columns:minmax(0,1fr) 520px}
+.clo-table td.num{text-align:right;white-space:nowrap}
+.clo-cost tr.clo-group td{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--color-text-maxcontrast);padding-top:12px;border-bottom:0}
+.clo-cost tr.clo-total td{border-top:2px solid var(--color-border-dark)}
+.clo-old{opacity:.6}
+.clo-card h4{margin:0 0 8px}
+.clo-cost{table-layout:fixed}
+.clo-cost th:first-child,.clo-cost td:first-child{width:auto;overflow-wrap:anywhere}
+.clo-cost th.num,.clo-cost td.num{width:92px;text-align:right}
+.clo-table th.num{text-align:right}
+.clo-mini input[type=date]{width:150px}

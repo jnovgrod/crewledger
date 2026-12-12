@@ -41,7 +41,7 @@ class SetupService {
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
 			'companyId' => 'i', 'role' => 's', 'isForeman' => 'b', 'payType' => 's', 'onPayroll' => 'b',
 			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b', 'multiCompany' => 'b', 'multiCompanyFrom' => 's', 'startQuotes' => 'b', 'pwClass' => 's',
-			'expectedHours' => 's', 'supervisor' => 'b',
+			'expectedHours' => 's', 'supervisor' => 'b', 'compShop' => 's', 'compField' => 's', 'siteShare' => 's',
 		],
 		'job' => [
 			'companyId' => 'i', 'number' => 's', 'kind' => 's', 'status' => 's', 'customer' => 's', 'description' => 's',
@@ -58,7 +58,7 @@ class SetupService {
 			'quotePrefix' => 4, 'quotesFolder' => 255, 'estimateTemplate' => 512, 'quoteSubfolders' => 255,
 			'salesRefPrefix' => 8, 'crewFolders' => 512, 'deckBoards' => 512, 'deckStacks' => 255, 'jobCodes' => 1000, 'stateCodes' => 1000, 'localityCodes' => 1000, 'quotingCode' => 32, 'receiptsFolder' => 255, 'cards' => 1000, 'timeoffChat' => 255, 'salesRepName' => 128,
 			'poAddress' => 1000, 'poLogo' => 512, 'poTerms' => 20000, 'poTaxExempt' => 1000, 'purchasingFolder' => 255, 'holidayHours' => 8, 'paidHours' => 8],
-		'person' => ['multiCompanyFrom' => 10, 'uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8, 'pwClass' => 64, 'expectedHours' => 8],
+		'person' => ['multiCompanyFrom' => 10, 'uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8, 'pwClass' => 64, 'expectedHours' => 8, 'compShop' => 16, 'compField' => 16, 'siteShare' => 6],
 		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000, 'jobCode' => 8, 'siteCounty' => 64, 'pwDetermination' => 64, 'pwDeterminationDate' => 10, 'pwContract' => 64, 'pwPrime' => 128, 'pwOtRule' => 16],
 	];
 
@@ -369,6 +369,22 @@ class SetupService {
 				if ($v !== '' && (!is_numeric($v) || (float)$v < $lo || (float)$v > $hi)) {
 					$errors[] = "{$label}: a number from {$lo} to {$hi}.";
 				}
+			}
+		}
+		// 0.4.9: workers' comp classes (codes) and the share of hours on site (empty = from hours worked).
+		if ($e instanceof Person) {
+			foreach (['compShop' => 'Shop comp class', 'compField' => 'Field comp class'] as $f => $label) {
+				$v = mb_strtoupper(trim((string)$e->{'get' . ucfirst($f)}()));
+				$e->{'set' . ucfirst($f)}($v === '' ? null : $v);
+				if ($v !== '' && !preg_match('/^[A-Z0-9][A-Z0-9.\-]{0,15}$/', $v)) {
+					$errors[] = "{$label}: a class code such as 5040.";
+				}
+			}
+			$v = trim((string)$e->getSiteShare());
+			if ($v === '') {
+				$e->setSiteShare(null);
+			} elseif (!is_numeric($v) || (float)$v < 0 || (float)$v > 100) {
+				$errors[] = 'Share of hours on site: a percent from 0 to 100, or empty to use hours worked.';
 			}
 		}
 		if ($e instanceof Company) {

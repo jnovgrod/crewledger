@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.9 – 2026-12-11
+- **New Labor cost tab** (only people who see pay rates), moved out of Pay rates. Four views:
+  - **Workers:** each worker's pay, comp classes, insurance, and per hour worked: fringe, payroll taxes, workers' comp, other costs and **job cost**, with the % added on top of pay. Click a worker for the full breakdown per hour and per year, and to set their comp classes, plans and other benefits.
+  - **Workers' comp:** each company's class codes with rates per $100 of payroll, from a date (a renewal is added from its date; the old rate stays). Each worker has a **shop class** and a **field class**; wages are split between them by the share of hours on site (typed, or from the worker's shop and site hours over the last 12 months).
+  - **Insurance plans:** health, dental and vision plans per company, with tier premiums (employee only, + spouse, + child(ren), family), split either as a **company %** or as a **set amount the employee pays** with the company paying the rest. Each worker is put on a plan and tier (or waived) from a date. The company's share counts as fringe.
+  - **Taxes and company costs:** **payroll taxes worked out per worker** on yearly wages up to each wage base: Social Security, Medicare, FUTA (2026 and 2027 figures built in, can be overridden), **state unemployment** at the company's own rate (Maryland and Virginia wage bases built in), Maryland FAMLI where an employer rate is entered. Paid holiday and paid hours. **Other company costs** as a yearly or monthly total **spread over everyone's hours**, or % of wages, or $ per hour.
+- **As of** date on every view, to see next year's figures.
+- Payroll taxes and workers' comp typed as a % in 0.4.8 are no longer used (listed on the Taxes view to remove); a typed health line is replaced by a plan entry.
+- Pay rates tab: pay only, with the fringe per hour column; a link to the person's labor cost.
+- Backup download holds the labor cost set-up for people who see pay rates.
+
 ## 0.4.8 – 2026-12-10
 - **Benefit value per hour, worked out** (Pay rates tab, only people who see pay rates). Per person, dated lines for what the company pays: health insurance ($ per month or year), dental/vision, life/disability, 401(k) or other retirement (% of wages or dollars), other bona fide benefits ($ per hour worked). When a cost changes (health insurance goes up), add it again with the same name from the new date: the numbers change from that date and the old amount stays in the history. Amount 0 = stopped.
 - **PTO and paid holidays** are counted as benefits too: PTO hours from the PTO tab and the company's paid holiday hours, at the person's pay rate.

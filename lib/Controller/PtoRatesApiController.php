@@ -107,11 +107,11 @@ class PtoRatesApiController extends OCSController {
 				'canStart' => $nobody && $me !== null && (bool)$me->getIsApprover(), 'myPersonId' => $me?->getId()]);
 		}
 		$o = $this->rates->overview($this->today());
-		// 0.4.8: the benefit calculator's numbers for each person who uses it.
+		// 0.4.8: the worked-out fringe credit for each person with benefit lines or a plan (0.4.9).
 		foreach ($o['people'] as &$row) {
 			$p = $this->people->getById((int)$row['personId']);
 			$calc = $p === null ? null : $this->benefits->forPerson($p, $this->today(), true);
-			$row['benefits'] = $calc === null ? null : ['fringePerHour' => $calc['fringePerHour'], 'jobCostPerHour' => $calc['jobCostPerHour'], 'short' => $calc['short'], 'hasPay' => $calc['hasPay']];
+			$row['benefits'] = $calc === null || !$calc['usesBenefits'] ? null : ['fringePerHour' => $calc['fringePerHour'], 'jobCostPerHour' => $calc['jobCostPerHour'], 'short' => $calc['short'], 'hasPay' => $calc['hasPay']];
 		}
 		unset($row);
 		$o['supervisors'] = array_map(fn ($p) => (int)$p->getId(), array_filter($this->people->findWhere([]), fn ($p) => (bool)$p->getSupervisor()));

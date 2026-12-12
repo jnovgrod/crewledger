@@ -48,12 +48,21 @@ use OCP\AppFramework\Db\Entity;
  * @method void setActive(?bool $active)
  * @method ?string getPwClass()
  * @method void setPwClass(?string $pwClass)
+ * @method ?string getCompShop()
+ * @method void setCompShop(?string $compShop)
+ * @method ?string getCompField()
+ * @method void setCompField(?string $compField)
+ * @method ?string getSiteShare()
+ * @method void setSiteShare(?string $siteShare)
  * @method ?string getExpectedHours()
  * @method void setExpectedHours(?string $expectedHours)
  * @method ?bool getSupervisor()
  * @method void setSupervisor(?bool $supervisor)
  */
 class Person extends Entity implements JsonSerializable {
+	protected $compShop = null;
+	protected $compField = null;
+	protected $siteShare = null;
 	protected $expectedHours = null;
 	protected $supervisor = null;
 	protected $uid = null;
@@ -80,6 +89,9 @@ class Person extends Entity implements JsonSerializable {
 
 	protected $pwClass = null;
 	public function __construct() {
+		$this->addType('compShop', 'string');
+		$this->addType('compField', 'string');
+		$this->addType('siteShare', 'string');
 		$this->addType('expectedHours', 'string');
 		$this->addType('supervisor', 'boolean');
 		$this->addType('pwClass', 'string');
@@ -108,6 +120,9 @@ class Person extends Entity implements JsonSerializable {
 	public function jsonSerialize(): array {
 		return [
 			'id' => $this->id,
+			'compShop' => $this->compShop,
+			'compField' => $this->compField,
+			'siteShare' => $this->siteShare,
 			'expectedHours' => $this->expectedHours,
 			'supervisor' => $this->supervisor,
 			'uid' => $this->uid,

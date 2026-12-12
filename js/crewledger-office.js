@@ -982,39 +982,27 @@
 		R().sel = row
 		const cur = row.current
 		R().draft = { personId: row.personId, effectiveFrom: today(), payType: (cur && cur.payType) || row.payType || 'hourly', amount: '', benefitPerHour: cur && cur.benefitPerHour !== null ? String(cur.benefitPerHour) : '', note: '' }
-		if (!BEN().person || BEN().personId !== row.personId) { BEN().person = null; BEN().draft = null; BEN().exp = undefined; BEN().personId = row.personId; benLoadPerson(row.personId) }
 		render()
 	}
 
-	// --- benefit value per hour (0.4.8): people who see pay rates only ---------------------------
-	const BEN = () => R().ben || (R().ben = { person: null, company: null, draft: null, cdraft: null, companyId: '', err: '', cerr: '' })
-	async function benLoadPerson(personId) {
-		const r = await api('GET', '/office-benefits?personId=' + personId)
-		BEN().person = r.ok ? r.data : null
-		BEN().err = r.ok ? '' : ((r.data && r.data.message) || 'Couldn’t load benefits.')
-		render()
-	}
-	async function benLoadCompany(companyId) {
-		if (!companyId) { BEN().company = null; render(); return }
-		const r = await api('GET', '/office-benefits?companyId=' + companyId)
-		BEN().company = r.ok ? r.data : null
-		BEN().cerr = r.ok ? '' : ((r.data && r.data.message) || 'Couldn’t load company costs.')
-		render()
-	}
-	const bhrs = (v) => (v === null || v === undefined || v === "" ? "" : Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 }) + " h")
+	// --- Labor cost (0.4.9): each worker's cost per hour and the company set-up behind it -----------
+	// Only people who see pay rates. Views: Workers · Workers’ comp · Insurance plans · Taxes and company costs.
+	const LC = () => state.labor || (state.labor = { view: 'workers', data: null, err: '', msg: '', date: '', companyId: '', co: null, person: null, sel: null, d: {} })
+	const bhrs = (v) => (v === null || v === undefined || v === '' ? '' : Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' h')
 	const benAmount = (l) => (l.method === 'pct' ? Number(l.amount) + '%' : usd(l.amount) + (l.method === 'month' ? ' / month' : l.method === 'year' ? ' / year' : ' / hour worked'))
+	const errText = (r, dflt) => ((r.data && (r.data.errors || [r.data.message]).filter(Boolean).join(' ')) || dflt || 'That didn’t work.')
 
 	function benLineForm(draft, kinds, methods, onSave, onCancel) {
 		const f = (k, label, type = 'text', extra = {}) => h('div', { class: 'clo-field' }, h('label', { for: 'clo-ben-' + k }, label),
 			h('input', Object.assign({ id: 'clo-ben-' + k, type, value: draft[k] ?? '', oninput: (e) => { draft[k] = e.target.value } }, extra)))
 		return h('div', { class: 'clo-chat' },
-			h('h4', {}, draft.id ? 'Change this line' : 'Add a cost'),
-			h('div', { class: 'clo-field' }, h('label', { for: 'clo-ben-kind' }, 'What'),
+			h('h4', {}, draft.id ? 'Change this line' : 'Add a line'),
+			Object.keys(kinds).length > 1 ? h('div', { class: 'clo-field' }, h('label', { for: 'clo-ben-kind' }, 'What'),
 				h('select', { id: 'clo-ben-kind', onchange: (e) => { draft.kind = e.target.value; if (!draft.nameTyped) draft.name = kinds[draft.kind] || ''; if (draft.kind === 'health' && draft.method === 'pct') draft.method = 'month'; render() } },
-					Object.entries(kinds).map(([k, l]) => h('option', { value: k, selected: draft.kind === k }, l)))),
+					Object.entries(kinds).map(([k, l]) => h('option', { value: k, selected: draft.kind === k }, l)))) : null,
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-ben-name' }, 'Name'),
 				h('input', { id: 'clo-ben-name', value: draft.name || '', oninput: (e) => { draft.name = e.target.value; draft.nameTyped = true } }),
-				h('span', { class: 'clo-hint' }, 'Lines with the same name replace each other from their start date (e.g. “Health — Plan A”).')),
+				h('span', { class: 'clo-hint' }, 'A line with the same name replaces this one from its start date.')),
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-ben-method' }, 'Entered as'),
 				h('select', { id: 'clo-ben-method', onchange: (e) => { draft.method = e.target.value; render() } },
 					Object.entries(methods).filter(([k]) => !(draft.kind === 'health' && k === 'pct')).map(([k, l]) => h('option', { value: k, selected: draft.method === k }, l)))),
@@ -1026,84 +1014,369 @@
 				h('button', { onclick: onCancel }, 'Cancel')))
 	}
 
-	function benefitSection(row) {
-		const B = BEN()
-		const d = B.person
-		if (!d || !d.lines) return h('p', {}, 'Loading benefits…')
-		const c = d.calc
-		const saveLine = async () => {
-			state.saving = true; render()
-			const r = await api('POST', '/office-benefit', { data: B.draft })
-			state.saving = false
-			if (!r.ok) { B.err = ((r.data && r.data.errors) || ['That didn’t work.']).join(' '); render(); return }
-			B.draft = null; B.err = ''
-			await benLoadPerson(row.personId); await ratesLoad()
-		}
-		return h('div', {},
-			h('h4', { style: 'margin-top:20px' }, 'Benefits'),
-			h('p', { class: 'clo-hint' }, 'Enter what the company pays (not the employee’s share). When a cost changes, add it again from the new date with the same name; the old one stays in the history. PTO and holiday pay are worked out from the PTO tab, the company’s holiday hours and the pay rate.'),
-			d.lines.length ? h('table', { class: 'clo-table clo-entries' },
-				h('thead', {}, h('tr', {}, ['From', 'What', 'Company pays', ''].map((x) => h('th', {}, x)))),
-				h('tbody', {}, d.lines.map((l) => h('tr', {},
-					h('td', {}, fmtDay(l.effectiveFrom)),
-					h('td', {}, l.name, l.note ? h('div', { class: 'clo-hint' }, l.note) : null),
-					h('td', {}, Number(l.amount) === 0 ? 'stopped' : benAmount(l)),
-					h('td', { style: 'white-space:nowrap' },
-						h('button', { 'aria-label': 'Change ' + l.name, onclick: () => { B.draft = { id: l.id, kind: l.kind, name: l.name, method: l.method, amount: String(l.amount), effectiveFrom: l.effectiveFrom, note: l.note || '', nameTyped: true }; render() } }, '✎'),
-						h('button', { 'aria-label': 'Remove ' + l.name, onclick: async () => { if (!confirm('Remove this line? It’s kept in the log. To stop a benefit from a date, add it again with 0 instead.')) return; await api('POST', '/office-benefit-remove', { id: l.id }); await benLoadPerson(row.personId); await ratesLoad() } }, '✕')))))) : h('p', { class: 'clo-hint' }, 'No benefits entered: the typed “Benefit value per hour” on the pay rate is used.'),
-			B.draft ? benLineForm(B.draft, d.kinds, d.methods, saveLine, () => { B.draft = null; render() })
-				: h('button', { onclick: () => { B.draft = { scope: 'person', personId: row.personId, kind: 'health', name: d.kinds.health, method: 'month', amount: '', effectiveFrom: today(), note: '' }; render() } }, '+ Add a benefit'),
-			B.err ? h('div', { class: 'clo-err', role: 'alert' }, B.err) : null,
-			c ? h('div', { class: 'clo-chat' },
-				h('h4', {}, 'Today'),
-				!c.hasPay ? h('div', { class: 'clo-warn' }, 'No pay rate today, so PTO, holiday and % lines count as $0.') : null,
-				h('table', { class: 'clo-table clo-entries' },
-					h('thead', {}, h('tr', {}, ['', 'Per hour', 'Per year'].map((x) => h('th', {}, x)))),
-					h('tbody', {},
-						c.items.map((it) => h('tr', {}, h('td', {}, it.label, it.fringe ? '' : h('div', { class: 'clo-hint' }, 'job cost, not fringe')), h('td', {}, usd(it.perHour, 2)), h('td', { class: 'clo-hint' }, usd(it.annual, 0)))),
-						h('tr', {}, h('td', {}, h('strong', {}, 'Fringe credit')), h('td', {}, h('strong', {}, usd(c.fringePerHour))), h('td', { class: 'clo-hint' }, usd(c.fringeAnnual, 0))),
-						h('tr', {}, h('td', {}, h('strong', {}, 'Job cost'), h('div', { class: 'clo-hint' }, 'pay + benefits + taxes, comp')), h('td', {}, h('strong', {}, usd(c.jobCostPerHour))), h('td', {}, '')))),
-				h('p', { class: 'clo-hint' }, `Spread over ${bhrs(c.workedHours)} worked a year` + (c.workedTyped ? ' (typed for this person)' : ` = ${bhrs(c.paidHours)} paid − ${bhrs(c.ptoHours)} PTO − ${bhrs(c.holidayHours)} holidays`) + '. That’s the annualization rule: a year’s cost over all hours worked, prevailing-wage and private.'),
-				h('p', { class: c.short ? 'clo-warn' : 'clo-hint' },
-					`Worked since ${fmtDay(c.countedFrom)}: ${bhrs(c.hoursSoFar)}` + (c.onTrack !== null ? `, on track for ${bhrs(c.onTrack)} this year.` : ' (fewer than 60 days of hours in CrewLedger, too early to project).'),
-					c.short ? ` That’s fewer than planned, so the credit should be about ${usd(c.fringeAtTrack)} an hour; lower the expected hours below or pay the difference in cash on wage-rate jobs.` : ''),
-				h('div', { class: 'clo-field' }, h('label', { for: 'clo-ben-exp' }, 'Expected hours worked per year (this person; empty = worked out)'),
-					h('div', { style: 'display:flex;gap:6px' },
-						h('input', { id: 'clo-ben-exp', inputmode: 'decimal', value: B.exp ?? (d.expectedHours ?? ''), oninput: (e) => { B.exp = e.target.value } }),
-						h('button', { onclick: async () => { const r = await api('POST', '/office-benefit-hours', { personId: row.personId, expectedHours: B.exp ?? '' }); if (!r.ok) { B.err = ((r.data && r.data.errors) || ['That didn’t work.']).join(' '); render(); return } B.exp = undefined; await benLoadPerson(row.personId); await ratesLoad() } }, 'Save'))))
-				: null)
+	async function lcLoad() {
+		const T = LC()
+		const r = await api('GET', '/office-labor' + (T.date ? '?date=' + T.date : ''))
+		T.data = r.ok ? r.data : null
+		T.err = r.ok ? '' : errText(r, 'Couldn’t load labor costs.')
+		if (T.data && !T.companyId && T.data.companies.length) T.companyId = String(T.data.companies[0].id)
+		render()
+	}
+	async function lcLoadPerson() {
+		const T = LC()
+		if (!T.sel) return
+		const r = await api('GET', `/office-labor-person?personId=${T.sel}` + (T.date ? '&date=' + T.date : ''))
+		T.person = r.ok ? r.data : null
+		T.perr = r.ok ? '' : errText(r)
+		render()
+	}
+	async function lcLoadCompany() {
+		const T = LC()
+		if (!T.companyId) { T.co = null; render(); return }
+		const r = await api('GET', `/office-labor-company?companyId=${T.companyId}` + (T.date ? '&date=' + T.date : ''))
+		T.co = r.ok ? r.data : null
+		T.err = r.ok ? '' : errText(r)
+		render()
+	}
+	async function lcRefresh() {
+		const T = LC()
+		await lcLoad()
+		if (T.view !== 'workers') await lcLoadCompany()
+		if (state.editing === 'labor') await lcLoadPerson()
+	}
+	// Save or remove one set-up line, then reload what shows it.
+	async function lcSave(what, data, after) {
+		state.saving = true; render()
+		const r = await api('POST', '/office-labor-save', { what, data })
+		state.saving = false
+		if (!r.ok) { LC().err = errText(r); render(); return false }
+		LC().err = ''
+		if (after) after()
+		await lcRefresh()
+		return true
+	}
+	async function lcRemove(what, id, ask) {
+		if (!confirm(ask)) return
+		const r = await api('POST', '/office-labor-remove', { what, id })
+		if (!r.ok) { LC().err = errText(r); render(); return }
+		await lcRefresh()
+	}
+	function lcOpen(personId) {
+		const T = LC()
+		state.tab = 'labor'
+		T.view = 'workers'
+		state.editing = 'labor'
+		T.sel = personId
+		T.person = null
+		T.d = {}
+		if (!T.data) lcLoad()
+		lcLoadPerson()
+		render()
+	}
+	const lcInput = (obj, k, label, opts = {}) => h('label', { class: 'clo-mini' }, label,
+		h('input', Object.assign({ value: obj[k] ?? '', oninput: (e) => { obj[k] = e.target.value } }, opts)))
+	const lcCompanyPicker = () => {
+		const T = LC()
+		return h('select', { 'aria-label': 'Company', onchange: (e) => { T.companyId = e.target.value; T.d = {}; lcLoadCompany() } },
+			(T.data ? T.data.companies : []).map((c) => h('option', { value: String(c.id), selected: T.companyId === String(c.id) }, `${c.code} · ${c.name}` + (c.state ? ` (${c.state})` : ''))))
 	}
 
-	function companyCostsSection() {
-		const B = BEN()
-		const d = B.company
-		const saveLine = async () => {
+	function viewLabor() {
+		const T = LC()
+		if (!T.data && !T.err) { lcLoad(); return [h('p', {}, 'Loading…')] }
+		const views = [['workers', 'Workers'], ['comp', 'Workers’ comp'], ['plans', 'Insurance plans'], ['taxes', 'Taxes and company costs']]
+		const go = (k) => { T.view = k; T.d = {}; T.err = ''; if (k !== 'workers' && state.editing === 'labor') state.editing = null; if (k !== 'workers') lcLoadCompany(); render() }
+		const body = T.view === 'workers' ? lcWorkers() : !T.co ? [h('p', {}, 'Loading…')] : T.view === 'comp' ? lcComp() : T.view === 'plans' ? lcPlans() : lcTaxes()
+		return [
+			h('div', { class: 'clo-toolbar' },
+				h('div', { class: 'clo-toolbar', role: 'tablist', 'aria-label': 'Labor cost views', style: 'margin:0' }, views.map(([k, l]) =>
+					h('button', { class: T.view === k ? 'primary' : '', role: 'tab', 'aria-selected': T.view === k ? 'true' : 'false', onclick: () => go(k) }, l))),
+				T.view !== 'workers' ? lcCompanyPicker() : null,
+				h('label', { class: 'clo-hint', style: 'margin-left:auto;display:flex;gap:6px;align-items:center' }, 'As of',
+					h('input', { type: 'date', value: T.date || today(), style: 'margin:0', onchange: (e) => { T.date = e.target.value === today() ? '' : e.target.value; lcRefresh() } }))),
+			T.err ? h('div', { class: 'clo-err', role: 'alert' }, T.err) : null,
+			body,
+		]
+	}
+
+	function lcWorkers() {
+		const T = LC()
+		const d = T.data
+		if (!d) return []
+		const ph = (v) => (v === null || v === undefined ? '' : usd(v))
+		const open = state.editing === 'labor'
+		const cols = [
+			['Name', (r) => h('strong', {}, r.name)],
+			['Co.', (r) => r.company],
+			['Pay / h', (r) => (r.hasPay ? ph(r.payPerHour) : h('span', { class: 'clo-warn' }, 'no pay rate'))],
+			['Comp class', (r) => [r.compShop, r.compField].filter(Boolean).join(' / ') || h('span', { class: 'clo-warn' }, 'none')],
+			['Insurance', (r) => (r.plans.length ? r.plans.map((x) => h('div', {}, x)) : h('span', { class: 'clo-hint' }, 'none'))],
+			['Fringe / h', (r) => (r.hasPay ? ph(r.fringePerHour) : '')],
+			['Taxes / h', (r) => (r.hasPay ? ph(r.taxPerHour) : '')],
+			['Comp / h', (r) => (r.hasPay ? ph(r.compPerHour) : '')],
+			['Other / h', (r) => (r.hasPay ? ph(r.costPerHour) : '')],
+			['Job cost / h', (r) => (r.hasPay ? [h('strong', {}, ph(r.jobCostPerHour)), r.burdenPct !== null ? h('div', { class: 'clo-hint' }, `+${r.burdenPct}% on pay`) : null] : '')],
+			['', (r) => (r.notes ? h('span', { class: 'clo-flag', title: 'Things to set up' }, `${r.notes} to check`) : '')],
+		]
+		// With a worker open beside the list, keep the list to what fits.
+		const shown = open ? cols.filter(([l]) => ['Name', 'Co.', 'Pay / h', 'Job cost / h'].includes(l)) : cols
+		return [
+			open ? null : h('p', { class: 'clo-hint' }, 'What each worker costs the company a year and per hour worked: pay, benefits (fringe), payroll taxes, workers’ comp and other company costs. Click a worker to see the breakdown and set their comp classes and insurance.'),
+			table(shown, d.people.map((r) => ({ ...r, id: r.personId })), (r) => lcOpen(r.personId), open ? T.sel : null),
+		]
+	}
+
+	function laborPanel() {
+		const T = LC()
+		const P = T.person
+		if (!P) return h('aside', { class: 'clo-panel wide' }, T.perr ? h('div', { class: 'clo-err' }, T.perr) : h('p', {}, 'Loading…'))
+		const c = P.calc
+		const D = T.d
+		const groups = [['fringe', 'Benefits (fringe)'], ['paid_time', 'Paid time off (fringe; already in wages)'], ['tax', 'Payroll taxes'], ['comp', 'Workers’ comp'], ['cost', 'Other company costs']]
+		const row = (label, hr, yr, strong, hint) => h('tr', {}, h('td', {}, strong ? h('strong', {}, label) : label, hint ? h('div', { class: 'clo-hint' }, hint) : null),
+			h('td', { class: 'num' }, strong ? h('strong', {}, usd(hr)) : usd(hr)), h('td', { class: 'num clo-hint' }, usd(yr, 0)))
+		const pid = P.person.id
+		const settings = D.settings || (D.settings = { compShop: P.person.compShop || '', compField: P.person.compField || '', siteShare: P.person.siteShare ?? '', expectedHours: P.person.expectedHours ?? '' })
+		const classOpts = (cur) => [h('option', { value: '' }, '—')].concat(P.classes.map((x) => h('option', { value: x.code, selected: cur === x.code }, x.code + (x.description ? ' · ' + x.description : ''))))
+			.concat(cur && !P.classes.some((x) => x.code === cur) ? [h('option', { value: cur, selected: true }, cur + ' (no rate)')] : [])
+		const enr = D.enr
+		const plans = P.plans.filter((p) => p.active)
+		return h('aside', { class: 'clo-panel wide', 'aria-label': 'Labor cost for ' + P.person.name },
+			h('h3', {}, 'Labor cost · ' + P.person.name),
+			c.notes.length ? h('div', { class: 'clo-note', role: 'status' }, c.notes.map((n) => h('div', {}, n))) : null,
+			h('table', { class: 'clo-table clo-entries clo-cost' },
+				h('thead', {}, h('tr', {}, [['', ''], ['Per hour', 'num'], ['Per year', 'num']].map(([x, c]) => h('th', { class: c }, x)))),
+				h('tbody', {},
+					row('Wages', c.wagesAnnual / c.workedHours, c.wagesAnnual, false, `${usd(c.payPerHour)} × ${bhrs(c.paidHours)} paid, PTO and holidays included`),
+					groups.map(([g, label]) => {
+						const its = c.items.filter((i) => i.group === g)
+						return its.length ? [h('tr', { class: 'clo-group' }, h('td', { colspan: 3 }, label)),
+							its.map((i) => row(i.label, i.perHour, i.annual, false, i.group === 'tax' ? `${i.rate}%` + (i.base ? ` of the first ${usd(i.base, 0)}` : ' of all wages') : i.group === 'comp' ? `${usd(i.rate)} per $100 of wages` : ''))] : null
+					}),
+					h('tr', { class: 'clo-total' }, h('td', {}, h('strong', {}, 'Fringe credit'), h('div', { class: 'clo-hint' }, 'counts toward fringe on wage-rate jobs')), h('td', { class: 'num' }, h('strong', {}, usd(c.fringePerHour))), h('td', { class: 'num clo-hint' }, usd(c.fringeAnnual, 0))),
+					h('tr', { class: 'clo-total' }, h('td', {}, h('strong', {}, 'Job cost'), h('div', { class: 'clo-hint' }, 'wages + benefits + taxes + comp + other' + (c.burdenPct !== null ? ` (+${c.burdenPct}% on pay)` : ''))), h('td', { class: 'num' }, h('strong', {}, usd(c.jobCostPerHour))), h('td', { class: 'num clo-hint' }, usd(c.loadedAnnual, 0))))),
+			h('p', { class: 'clo-hint' }, `Per hour = per year ÷ ${bhrs(c.workedHours)} worked` + (c.workedTyped ? ' (typed for this person)' : ` (${bhrs(c.paidHours)} paid − ${bhrs(c.ptoHours)} PTO − ${bhrs(c.holidayHours)} holidays)`) + '. Taxes and comp never count as fringe.'),
+			c.countedFrom ? h('p', { class: c.short ? 'clo-warn' : 'clo-hint' },
+				`Worked since ${fmtDay(c.countedFrom)}: ${bhrs(c.hoursSoFar)}` + (c.onTrack !== null ? `, on track for ${bhrs(c.onTrack)} this year.` : ' (fewer than 60 days of hours in CrewLedger, too early to project).'),
+				c.short ? ` That’s fewer than planned, so the fringe credit should be about ${usd(c.fringeAtTrack)} an hour; lower the expected hours or pay the difference in cash on wage-rate jobs.` : '') : null,
+
+			h('div', { class: 'clo-chat' },
+				h('h4', {}, 'Workers’ comp and hours'),
+				h('div', { class: 'clo-minirow' },
+					h('label', { class: 'clo-mini' }, 'Shop class', h('select', { onchange: (e) => { settings.compShop = e.target.value } }, classOpts(settings.compShop))),
+					h('label', { class: 'clo-mini' }, 'Field class', h('select', { onchange: (e) => { settings.compField = e.target.value } }, classOpts(settings.compField))),
+					lcInput(settings, 'siteShare', '% of hours on site', { inputmode: 'decimal', placeholder: c.siteShare !== null ? String(c.siteShare) : '' }),
+					lcInput(settings, 'expectedHours', 'Hours worked a year', { inputmode: 'decimal', placeholder: String(c.workedHours) })),
+				h('p', { class: 'clo-hint' }, P.classes.length ? 'Wages are split between the two classes by the share of hours on site. Leave the % empty to use this person’s shop and site hours over the last 12 months' + (c.siteFrom === 'hours' ? ` (now ${c.siteShare}%)` : '') + '. Leave hours empty to work them out.' : 'No comp classes set up for this company yet: Workers’ comp view.'),
+				h('button', {
+					onclick: async () => {
+						const r = await api('POST', '/office-labor-person-settings', { personId: pid, ...settings })
+						if (!r.ok) { T.perr = errText(r); render(); return }
+						T.perr = ''; D.settings = null
+						await lcRefresh()
+					},
+				}, 'Save')),
+
+			h('div', { class: 'clo-chat' },
+				h('h4', {}, 'Insurance'),
+				P.enrollments.length ? h('table', { class: 'clo-table clo-entries' },
+					h('thead', {}, h('tr', {}, ['From', 'Plan', 'Tier', ''].map((x) => h('th', {}, x)))),
+					h('tbody', {}, P.enrollments.map((e) => h('tr', {},
+						h('td', {}, fmtDay(e.effectiveFrom)), h('td', {}, e.planName || e.kindLabel), h('td', {}, e.tierLabel),
+						h('td', {}, h('button', { 'aria-label': 'Remove', onclick: () => lcRemove('enrollment', e.id, 'Remove this line? It’s kept in the log. To show a change, add a new line from its date instead.') }, '✕')))))) : h('p', { class: 'clo-hint' }, 'Not on any plan in CrewLedger.'),
+				enr ? h('div', { class: 'clo-minirow' },
+					h('label', { class: 'clo-mini' }, 'Plan', h('select', { onchange: (e) => { enr.plan = e.target.value; render() } },
+						[h('option', { value: '' }, 'Pick…')].concat(plans.map((p) => h('option', { value: String(p.id), selected: enr.plan === String(p.id) }, p.name)))
+							.concat(Object.entries(P.planKinds).map(([k, l]) => h('option', { value: 'waived:' + k, selected: enr.plan === 'waived:' + k }, `No ${l.toLowerCase()} plan (waived)`))))),
+					!String(enr.plan).startsWith('waived:') ? h('label', { class: 'clo-mini' }, 'Tier', h('select', { onchange: (e) => { enr.tier = e.target.value } },
+						Object.entries(P.tiers).map(([k, l]) => h('option', { value: k, selected: enr.tier === k }, l)))) : null,
+					lcInput(enr, 'effectiveFrom', 'From', { type: 'date' }),
+					h('button', {
+						class: 'primary', disabled: state.saving,
+						onclick: () => {
+							const w = String(enr.plan).startsWith('waived:')
+							lcSave('enrollment', w ? { personId: pid, tier: 'waived', kind: enr.plan.slice(7), effectiveFrom: enr.effectiveFrom } : { personId: pid, planId: Number(enr.plan), tier: enr.tier, effectiveFrom: enr.effectiveFrom }, () => { D.enr = null })
+						},
+					}, 'Save'),
+					h('button', { onclick: () => { D.enr = null; render() } }, 'Cancel'))
+					: h('button', { onclick: () => { D.enr = { plan: plans[0] ? String(plans[0].id) : '', tier: 'single', effectiveFrom: today() }; render() } }, '+ Put on a plan / change tier'),
+				!plans.length ? h('p', { class: 'clo-hint' }, 'No plans set up for this company yet: Insurance plans view.') : null),
+
+			h('div', { class: 'clo-chat' },
+				h('h4', {}, 'Other benefits'),
+				h('p', { class: 'clo-hint' }, 'What the company pays for this person besides plan premiums: 401(k) match, life or disability, other bona fide benefits. A line with the same name from a later date replaces it; 0 = stopped.'),
+				P.lines.length ? h('table', { class: 'clo-table clo-entries' },
+					h('thead', {}, h('tr', {}, ['From', 'What', 'Company pays', ''].map((x) => h('th', {}, x)))),
+					h('tbody', {}, P.lines.map((l) => h('tr', {},
+						h('td', {}, fmtDay(l.effectiveFrom)),
+						h('td', {}, l.name, l.note ? h('div', { class: 'clo-hint' }, l.note) : null),
+						h('td', {}, Number(l.amount) === 0 ? 'stopped' : benAmount(l)),
+						h('td', { style: 'white-space:nowrap' },
+							h('button', { 'aria-label': 'Change ' + l.name, onclick: () => { D.ben = { id: l.id, kind: l.kind, name: l.name, method: l.method, amount: String(l.amount), effectiveFrom: l.effectiveFrom, note: l.note || '', nameTyped: true }; render() } }, '✎'),
+							h('button', { 'aria-label': 'Remove ' + l.name, onclick: async () => { if (!confirm('Remove this line? It’s kept in the log. To stop a benefit from a date, add it again with 0 instead.')) return; await api('POST', '/office-benefit-remove', { id: l.id }); await lcRefresh() } }, '✕')))))) : null,
+				D.ben ? benLineForm(D.ben, P.kinds, P.methods, async () => {
+					state.saving = true; render()
+					const r = await api('POST', '/office-benefit', { data: D.ben })
+					state.saving = false
+					if (!r.ok) { T.perr = errText(r); render(); return }
+					D.ben = null; T.perr = ''
+					await lcRefresh()
+				}, () => { D.ben = null; render() }) : h('button', { onclick: () => { D.ben = { scope: 'person', personId: pid, kind: 'retirement', name: P.kinds.retirement, method: 'pct', amount: '', effectiveFrom: today(), note: '' }; render() } }, '+ Add a benefit')),
+			T.perr ? h('div', { class: 'clo-err', role: 'alert' }, T.perr) : null,
+			h('div', { class: 'clo-actions' },
+				h('button', { onclick: () => { R().data = null; state.tab = 'rates'; state.editing = null; render() } }, 'Pay rates'),
+				h('button', { onclick: () => { state.editing = null; T.sel = null; render() } }, 'Close')))
+	}
+
+	function lcComp() {
+		const T = LC()
+		const co = T.co
+		const D = T.d
+		const f = D.cls
+		return [
+			h('p', { class: 'clo-hint' }, `Your workers’ comp policy’s class codes for ${co.company.code} and their rates in dollars per $100 of payroll. Each worker gets a shop class and a field class (Workers view). When the policy renews, add the class again from the new date with the new rate; the old rate stays in the history.`),
+			h('table', { class: 'clo-table clo-entries' },
+				h('thead', {}, h('tr', {}, ['Class', 'Description', 'Rate per $100', 'From', ''].map((x) => h('th', {}, x)))),
+				h('tbody', {}, co.classes.length ? co.classes.map((x) => h('tr', { class: x.current ? '' : 'clo-old' },
+					h('td', {}, h('strong', {}, x.code)), h('td', {}, x.description || '', x.note ? h('div', { class: 'clo-hint' }, x.note) : null),
+					h('td', { class: 'num' }, usd(x.rate, 2), x.current ? '' : h('div', { class: 'clo-hint' }, 'not in force on this date')), h('td', {}, fmtDay(x.effectiveFrom)),
+					h('td', { style: 'white-space:nowrap' },
+						h('button', { 'aria-label': 'Change ' + x.code, onclick: () => { D.cls = { id: x.id, code: x.code, description: x.description || '', rate: String(x.rate), effectiveFrom: x.effectiveFrom, note: x.note || '' }; render() } }, '✎'),
+						h('button', { 'aria-label': 'Remove ' + x.code, onclick: () => lcRemove('class', x.id, `Remove ${x.code} from ${fmtDay(x.effectiveFrom)}? It’s kept in the log.`) }, '✕'))))
+					: h('tr', {}, h('td', { colspan: 5, class: 'clo-empty' }, 'No classes yet. Add them from your comp policy’s declarations page.')))),
+			f ? h('div', { class: 'clo-minirow' },
+				lcInput(f, 'code', 'Class code', { placeholder: 'e.g. 5040' }),
+				lcInput(f, 'description', 'Description', { placeholder: 'e.g. Iron or steel erection', style: 'width:220px' }),
+				lcInput(f, 'rate', 'Rate per $100', { inputmode: 'decimal', placeholder: 'e.g. 8.42' }),
+				lcInput(f, 'effectiveFrom', 'From', { type: 'date' }),
+				h('button', { class: 'primary', disabled: state.saving, onclick: () => lcSave('class', { ...f, companyId: Number(T.companyId) }, () => { D.cls = null }) }, f.id ? 'Save change' : 'Add'),
+				h('button', { onclick: () => { D.cls = null; render() } }, 'Cancel'))
+				: h('button', { onclick: () => { D.cls = { code: '', description: '', rate: '', effectiveFrom: today() }; render() } }, '+ Add a class or new rate'),
+		]
+	}
+
+	function lcPlans() {
+		const T = LC()
+		const co = T.co
+		const D = T.d
+		const pf = D.plan
+		return [
+			h('p', { class: 'clo-hint' }, `${co.company.code}’s health, dental and vision plans. For each tier enter the total monthly premium and how it’s split: either the company pays a % (e.g. 50/50), or the employee pays a set amount a month and the company pays the rest. Put each worker on a plan and tier in the Workers view. When premiums change, add the tier again from the new date.`),
+			co.plans.length ? co.plans.map((p) => {
+				const rf = D.rate && D.rate.planId === p.id ? D.rate : null
+				const pct = p.split === 'pct'
+				return h('div', { class: 'clo-card' + (p.active ? '' : ' clo-old') },
+					h('div', { class: 'clo-card-head' }, h('h3', {}, p.name), h('span', { class: 'clo-st' }, p.kindLabel), h('span', { class: 'clo-hint' }, p.splitLabel + ` · ${p.enrolled} on it` + (p.active ? '' : ' · not active')),
+						h('div', { class: 'clo-btns', style: 'margin-left:auto' },
+							h('button', { onclick: () => { D.plan = { id: p.id, kind: p.kind, name: p.name, split: p.split, active: p.active, note: p.note || '' }; render() } }, 'Edit plan'),
+							p.enrolled === 0 ? h('button', { onclick: () => lcRemove('plan', p.id, `Remove the plan “${p.name}” and its premiums? It’s kept in the log.`) }, 'Remove') : null)),
+					h('table', { class: 'clo-table clo-entries' },
+						h('thead', {}, h('tr', {}, ['Tier', 'Premium / month', 'Company pays', 'Employee pays', 'From', ''].map((x) => h('th', {}, x)))),
+						h('tbody', {}, p.now.length ? p.now.map((r) => h('tr', {},
+							h('td', {}, co.tiers[r.tier]), h('td', { class: 'num' }, usd(r.premium)),
+							h('td', { class: 'num' }, h('strong', {}, usd(r.company)), pct ? h('div', { class: 'clo-hint' }, Number(r.value) + '%') : null),
+							h('td', { class: 'num' }, usd(Number(r.premium) - r.company)), h('td', {}, fmtDay(r.effectiveFrom)),
+							h('td', { style: 'white-space:nowrap' },
+								h('button', { 'aria-label': 'Change', onclick: () => { D.rate = { id: r.id, planId: p.id, tier: r.tier, premium: String(r.premium), value: String(r.value), effectiveFrom: r.effectiveFrom }; render() } }, '✎'),
+								h('button', { 'aria-label': 'Remove', onclick: () => lcRemove('rate', r.id, 'Remove this premium line? It’s kept in the log.') }, '✕'))))
+							: h('tr', {}, h('td', { colspan: 6, class: 'clo-empty' }, 'No premiums entered yet.')))),
+					p.history.length > p.now.length ? h('details', {}, h('summary', { class: 'clo-hint' }, 'Earlier and later premiums'),
+						h('ul', { class: 'clo-hint' }, p.history.map((r) => h('li', {}, `${fmtDay(r.effectiveFrom)} · ${co.tiers[r.tier]} · ${usd(r.premium)} a month, ` + (pct ? `company ${Number(r.value)}%` : `employee pays ${usd(r.value)}`))))) : null,
+					rf ? h('div', { class: 'clo-minirow' },
+						h('label', { class: 'clo-mini' }, 'Tier', h('select', { onchange: (e) => { rf.tier = e.target.value } }, Object.entries(co.tiers).map(([k, l]) => h('option', { value: k, selected: rf.tier === k }, l)))),
+						lcInput(rf, 'premium', 'Premium / month', { inputmode: 'decimal', placeholder: 'e.g. 1450' }),
+						lcInput(rf, 'value', pct ? 'Company pays %' : 'Employee pays $ / month', { inputmode: 'decimal', placeholder: pct ? 'e.g. 50' : 'e.g. 250' }),
+						lcInput(rf, 'effectiveFrom', 'From', { type: 'date' }),
+						h('button', { class: 'primary', disabled: state.saving, onclick: () => lcSave('rate', rf, () => { D.rate = null }) }, rf.id ? 'Save change' : 'Add'),
+						h('button', { onclick: () => { D.rate = null; render() } }, 'Cancel'))
+						: h('button', { onclick: () => { D.rate = { planId: p.id, tier: 'single', premium: '', value: '', effectiveFrom: today() }; render() } }, '+ Add a tier or new premium'))
+			}) : h('p', { class: 'clo-empty' }, 'No plans yet.'),
+			pf ? h('div', { class: 'clo-card' },
+				h('h4', {}, pf.id ? 'Edit plan' : 'New plan'),
+				h('div', { class: 'clo-minirow' },
+					lcInput(pf, 'name', 'Name', { placeholder: 'e.g. Gold PPO', style: 'width:220px' }),
+					h('label', { class: 'clo-mini' }, 'Kind', h('select', { onchange: (e) => { pf.kind = e.target.value } }, Object.entries(co.planKinds).map(([k, l]) => h('option', { value: k, selected: pf.kind === k }, l)))),
+					h('label', { class: 'clo-mini' }, 'Premium split', h('select', { onchange: (e) => { pf.split = e.target.value } }, Object.entries(co.splits).map(([k, l]) => h('option', { value: k, selected: pf.split === k }, l)))),
+					pf.id ? h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', checked: pf.active, onchange: (e) => { pf.active = e.target.checked } }), 'Active') : null),
+				h('div', { class: 'clo-actions' },
+					h('button', { class: 'primary', disabled: state.saving, onclick: () => lcSave('plan', { ...pf, companyId: Number(T.companyId) }, () => { D.plan = null }) }, 'Save plan'),
+					h('button', { onclick: () => { D.plan = null; render() } }, 'Cancel')))
+				: h('button', { onclick: () => { D.plan = { name: '', kind: 'health', split: 'pct', active: true }; render() } }, '+ Add a plan'),
+		]
+	}
+
+	function lcTaxes() {
+		const T = LC()
+		const co = T.co
+		const D = T.d
+		const t = co.taxes
+		const tf = D.tax
+		const hrs = D.hrs || (D.hrs = { holidayHours: co.company.holidayHours ?? '', paidHours: co.company.paidHours ?? '' })
+		const legacy = co.costLines.filter((l) => l.kind !== 'cost')
+		const costs = co.costLines.filter((l) => l.kind === 'cost')
+		const saveCost = async () => {
 			state.saving = true; render()
-			const r = await api('POST', '/office-benefit', { data: B.cdraft })
+			const r = await api('POST', '/office-benefit', { data: D.cost })
 			state.saving = false
-			if (!r.ok) { B.cerr = ((r.data && r.data.errors) || ['That didn’t work.']).join(' '); render(); return }
-			B.cdraft = null; B.cerr = ''
-			await benLoadCompany(B.companyId); await ratesLoad()
+			if (!r.ok) { T.err = errText(r); render(); return }
+			D.cost = null; T.err = ''
+			await lcRefresh()
 		}
 		return [
-			h('h3', { style: 'margin-top:24px' }, 'Company hours and job costs'),
-			h('p', { class: 'clo-hint' }, 'Holiday hours and paid hours are used to spread benefit costs. Payroll taxes, workers’ comp and other costs here go into job cost per hour only; they never count as prevailing-wage fringe.'),
-			h('select', { 'aria-label': 'Company', onchange: (e) => { B.companyId = e.target.value; B.cdraft = null; benLoadCompany(B.companyId) } },
-				h('option', { value: '' }, 'Pick a company…'), state.data.companies.map((c) => h('option', { value: String(c.id), selected: B.companyId === String(c.id) }, `${c.code} · ${c.name}`))),
-			d ? h('div', {},
-				h('div', { style: 'display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin-top:8px' },
-					h('div', { class: 'clo-field' }, h('label', { for: 'clo-co-hol' }, 'Paid holiday hours per year'), h('input', { id: 'clo-co-hol', inputmode: 'decimal', value: B.hol ?? (d.holidayHours ?? ''), oninput: (e) => { B.hol = e.target.value } })),
-					h('div', { class: 'clo-field' }, h('label', { for: 'clo-co-paid' }, 'Paid hours per year (empty = 2080)'), h('input', { id: 'clo-co-paid', inputmode: 'decimal', value: B.paid ?? (d.paidHours ?? ''), oninput: (e) => { B.paid = e.target.value } })),
-					h('button', { onclick: async () => { const r = await api('POST', '/office-benefit-hours', { companyId: Number(B.companyId), holidayHours: B.hol ?? d.holidayHours ?? '', paidHours: B.paid ?? d.paidHours ?? '' }); if (!r.ok) { B.cerr = ((r.data && r.data.errors) || ['That didn’t work.']).join(' '); render(); return } B.hol = B.paid = undefined; await benLoadCompany(B.companyId); await ratesLoad() } }, 'Save hours')),
-				d.companyLines.length ? h('table', { class: 'clo-table clo-entries' },
-					h('thead', {}, h('tr', {}, ['From', 'What', 'Amount', ''].map((x) => h('th', {}, x)))),
-					h('tbody', {}, d.companyLines.map((l) => h('tr', {},
-						h('td', {}, fmtDay(l.effectiveFrom)), h('td', {}, l.name, l.note ? h('div', { class: 'clo-hint' }, l.note) : null), h('td', {}, Number(l.amount) === 0 ? 'stopped' : benAmount(l)),
-						h('td', {}, h('button', { 'aria-label': 'Change ' + l.name, onclick: () => { B.cdraft = { id: l.id, kind: l.kind, name: l.name, method: l.method, amount: String(l.amount), effectiveFrom: l.effectiveFrom, note: l.note || '', nameTyped: true }; render() } }, '✎'),
-							h('button', { 'aria-label': 'Remove ' + l.name, onclick: async () => { if (!confirm('Remove this line? It’s kept in the log.')) return; await api('POST', '/office-benefit-remove', { id: l.id }); await benLoadCompany(B.companyId); await ratesLoad() } }, '✕')))))) : h('p', { class: 'clo-hint' }, 'No job costs entered (e.g. employer payroll taxes 7.65% of wages plus unemployment; workers’ comp % of wages).'),
-				B.cdraft ? benLineForm(B.cdraft, d.companyKinds, d.methods, saveLine, () => { B.cdraft = null; render() })
-					: h('button', { onclick: () => { B.cdraft = { scope: 'company', companyId: Number(B.companyId), kind: 'tax', name: d.companyKinds.tax, method: 'pct', amount: '', effectiveFrom: today(), note: '' }; render() } }, '+ Add a job cost'),
-				B.cerr ? h('div', { class: 'clo-err', role: 'alert' }, B.cerr) : null) : null,
+			h('h3', {}, `Payroll taxes ${t.year}`),
+			h('p', { class: 'clo-hint' }, 'Worked out on each worker’s yearly wages, up to each tax’s wage base. Federal figures are built in; enter your state unemployment rate each year from the state’s rate notice.'),
+			t.notes.length ? h('div', { class: 'clo-note' }, t.notes.map((n) => h('div', {}, n))) : null,
+			h('table', { class: 'clo-table clo-entries' },
+				h('thead', {}, h('tr', {}, ['Tax', 'Employer rate', 'Wage base', 'Most per worker', 'From'].map((x) => h('th', {}, x)))),
+				h('tbody', {}, t.lines.map((l) => h('tr', {},
+					h('td', {}, l.label), h('td', { class: 'num' }, l.rate + '%'), h('td', { class: 'num' }, l.base ? usd(l.base, 0) : 'all wages'),
+					h('td', { class: 'num' }, l.base ? usd(l.base * l.rate / 100) : '—'), h('td', { class: 'clo-hint' }, l.source))))),
+			co.taxRows.length ? h('details', {}, h('summary', { class: 'clo-hint' }, 'Tax figures typed in'),
+				h('table', { class: 'clo-table clo-entries' }, h('tbody', {}, co.taxRows.map((x) => h('tr', {},
+					h('td', {}, x.year), h('td', {}, x.label + (x.state ? ` (${x.state})` : '')), h('td', { class: 'num' }, Number(x.rate) + '%'), h('td', { class: 'num' }, x.wageBase ? usd(x.wageBase, 0) : ''),
+					h('td', { style: 'white-space:nowrap' },
+						h('button', { 'aria-label': 'Change', onclick: () => { D.tax = { id: x.id, kind: x.kind, year: x.year, rate: String(x.rate), wageBase: x.wageBase ?? '', note: x.note || '' }; render() } }, '✎'),
+						h('button', { 'aria-label': 'Remove', onclick: () => lcRemove('tax', x.id, 'Remove this tax figure? It’s kept in the log.') }, '✕'))))))) : null,
+			tf ? h('div', { class: 'clo-minirow' },
+				h('label', { class: 'clo-mini' }, 'Tax', h('select', { onchange: (e) => { tf.kind = e.target.value; render() } }, Object.entries(co.taxLabels).map(([k, l]) => h('option', { value: k, selected: tf.kind === k }, l)))),
+				lcInput(tf, 'year', 'Year', { inputmode: 'numeric' }),
+				lcInput(tf, 'rate', 'Employer rate %', { inputmode: 'decimal', placeholder: tf.kind === 'sui' ? 'e.g. 2.6' : '' }),
+				lcInput(tf, 'wageBase', 'Wage base $', { inputmode: 'decimal', placeholder: tf.kind === 'sui' && co.stateBase ? String(co.stateBase) : tf.kind === 'medicare' ? 'none' : '' }),
+				h('button', { class: 'primary', disabled: state.saving, onclick: () => lcSave('tax', { ...tf, companyId: Number(T.companyId) }, () => { D.tax = null }) }, tf.id ? 'Save change' : 'Add'),
+				h('button', { onclick: () => { D.tax = null; render() } }, 'Cancel'))
+				: h('div', { class: 'clo-toolbar' },
+					h('button', { onclick: () => { D.tax = { kind: 'sui', year: String(t.year), rate: '', wageBase: '' }; render() } }, `+ State unemployment rate for ${co.company.code}`),
+					h('button', { onclick: () => { D.tax = { kind: 'ss', year: String(t.year), rate: '', wageBase: '' }; render() } }, '+ Other tax figure')),
+			h('p', { class: 'clo-hint' }, 'Federal figures (Social Security, Medicare, FUTA) typed here are used for every company. Maryland FAMLI: employers with fewer than 15 employees pay no employer share.'),
+
+			h('h3', { style: 'margin-top:24px' }, 'Hours'),
+			h('div', { class: 'clo-minirow' },
+				lcInput(hrs, 'holidayHours', 'Paid holiday hours a year', { inputmode: 'decimal' }),
+				lcInput(hrs, 'paidHours', 'Paid hours a year (empty = 2080)', { inputmode: 'decimal' }),
+				h('button', {
+					onclick: async () => {
+						const r = await api('POST', '/office-benefit-hours', { companyId: Number(T.companyId), holidayHours: hrs.holidayHours, paidHours: hrs.paidHours })
+						if (!r.ok) { T.err = errText(r); render(); return }
+						D.hrs = null; await lcRefresh()
+					},
+				}, 'Save hours')),
+
+			h('h3', { style: 'margin-top:24px' }, 'Other company costs'),
+			h('p', { class: 'clo-hint' }, `Costs for all workers, e.g. safety training, drug testing, small tools. A yearly or monthly total is spread over everyone’s hours worked (${bhrs(co.spreadHours)} a year at ${co.company.code} now); % of wages or $ per hour applies to each worker. Not fringe.`),
+			costs.length ? h('table', { class: 'clo-table clo-entries' },
+				h('thead', {}, h('tr', {}, ['From', 'What', 'Amount', 'Per hour', ''].map((x) => h('th', {}, x)))),
+				h('tbody', {}, costs.map((l) => h('tr', {},
+					h('td', {}, fmtDay(l.effectiveFrom)), h('td', {}, l.name, l.note ? h('div', { class: 'clo-hint' }, l.note) : null), h('td', {}, Number(l.amount) === 0 ? 'stopped' : benAmount(l)),
+					h('td', { class: 'num clo-hint' }, ['year', 'month'].includes(l.method) && co.spreadHours > 0 ? usd(l.amount * (l.method === 'month' ? 12 : 1) / co.spreadHours) : ''),
+					h('td', { style: 'white-space:nowrap' },
+						h('button', { 'aria-label': 'Change ' + l.name, onclick: () => { D.cost = { id: l.id, kind: 'cost', name: l.name, method: l.method, amount: String(l.amount), effectiveFrom: l.effectiveFrom, note: l.note || '', nameTyped: true }; render() } }, '✎'),
+						h('button', { 'aria-label': 'Remove ' + l.name, onclick: async () => { if (!confirm('Remove this line? It’s kept in the log.')) return; await api('POST', '/office-benefit-remove', { id: l.id }); await lcRefresh() } }, '✕')))))) : null,
+			D.cost ? benLineForm(D.cost, { cost: 'Other company cost' }, co.methods, saveCost, () => { D.cost = null; render() })
+				: h('button', { onclick: () => { D.cost = { scope: 'company', companyId: Number(T.companyId), kind: 'cost', name: '', method: 'year', amount: '', effectiveFrom: today(), note: '' }; render() } }, '+ Add a company cost'),
+			legacy.length ? h('div', { class: 'clo-note' },
+				h('strong', {}, 'Typed in 0.4.8, not used any more: '), 'payroll taxes and workers’ comp are now worked out above and from the comp classes.',
+				h('ul', {}, legacy.map((l) => h('li', {}, `${fmtDay(l.effectiveFrom)} · ${l.name} · ${benAmount(l)} `,
+					h('button', { onclick: async () => { if (!confirm('Remove this old line? It’s kept in the log.')) return; await api('POST', '/office-benefit-remove', { id: l.id }); await lcRefresh() } }, 'Remove'))))) : null,
 		]
 	}
 
@@ -1122,13 +1395,12 @@
 		}
 		const others = state.data.people.filter((p) => p.active && p.uid && (d.supervisors || []).includes(p.id) && !d.seers.some((x) => x.id === p.id))
 		return [
-			h('p', { class: 'clo-hint' }, `Rates start on a date and stay until the next one. Cost per hour = pay + benefit value per hour; a salary is spread over ${d.yearHours} hours (52 × 40). Payroll sheets don’t show rates.`),
+			h('p', { class: 'clo-hint' }, `Rates start on a date and stay until the next one; a salary is spread over ${d.yearHours} hours (52 × 40). Fringe / h counts toward fringe on wage-rate jobs. Benefits, insurance, taxes, comp and job cost per hour are on the Labor cost tab. Payroll sheets don’t show rates.`),
 			table([
 				['Name', (r) => h('strong', {}, r.displayName)],
 				['Company', (r) => companyName(r.companyId)],
 				['Pay', (r) => (r.current ? rateText(r.current) : h('span', { class: 'clo-warn' }, 'not entered'))],
 				['Fringe / h', (r) => (r.benefits ? [usd(r.benefits.fringePerHour), r.benefits.short ? h('div', { class: 'clo-warn' }, 'hours short') : null] : (r.current && r.current.benefitPerHour !== null ? [usd(r.current.benefitPerHour), h('div', { class: 'clo-hint' }, 'typed')] : ''))],
-				['Cost / h', (r) => (r.benefits ? usd(r.benefits.jobCostPerHour) : (r.current ? usd(r.current.costPerHour) : ''))],
 				['Since', (r) => (r.current ? fmtDay(r.current.effectiveFrom) : '')],
 				['Next change', (r) => (r.next ? `${rateText(r.next)} from ${fmtDay(r.next.effectiveFrom)}` : '')],
 			], d.people.map((r) => ({ ...r, id: r.personId })), rateOpen, state.editing === 'rate' && T.sel ? T.sel.personId : null),
@@ -1140,7 +1412,6 @@
 					[h('option', { value: '' }, 'Add someone…')].concat(others.map((p) => h('option', { value: String(p.id), selected: String(T.grant || '') === String(p.id) }, p.displayName)))),
 				h('button', { onclick: () => { const p = others.find((x) => String(x.id) === String(T.grant)); if (p && confirm(`${p.displayName} will see everyone’s pay rates. Go ahead?`)) ratesAccess(p.id, true) } }, 'Let them see pay rates')) : h('p', { class: 'clo-hint' }, 'Pay rates can be given only to people ticked Supervisor on the People tab.'),
 			T.err ? h('div', { class: 'clo-err' }, T.err) : null,
-			companyCostsSection(),
 		]
 	}
 
@@ -1157,8 +1428,8 @@
 				h('thead', {}, h('tr', {}, ['From', 'Pay', ''].map((c) => h('th', {}, c)))),
 				h('tbody', {}, row.history.map((x) => h('tr', {},
 					h('td', {}, fmtDay(x.effectiveFrom)),
-					h('td', {}, rateText(x), x.benefitPerHour !== null ? h('div', { class: 'clo-hint' }, '+ ' + usd(x.benefitPerHour) + ' / h benefits') : null,
-						h('div', { class: 'clo-hint' }, 'Cost ' + usd(x.costPerHour) + ' / h'), x.note ? h('div', { class: 'clo-hint' }, x.note) : null),
+					h('td', {}, rateText(x), x.benefitPerHour !== null ? h('div', { class: 'clo-hint' }, '+ ' + usd(x.benefitPerHour) + ' / h benefits, typed') : null,
+						x.note ? h('div', { class: 'clo-hint' }, x.note) : null),
 					h('td', { style: 'white-space:nowrap' },
 						h('button', { 'aria-label': 'Change this rate', title: 'Change', onclick: () => { T.draft = { id: x.id, personId: row.personId, effectiveFrom: x.effectiveFrom, payType: x.payType, amount: String(x.amount), benefitPerHour: x.benefitPerHour === null ? '' : String(x.benefitPerHour), note: x.note || '' }; render() } }, '✎'),
 						h('button', {
@@ -1178,7 +1449,7 @@
 				h('select', { id: 'clo-rate-type', onchange: (e) => { d.payType = e.target.value; render() } },
 					[['hourly', 'Hourly'], ['salary', 'Salary']].map(([v, l]) => h('option', { value: v, selected: d.payType === v }, l)))),
 			inp('amount', d.payType === 'salary' ? 'Salary per year ($)' : 'Rate per hour ($)', d.payType === 'salary' ? 'e.g. 65000' : 'e.g. 28.50'),
-			inp('benefitPerHour', 'Benefit value per hour ($), typed', 'Used only when this person has no benefits entered below; once they do, the worked-out figure is used.'),
+			inp('benefitPerHour', 'Benefit value per hour ($), typed', 'Used only until this person has benefits or a plan on the Labor cost tab; then the worked-out figure is used.'),
 			inp('note', 'Note', null),
 			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
 			h('div', { class: 'clo-actions' },
@@ -1198,7 +1469,9 @@
 				}, state.saving ? 'Saving…' : 'Save rate'),
 				d.id ? h('button', { onclick: () => rateOpen(row) }, 'New rate instead') : null,
 				h('button', { onclick: () => { state.editing = null; render() } }, 'Close')),
-			benefitSection(row))
+			h('div', { class: 'clo-chat' },
+				h('p', { class: 'clo-hint' }, 'Benefits, insurance, workers’ comp, payroll taxes and what this person costs per hour worked are on the Labor cost tab.'),
+				h('button', { onclick: () => lcOpen(row.personId) }, 'Labor cost for ' + row.displayName + ' →')))
 	}
 
 	function panel() {
@@ -1206,6 +1479,7 @@
 		if (state.editing === 'quote' && !isOffice()) return followupPanel()
 		if (state.editing === 'pto') return ptoPanel()
 		if (state.editing === 'rate') return ratePanel()
+		if (state.editing === 'labor') return laborPanel()
 		if (state.editing === 'material') return materialPanel()
 		if (state.editing === 'supplier') return supplierPanel()
 		if (state.editing === 'po') return poPanel()
@@ -2094,8 +2368,8 @@
 			body = [
 				noCompanies && isOffice() && !['load', 'companies'].includes(state.tab)
 					? h('div', { class: 'clo-note' }, 'Start by adding your companies, or load a setup file.') : null,
-				h('div', { class: 'clo-main' + (state.editing ? ' with-panel' : '') },
-					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, purchasing: viewPurchasing, people: viewPeople, pto: viewPto, rates: viewRates, companies: viewCompanies, load: viewLoad })[state.tab]()),
+				h('div', { class: 'clo-main' + (state.editing ? (state.editing === 'labor' ? ' with-panel wide' : ' with-panel') : '') },
+					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, purchasing: viewPurchasing, people: viewPeople, pto: viewPto, rates: viewRates, labor: viewLabor, companies: viewCompanies, load: viewLoad })[state.tab]()),
 					panel()),
 			]
 		}
@@ -2105,13 +2379,14 @@
 		const tabs = !state.data || isOffice()
 			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['people', 'People'], ['pto', 'PTO']]
 				.concat(state.data && (state.data.seesRates || state.data.ratesNobodyYet) ? [['rates', 'Pay rates']] : [])
+				.concat(state.data && state.data.seesRates ? [['labor', 'Labor cost']] : [])
 				.concat([['companies', 'Companies'], ['load', 'Back up and load']])
 			: [['quotes', 'Quotes']]
 		root.replaceChildren(...[
 			h('header', { class: 'clo-head' },
 				h('h2', {}, 'CrewLedger office'),
 				h('nav', { class: 'clo-tabs', 'aria-label': 'Office sections' }, tabs.map(([k, l]) =>
-					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; if (k === 'pto') P().data = null; if (k === 'rates') R().data = null; if (k === 'purchasing') { PU().msg = ''; PU().err = ''; PU().pos = null; PU().suppliers = null } render(); if (k === 'approve') apprInit() } }, l))),
+					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; if (k === 'pto') P().data = null; if (k === 'rates') R().data = null; if (k === 'labor') { LC().data = null; LC().co = null } if (k === 'purchasing') { PU().msg = ''; PU().err = ''; PU().pos = null; PU().suppliers = null } render(); if (k === 'approve') apprInit() } }, l))),
 				state.flash ? h('span', { class: 'clo-flash', role: 'status' }, state.flash) : null,
 				h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/') }, 'My time')),
 			body,
