@@ -62,6 +62,10 @@ use OCP\AppFramework\Db\Entity;
  * @method void setPwContract(?string $pwContract)
  * @method ?string getPwPrime()
  * @method void setPwPrime(?string $pwPrime)
+ * @method ?string getClosedAt()
+ * @method void setClosedAt(?string $closedAt)
+ * @method ?string getBudgetNote()
+ * @method void setBudgetNote(?string $budgetNote)
  * @method ?string getPwOtRule()
  * @method void setPwOtRule(?string $pwOtRule)
  */
@@ -108,8 +112,12 @@ class Job extends Entity implements JsonSerializable {
 	protected $pwContract = null;
 	protected $pwPrime = null;
 	protected $pwOtRule = null;
+	protected $closedAt = null;
+	protected $budgetNote = null;
 	public function __construct() {
 		$this->addType('pwOtRule', 'string');
+		$this->addType('closedAt', 'string');
+		$this->addType('budgetNote', 'string');
 		$this->addType('pwPrime', 'string');
 		$this->addType('pwContract', 'string');
 		$this->addType('pwDeterminationDate', 'string');
@@ -196,6 +204,8 @@ class Job extends Entity implements JsonSerializable {
 			'pwContract' => $this->pwContract,
 			'pwPrime' => $this->pwPrime,
 			'pwOtRule' => $this->pwOtRule,
+			'closedAt' => $this->closedAt,
+			'budgetNote' => $this->budgetNote,
 		];
 	}
 }

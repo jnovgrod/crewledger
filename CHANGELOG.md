@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 – 2026-12-12
+- **New Reports tab** (office: approvers and admins). Each report runs for one company or all of them combined, for a date range, and saves as a .ods file.
+  - **Job profit:** jobs closed in a date range (or open jobs to date), with whole-job figures: approved hours against the hour budget, hours not approved yet, materials and outside costs (receipts and supplier invoices), what's still committed on open POs, labor (each hour × that worker's job cost per hour from the Labor cost tab), the overtime premium, contribution, margin against the target margin, and contribution per hour. Totals per company and combined. Labor and profit are only shown to people who see pay rates; other approvers see hours and materials.
+  - **Overtime weeks:** hours over 40 in a week cost half the pay rate more (plus payroll taxes). For each week, pick the job that caused it (a hot job) or spread it over the week's jobs by their hours. Weeks not picked are spread and marked. The choice is kept and logged.
+  - **Labor cost by job and person** (people who see pay rates): hours, job cost per hour, labor and overtime per job and person.
+  - **Overhead and utilization:** hours per person on jobs, standing jobs, quoting and each overhead code, PTO, holiday and unpaid time; utilization = job hours ÷ (job + overhead hours).
+  - **Workers' comp** (people who see pay rates): straight-time wages and hours per comp class, shop vs site, by state, with the rate and an estimated premium; per quarter or policy year. The overtime premium is listed apart. PTO and holiday pay go to the class where the person worked more hours. Salaried pay is split by hours.
+  - **Open POs and spend by supplier:** open POs with what's not invoiced and how much has come in; spend by supplier for the range (invoices on a PO count under its supplier).
+- **Sold value, hour budget and target margin can be typed on a job** (Jobs tab › the job), for jobs without an estimate or after a change order, with a note. The estimate's figures are kept; every change is logged.
+- **Closing a job now records the day it closed.** Jobs closed earlier use their last hours or receipt in the job profit report (marked).
+- A purchase from another of the companies (its name as the vendor) is marked and left out of combined totals.
+- **Where reports are saved** (Reports tab): a reports folder and a payroll reports folder (the payroll one set only by people who see pay rates), and the name used for all companies together. Reports with wages or labor cost go to the payroll reports folder. Files are never overwritten. Without a folder, a report goes to your own Files › CrewLedger/Reports.
+- Backup download holds the overtime choices; merging people moves them.
+
 ## 0.4.9 – 2026-12-11
 - **New Labor cost tab** (only people who see pay rates), moved out of Pay rates. Four views:
   - **Workers:** each worker's pay, comp classes, insurance, and per hour worked: fringe, payroll taxes, workers' comp, other costs and **job cost**, with the % added on top of pay. Click a worker for the full breakdown per hour and per year, and to set their comp classes, plans and other benefits.

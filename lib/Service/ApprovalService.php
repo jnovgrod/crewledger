@@ -360,6 +360,7 @@ class ApprovalService {
 		}
 		$before = $job->getStatus();
 		$job->setStatus('open');
+		$job->setClosedAt(null);
 		$job = $this->jobs->update($job);
 		$this->talk->jobChanged($job);
 		$this->deck->jobStatusChanged($job, $before);

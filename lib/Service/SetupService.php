@@ -190,6 +190,8 @@ class SetupService {
 		}
 		if ($entity instanceof Job && $entity->getKind() === 'quote') {
 			self::lostDates($entity, $before['status'] ?? null, $this->time->getTime());
+		} elseif ($entity instanceof Job) {
+			self::closedDate($entity, $before === null ? null : ($before['status'] ?? null), $this->time->getDateTime()->format('Y-m-d'));
 		}
 		$entity = $id === null ? $mapper->insert($entity) : $mapper->update($entity);
 		$this->log($kind, $entity->getId(), $id === null ? 'create' : 'update', $byUid, $before);
@@ -554,6 +556,21 @@ class SetupService {
 			in_array($v, ['field', 'erection', 'millwright'], true) => 'field',
 			default => $v,
 		};
+	}
+
+	/**
+	 * Keep a job's "closed on" in step with its status (0.5.0). A job closed here gets today's date;
+	 * one loaded already closed from a setup file keeps no date (reports use its last activity).
+	 * Reopening clears it.
+	 */
+	public static function closedDate(Job $j, ?string $before, string $today): void {
+		if ($j->getStatus() === 'closed') {
+			if ($before !== null && $before !== 'closed' && ($j->getClosedAt() ?? '') === '') {
+				$j->setClosedAt($today);
+			}
+		} elseif ($j->getClosedAt() !== null) {
+			$j->setClosedAt(null);
+		}
 	}
 
 	/** Keep a quote's "lost since" in step with its status. */

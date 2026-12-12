@@ -1493,6 +1493,7 @@
 			FORMS[state.editing]().map(field),
 			state.editing === 'quote' && !state.draft.id ? quoteSection() : null,
 			state.editing === 'job' && state.draft.id ? jobWonSection() : null,
+			state.editing === 'job' && state.draft.id && ['job', 'standing'].includes(state.draft.kind) ? jobBudgetSection() : null,
 			state.editing === 'job' && state.draft.id && state.draft.kind !== 'quote' ? h('p', {}, h('button', { onclick: () => purGoJob(state.draft.id) }, 'Material list, quote requests and POs →')) : null,
 			state.editing === 'job' && state.draft.id && state.draft.prevailing ? pwSection() : null,
 			state.editing === 'person' && state.draft.id ? mergeSection() : null,
@@ -2357,6 +2358,250 @@
 				(state.result.changes || []).length ? h('div', { class: 'clo-note' }, h('strong', {}, `Kept CrewLedger’s values (${state.result.changes.length}); tick “Overwrite” to use the file’s:`), state.result.changes.map((e) => h('div', {}, e))) : null) : null)
 	}
 
+	// --- Reports (0.5.0, spec 08): job profit, labor by job and person, utilization, workers' comp,
+	// open POs and spend by supplier. Office only; labor, profit, wages and comp only for people who see pay rates.
+	const RP = () => state.reports || (state.reports = { view: 'profit', meta: null, data: null, err: '', msg: null, company: 'all', from: yearNow() + '-01-01', to: today(), which: 'closed', loading: false, folders: null })
+	const pctTxt = (v) => (v === null || v === undefined ? '' : (Number(v) * 100).toFixed(1) + '%')
+	const hTxt = (v) => (v === null || v === undefined || v === '' ? '' : fmtH(v))
+
+	async function rpMeta() {
+		const T = RP()
+		const r = await api('GET', '/office-reports')
+		T.meta = r.ok ? r.data : null
+		T.err = r.ok ? '' : errText(r, 'Couldn’t load reports.')
+		if (T.meta) T.folders = { ...T.meta.folders, combined: T.meta.combinedName === 'All companies' ? '' : T.meta.combinedName }
+		render()
+		if (T.meta) rpLoad()
+	}
+	const rpQuery = () => {
+		const T = RP()
+		return `report=${T.view}&company=${T.company}&from=${T.from}&to=${T.to}&which=${T.which}`
+	}
+	async function rpLoad() {
+		const T = RP()
+		T.loading = true; T.msg = null; render()
+		const r = await api('GET', '/office-report?' + rpQuery())
+		T.loading = false
+		T.data = r.ok ? r.data : null
+		T.err = r.ok ? '' : errText(r, 'Couldn’t run the report.')
+		render()
+	}
+	async function rpExport() {
+		const T = RP()
+		state.saving = true; render()
+		const r = await api('POST', '/office-report-export', { report: T.view, company: T.company, from: T.from, to: T.to, which: T.which })
+		state.saving = false
+		if (!r.ok) { T.err = errText(r, 'Couldn’t save the file.'); render(); return }
+		T.err = ''
+		T.msg = r.data
+		render()
+	}
+	async function rpOt(w, jobId) {
+		const r = await api('POST', '/office-report-ot', { personId: w.personId, week: w.week, jobId: jobId === '' ? null : Number(jobId) })
+		if (!r.ok) { RP().err = errText(r); render(); return }
+		rpLoad()
+	}
+
+	function viewReports() {
+		const T = RP()
+		if (!T.meta && !T.err) { rpMeta(); return [h('p', {}, 'Loading…')] }
+		if (!T.meta) return [h('div', { class: 'clo-err', role: 'alert' }, T.err)]
+		const seer = T.meta.seesRates
+		const views = [['profit', 'Job profit'], ...(seer ? [['labor', 'Labor by job and person']] : []), ['utilization', 'Overhead and utilization'], ...(seer ? [['comp', 'Workers’ comp']] : []), ['purchasing', 'Open POs and spend']]
+		const go = (k) => { T.view = k; T.data = null; T.err = ''; T.msg = null; rpLoad() }
+		const set = (k, v) => { T[k] = v; rpLoad() }
+		const periods = T.view === 'comp' ? (T.meta.periods[T.company] || T.meta.periods.all || []) : []
+		const body = T.loading && !T.data ? [h('p', {}, 'Working it out…')] : !T.data ? [] : ({ profit: rpProfit, labor: rpLabor, utilization: rpUtil, comp: rpComp, purchasing: rpPurch })[T.view]()
+		return [
+			h('div', { class: 'clo-toolbar', role: 'tablist', 'aria-label': 'Reports' }, views.map(([k, l]) =>
+				h('button', { class: T.view === k ? 'primary' : '', role: 'tab', 'aria-selected': T.view === k ? 'true' : 'false', onclick: () => go(k) }, l))),
+			h('div', { class: 'clo-toolbar' },
+				h('select', { 'aria-label': 'Company', onchange: (e) => set('company', e.target.value) },
+					[h('option', { value: 'all', selected: T.company === 'all' }, T.meta.combinedName + ' (combined)')].concat(T.meta.companies.map((c) =>
+						h('option', { value: String(c.id), selected: T.company === String(c.id) }, `${c.code} · ${c.name}`)))),
+				T.view === 'profit' ? h('select', { 'aria-label': 'Which jobs', onchange: (e) => set('which', e.target.value) },
+					h('option', { value: 'closed', selected: T.which === 'closed' }, 'Jobs closed between'),
+					h('option', { value: 'open', selected: T.which === 'open' }, 'Open jobs, to date')) : null,
+				T.view === 'profit' && T.which === 'open' ? null : [
+					h('label', { class: 'clo-hint', style: 'display:flex;gap:6px;align-items:center' }, T.view === 'profit' ? '' : 'From',
+						h('input', { type: 'date', 'aria-label': 'From', value: T.from, style: 'margin:0', onchange: (e) => set('from', e.target.value) })),
+					h('label', { class: 'clo-hint', style: 'display:flex;gap:6px;align-items:center' }, T.view === 'profit' ? 'and' : 'to',
+						h('input', { type: 'date', 'aria-label': 'To', value: T.to, style: 'margin:0', onchange: (e) => set('to', e.target.value) }))],
+				periods.length ? h('select', { 'aria-label': 'Quarter or policy year', onchange: (e) => { const p = periods[Number(e.target.value)]; if (p) { T.from = p.from; T.to = p.to; rpLoad() } } },
+					[h('option', { value: '' }, 'Quarter or policy year…')].concat(periods.map((p, i) => h('option', { value: String(i), selected: T.from === p.from && T.to === p.to }, p.label)))) : null,
+				h('button', { style: 'margin-left:auto', disabled: state.saving || !T.data, onclick: rpExport }, state.saving ? 'Saving…' : 'Save as .ods')),
+			T.err ? h('div', { class: 'clo-err', role: 'alert' }, T.err) : null,
+			T.msg ? h('div', { class: T.msg.fallback ? 'clo-err' : 'clo-note', role: 'status' }, 'Saved: ',
+				h('a', { class: 'clo-back', href: filesUrl(T.msg.path.split('/').slice(0, -1).join('/')), target: '_blank', rel: 'noopener' }, T.msg.path + ' ↗'),
+				T.msg.note ? h('div', {}, T.msg.note) : null) : null,
+			T.data && T.data.notes && T.data.notes.length ? h('div', { class: 'clo-hint' }, T.data.notes.map((n) => h('p', { style: 'margin:2px 0' }, n))) : null,
+			body,
+			rpFolders(),
+		]
+	}
+
+	// Overtime weeks: where each week's premium goes (one job, or spread over the week's jobs).
+	function rpOvertime(weeks, withCost) {
+		if (!weeks || !weeks.length) return null
+		const open = weeks.filter((w) => !w.set).length
+		return h('div', { class: 'clo-chat' },
+			h('h4', {}, 'Overtime weeks' + (open ? ` (${open} not picked yet)` : '')),
+			h('p', { class: 'clo-hint' }, 'Hours over 40 in a week cost half the pay rate more (plus payroll taxes). Pick the hot job that caused it, or spread it over the week’s jobs by their hours. Weeks not picked are spread.'),
+			table([
+				['Person', (w) => w.person],
+				['Week of', (w) => fmtDay(w.week)],
+				['Overtime', (w) => hTxt(w.otHours) + ' h'],
+				...(withCost ? [['Premium', (w) => usd(w.premium)]] : []),
+				['Charge it to', (w) => h('select', { 'aria-label': 'Overtime for ' + w.person + ' week of ' + w.week, class: w.set ? '' : 'clo-warn', onclick: (e) => e.stopPropagation(), onchange: (e) => rpOt(w, e.target.value) },
+					[h('option', { value: '', selected: w.choice === null }, w.set ? 'Spread over the week' : 'Spread over the week (not picked)')].concat(w.jobs.map((j) =>
+						h('option', { value: String(j.jobId), selected: w.choice === j.jobId }, `${j.label} (${hTxt(j.hours)} h)`))))],
+			], weeks.map((w, i) => ({ ...w, id: 'w' + i })), () => {}))
+	}
+
+	function rpProfit() {
+		const d = RP().data
+		const L = d.withLabor
+		const openJob = (r) => { const j = state.data.jobs.find((x) => x.id === r.jobId); if (j) edit('job', j); render() }
+		const cols = [
+			['Job', (r) => [h('strong', {}, r.number), ' ', h('span', { class: 'clo-hint' }, r.company), h('div', { class: 'clo-hint' }, [r.customer, r.description].filter(Boolean).join(' · '))]],
+			...(d.which === 'closed' ? [['Closed', (r) => [fmtDay(r.closed), r.closedGuess ? h('div', { class: 'clo-hint' }, 'last activity') : null]]] : []),
+			['Sold', (r) => (r.sold === null ? h('span', { class: 'clo-warn' }, 'not set') : [money(r.sold), r.soldTyped ? h('div', { class: 'clo-hint', title: r.soldTyped }, 'typed') : null])],
+			['Hours / budget', (r) => [hTxt(r.hours) + (r.budgetHours !== null ? ' / ' + hTxt(r.budgetHours) : ''), r.hoursOver > 0 ? h('div', { class: 'clo-warn' }, '+' + hTxt(r.hoursOver) + ' h over') : null, r.pendingHours ? h('div', { class: 'clo-hint' }, hTxt(r.pendingHours) + ' h not approved') : null]],
+			['Materials', (r) => [money(r.materials), r.intercompany ? h('div', { class: 'clo-hint' }, money(r.intercompany) + ' from another of the companies') : null, r.committed ? h('div', { class: 'clo-hint' }, money(r.committed) + ' on open POs') : null]],
+			...(L ? [
+				['Labor', (r) => [money(r.labor), r.otCost ? h('div', { class: 'clo-hint' }, '+ ' + money(r.otCost) + ' overtime') : null]],
+				['Contribution', (r) => (r.contribution === null ? '' : h('strong', {}, money(r.contribution)))],
+				['Margin', (r) => [pctTxt(r.margin), r.targetMargin !== null ? h('div', { class: r.marginVsTarget < 0 ? 'clo-warn' : 'clo-hint' }, 'target ' + pctTxt(r.targetMargin)) : null]],
+				['Per hour', (r) => usd(r.perHour)],
+			] : []),
+		]
+		const tcols = [['', (t) => h('strong', {}, t.label)], ['Jobs', (t) => t.jobs], ['Sold', (t) => money(t.sold)], ['Hours', (t) => hTxt(t.hours)], ['Materials', (t) => money(t.materials)], ['Committed', (t) => money(t.committed)],
+			...(L ? [['Labor + OT', (t) => money(t.labor + t.otCost)], ['Contribution', (t) => h('strong', {}, money(t.contribution))], ['Margin', (t) => pctTxt(t.margin)], ['Per hour', (t) => usd(t.perHour)]] : [])]
+		return [
+			L ? null : h('p', { class: 'clo-hint' }, 'Labor cost and profit are only shown to people ticked “Sees pay rates”.'),
+			h('p', { class: 'clo-hint' }, 'Click a job to type or change its sold value, hour budget and target margin.'),
+			// With a job open beside the list, keep the list to what fits.
+			table(state.editing ? cols.filter(([l]) => ['Job', 'Sold', 'Hours / budget', 'Contribution', 'Margin'].includes(l)) : cols, d.rows.map((r) => ({ ...r, id: r.jobId })), openJob, state.editing === 'job' ? state.draft.id : null),
+			d.totals.length ? h('div', { style: 'margin-top:12px' }, table(tcols, d.totals.map((t, i) => ({ ...t, id: 't' + i })), () => {})) : null,
+			L ? rpOvertime(d.overtime, true) : null,
+		]
+	}
+
+	function rpLabor() {
+		const d = RP().data
+		return [
+			table([
+				['Job or code', (r) => [h('strong', {}, r.number), ' ', h('span', { class: 'clo-hint' }, r.company), h('div', { class: 'clo-hint' }, r.label.replace(r.number, '').trim())]],
+				['Person', (r) => r.person],
+				['Hours', (r) => [hTxt(r.hours), r.pendingHours ? h('div', { class: 'clo-hint' }, hTxt(r.pendingHours) + ' h not approved') : null]],
+				['Job cost / h', (r) => usd(r.costPerHour)],
+				['Labor', (r) => usd(r.labor)],
+				['Overtime', (r) => (r.otCost ? `${hTxt(r.otHours)} h · ${usd(r.otCost)}` : '')],
+				['Total', (r) => h('strong', {}, usd(r.total))],
+			], d.rows.map((r, i) => ({ ...r, id: 'l' + i })), () => {}),
+			rpOvertime(d.overtime, true),
+		]
+	}
+
+	function rpUtil() {
+		const d = RP().data
+		const cols = [
+			['Person', (r) => (r.personId ? r.person : h('strong', {}, r.person))],
+			['Jobs', (r) => hTxt(r.job)], ['Standing', (r) => hTxt(r.standing)], ['Quoting', (r) => hTxt(r.quoting)], ['Other overhead', (r) => hTxt(r.overhead)],
+			['Utilization', (r) => h('strong', {}, pctTxt(r.utilization))],
+			['PTO / holiday / unpaid', (r) => [r.pto, r.holiday, r.unpaid].map(hTxt).join(' / ')],
+			['Not approved', (r) => (r.pending ? hTxt(r.pending) : '')],
+		]
+		return [table(cols, d.rows.concat(d.totals).map((r, i) => ({ ...r, id: 'u' + i })), () => {})]
+	}
+
+	function rpComp() {
+		const d = RP().data
+		const where = { shop: 'Shop', site: 'Site', pto: 'PTO / holiday' }
+		return [
+			table([
+				...(RP().company === 'all' ? [['Co.', (r) => r.company]] : []),
+				['State', (r) => r.state], ['Class', (r) => (r.class ? [r.class, h('div', { class: 'clo-hint' }, r.description)] : h('span', { class: 'clo-warn' }, 'no class'))],
+				['Where', (r) => where[r.where] || r.where], ['Hours', (r) => hTxt(r.hours)], ['Wages', (r) => usd(r.wages)],
+				['Rate / $100', (r) => (r.rate === null ? (r.class ? h('span', { class: 'clo-warn' }, 'no rate') : '') : usd(r.rate))], ['Est. premium', (r) => usd(r.premium)],
+			], d.rows.map((r, i) => ({ ...r, id: 'c' + i })), () => {}),
+			h('h4', {}, 'By class'),
+			table([['Co.', (r) => r.company], ['Class', (r) => r.class || 'no class'], ['Hours', (r) => hTxt(r.hours)], ['Wages', (r) => usd(r.wages)], ['Est. premium', (r) => (r.unrated ? '' : usd(r.premium))]],
+				d.byClass.map((r, i) => ({ ...r, id: 'b' + i })), () => {}),
+			d.otPremium.length ? h('p', { class: 'clo-hint' }, 'Overtime premium (not in the wages above): ' + d.otPremium.map((o) => `${o.person} ${usd(o.premium)}`).join(' · ')) : null,
+		]
+	}
+
+	function rpPurch() {
+		const d = RP().data
+		return [
+			h('h4', {}, 'Open POs · ' + money(d.openTotal) + ' not invoiced yet'),
+			table([
+				['PO', (r) => [h('strong', {}, r.number), ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Job', (r) => r.job], ['Supplier', (r) => r.supplier],
+				['Dated', (r) => fmtDay(r.poDate)], ['Needed', (r) => fmtDay(r.needBy)], ['Total', (r) => [usd(r.total), r.priceMissing ? h('div', { class: 'clo-warn' }, 'a line has no price') : null]],
+				['Invoiced', (r) => usd(r.invoiced)], ['Not invoiced', (r) => h('strong', {}, usd(r.balance))], ['Received', (r) => (r.allReceived ? 'all' : pctTxt(r.received))],
+			], d.open.map((r) => ({ ...r })), (r) => { PU().pos = null; state.tab = 'purchasing'; PU().view = 'pos'; render() }),
+			h('h4', {}, 'Spend by supplier · ' + money(d.spendTotal)),
+			table([
+				['Supplier', (r) => [r.supplier, r.onList ? null : h('div', { class: 'clo-hint' }, 'typed on the receipt'), r.intercompany ? h('div', { class: 'clo-warn' }, 'another of the companies') : null]],
+				['Receipts', (r) => r.count], ['On POs', (r) => usd(r.onPos)],
+				...d.codes.map((c) => [c, (r) => usd(r.byCompany[c])]),
+				['Total', (r) => h('strong', {}, usd(r.total))],
+			], d.spend.map((r, i) => ({ ...r, id: 's' + i })), () => {}),
+		]
+	}
+
+	function rpFolders() {
+		const T = RP()
+		const F = T.folders || { reports: '', payroll: '' }
+		const save = async () => {
+			const body = { reports: F.reports, combined: F.combined || '' }
+			if (T.meta.seesRates) body.payroll = F.payroll
+			const r = await api('POST', '/office-report-folders', body)
+			if (!r.ok) { T.err = errText(r); render(); return }
+			T.meta.folders = r.data.folders; T.meta.combinedName = r.data.combinedName; T.folders = { ...r.data.folders, combined: F.combined || '' }
+			state.flash = 'Folders saved'; setTimeout(() => { state.flash = ''; render() }, 4000)
+			render()
+		}
+		return h('details', { class: 'clo-chat', style: 'margin-top:20px' },
+			h('summary', {}, 'Where reports are saved'),
+			h('p', { class: 'clo-hint' }, 'Folders as they appear in your Files. Reports with wages or labor cost (job profit, labor, workers’ comp) go to the payroll reports folder; the rest to the reports folder. A file is never overwritten. If a folder isn’t set or you can’t add files to it, the report goes to your own Files › CrewLedger/Reports.'),
+			h('div', { class: 'clo-minirow' },
+				h('label', { class: 'clo-mini' }, 'Reports folder', h('input', { value: F.reports, placeholder: 'e.g. Company Reports', style: 'width:280px', oninput: (e) => { F.reports = e.target.value; T.folders = F } })),
+				T.meta.seesRates ? h('label', { class: 'clo-mini' }, 'Payroll reports folder', h('input', { value: F.payroll, placeholder: 'e.g. Company Payroll', style: 'width:280px', oninput: (e) => { F.payroll = e.target.value; T.folders = F } })) : null,
+				h('label', { class: 'clo-mini' }, 'Name for all companies together', h('input', { value: F.combined || '', placeholder: 'All companies', style: 'width:200px', oninput: (e) => { F.combined = e.target.value; T.folders = F } })),
+				h('button', { onclick: save }, 'Save')))
+	}
+
+	// Job panel: sold value, hour budget and target margin, typed for jobs without an estimate or after a change order (logged).
+	function jobBudgetSection() {
+		const d = state.draft
+		const B = state.budget && state.budget.id === d.id ? state.budget
+			: (state.budget = { id: d.id, soldValue: d.soldValue ?? '', budgetHours: d.budgetHours ?? '', targetMargin: d.targetMargin !== null && d.targetMargin !== undefined ? +(d.targetMargin * 100).toFixed(2) : '', note: d.budgetNote || '', err: '' })
+		let est = {}
+		try { est = JSON.parse(d.estimateTotals || '{}') || {} } catch (e) { est = {} }
+		const inp = (k, label, ph) => h('label', { class: 'clo-mini' }, label, h('input', { value: B[k], inputmode: 'decimal', placeholder: ph, oninput: (e) => { B[k] = e.target.value } }))
+		return h('div', { class: 'clo-chat' }, h('h4', {}, 'Sold value and budget'),
+			est.est_sell_total !== undefined || est.est_total_hours !== undefined
+				? h('p', { class: 'clo-hint' }, `From the estimate at Won: ${money(est.est_sell_total) || '—'}, ${est.est_total_hours ?? '—'} h. Change it here for change orders; the estimate’s figures are kept.`)
+				: h('p', { class: 'clo-hint' }, 'No estimate was read for this job. Type what it was sold for so the job profit report can show its margin.'),
+			h('div', { class: 'clo-minirow' }, inp('soldValue', 'Sold value ($)', 'e.g. 48100'), inp('budgetHours', 'Hour budget (h)', 'e.g. 320'), inp('targetMargin', 'Target margin (%)', 'e.g. 25')),
+			h('label', { class: 'clo-mini' }, 'Note (e.g. change order)', h('input', { value: B.note, style: 'width:100%', oninput: (e) => { B.note = e.target.value } })),
+			B.err ? h('div', { class: 'clo-err', role: 'alert' }, B.err) : null,
+			h('div', { class: 'clo-actions' }, h('button', { disabled: state.saving, onclick: async () => {
+				state.saving = true; render()
+				const r = await api('POST', '/office-job-budget', { jobId: d.id, soldValue: String(B.soldValue), budgetHours: String(B.budgetHours), targetMargin: String(B.targetMargin), note: B.note })
+				state.saving = false
+				if (!r.ok) { B.err = errText(r); render(); return }
+				B.err = ''
+				Object.assign(d, { soldValue: r.data.job.soldValue, budgetHours: r.data.job.budgetHours, targetMargin: r.data.job.targetMargin, budgetNote: r.data.job.budgetNote })
+				state.data.jobs = state.data.jobs.map((j) => (j.id === d.id ? { ...j, ...r.data.job } : j))
+				state.flash = 'Sold value and budget saved'; setTimeout(() => { state.flash = ''; render() }, 4000)
+				if (state.tab === 'reports') rpLoad()
+				render()
+			} }, 'Save sold value and budget')))
+	}
+
 	function render() {
 		const root = document.getElementById('crewledger-office')
 		if (!root) return
@@ -2369,7 +2614,7 @@
 				noCompanies && isOffice() && !['load', 'companies'].includes(state.tab)
 					? h('div', { class: 'clo-note' }, 'Start by adding your companies, or load a setup file.') : null,
 				h('div', { class: 'clo-main' + (state.editing ? (state.editing === 'labor' ? ' with-panel wide' : ' with-panel') : '') },
-					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, purchasing: viewPurchasing, people: viewPeople, pto: viewPto, rates: viewRates, labor: viewLabor, companies: viewCompanies, load: viewLoad })[state.tab]()),
+					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, purchasing: viewPurchasing, people: viewPeople, pto: viewPto, rates: viewRates, labor: viewLabor, reports: viewReports, companies: viewCompanies, load: viewLoad })[state.tab]()),
 					panel()),
 			]
 		}
@@ -2377,7 +2622,7 @@
 		const focusKey = active && root.contains(active) ? (active.id || active.getAttribute('aria-label')) : null
 		const caret = focusKey && active.selectionStart !== undefined ? active.selectionStart : null
 		const tabs = !state.data || isOffice()
-			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['people', 'People'], ['pto', 'PTO']]
+			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['reports', 'Reports'], ['people', 'People'], ['pto', 'PTO']]
 				.concat(state.data && (state.data.seesRates || state.data.ratesNobodyYet) ? [['rates', 'Pay rates']] : [])
 				.concat(state.data && state.data.seesRates ? [['labor', 'Labor cost']] : [])
 				.concat([['companies', 'Companies'], ['load', 'Back up and load']])
@@ -2386,7 +2631,7 @@
 			h('header', { class: 'clo-head' },
 				h('h2', {}, 'CrewLedger office'),
 				h('nav', { class: 'clo-tabs', 'aria-label': 'Office sections' }, tabs.map(([k, l]) =>
-					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; if (k === 'pto') P().data = null; if (k === 'rates') R().data = null; if (k === 'labor') { LC().data = null; LC().co = null } if (k === 'purchasing') { PU().msg = ''; PU().err = ''; PU().pos = null; PU().suppliers = null } render(); if (k === 'approve') apprInit() } }, l))),
+					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; if (k === 'pto') P().data = null; if (k === 'rates') R().data = null; if (k === 'labor') { LC().data = null; LC().co = null } if (k === 'reports') { RP().meta = null; RP().data = null; RP().msg = null; RP().err = '' } if (k === 'purchasing') { PU().msg = ''; PU().err = ''; PU().pos = null; PU().suppliers = null } render(); if (k === 'approve') apprInit() } }, l))),
 				state.flash ? h('span', { class: 'clo-flash', role: 'status' }, state.flash) : null,
 				h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/') }, 'My time')),
 			body,
