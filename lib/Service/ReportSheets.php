@@ -122,6 +122,10 @@ class ReportSheets {
 		if ($labor) {
 			$cols = array_merge($cols, ['Labor', 'Overtime premium', 'Cost', 'Contribution', 'Margin', 'Target margin', 'Margin vs target', 'Contribution / h', 'After committed POs']);
 		}
+		$qbo = !empty($r['qbo']);
+		if ($qbo) {
+			$cols = array_merge($cols, ['Invoiced (QuickBooks)', 'Paid (QuickBooks)', 'Open balance (QuickBooks)', 'Job costs in QuickBooks']);
+		}
 		$rows = self::head($title, $range, $r['notes']);
 		$rows[] = array_map([self::class, 'b'], $cols);
 		foreach ($r['rows'] as $x) {
@@ -130,6 +134,9 @@ class ReportSheets {
 			if ($labor) {
 				$row = array_merge($row, [$x['labor'], $x['otCost'] ?: null, $x['cost'], $x['contribution'], self::pct($x['margin']), self::pct($x['targetMargin']), self::pct($x['marginVsTarget']), $x['perHour'], $x['contributionAfterCommitted']]);
 			}
+			if ($qbo) {
+				$row = array_merge($row, [$x['qboInvoiced'], $x['qboPaid'], $x['qboBalance'], $x['qboCosts']]);
+			}
 			$rows[] = $row;
 		}
 		$rows[] = [];
@@ -137,6 +144,9 @@ class ReportSheets {
 			$row = [self::b($t['label']), self::b($t['jobs'] . ' jobs'), null, null, $t['sold'], $t['budgetHours'], $t['hours'], $t['pendingHours'] ?: null, null, $t['materials'], $t['committed'] ?: null];
 			if ($labor) {
 				$row = array_merge($row, [$t['labor'], $t['otCost'] ?: null, $t['cost'], $t['contribution'], self::pct($t['margin']), null, null, $t['perHour'], null]);
+			}
+			if ($qbo) {
+				$row = array_merge($row, [$t['qboInvoiced'] ?? null, $t['qboPaid'] ?? null, $t['qboBalance'] ?? null, $t['qboCosts'] ?? null]);
 			}
 			$rows[] = $row;
 		}
@@ -405,6 +415,40 @@ class ReportSheets {
 			$rows[] = [$x['company'], $x['displayName'], $x['allowance'], $x['carryover'] ?: null, $x['adjust'] ?: null, $x['given'], $x['used'], $x['usedApproved'], $x['left'], $x['unpaid'] ?: null, implode('; ', $x['ahead']) ?: null];
 		}
 		$w->addSheet('PTO ' . $r['year'], $rows, ['1.5cm', '5cm']);
+		return $w;
+	}
+
+	/** Company month (0.7.0). @param array<string, mixed> $r */
+	public function monthSheet(array $r, string $title, string $range): OdsWriter {
+		$w = new OdsWriter();
+		$rows = self::head($title, $range, $r['notes']);
+		$rows[] = array_map([self::class, 'b'], ['Month', 'Income', 'Cost of goods sold', 'Gross profit', 'Overhead', 'Net', 'Job hours', 'Paid hours', 'Utilization', 'Gross profit / job hour', 'Break-even / job hour']);
+		$line = fn (array $x, bool $bold) => [$bold ? self::b((string)$x['month']) : $x['month'], $x['income'], $x['cogs'], $x['gross'], $x['overhead'], $x['net'], $x['jobHours'], $x['paid'],
+			self::pct($x['utilization']), $x['grossPerHour'], $x['breakEven']];
+		foreach ($r['rows'] as $x) {
+			$rows[] = $line($x, false);
+		}
+		if ($r['totals'] !== null) {
+			$rows[] = [];
+			$rows[] = $line($r['totals'], true);
+		}
+		$w->addSheet('Company month', $rows, ['2.5cm']);
+		return $w;
+	}
+
+	/** Sales rep commission (0.7.0). @param array<string, mixed> $r */
+	public function commissionSheet(array $r, string $title, string $range): OdsWriter {
+		$w = new OdsWriter();
+		$rows = self::head($title . ' · ' . $r['rep'] . ($r['pct'] !== null ? ' · ' . $r['pct'] . '%' : ''), $range, $r['notes']);
+		$rows[] = array_map([self::class, 'b'], ['Job', 'Customer / description', 'Status', 'Sold', 'Invoiced', 'Paid in range', 'Open balance', 'Commission']);
+		foreach ($r['rows'] as $x) {
+			$rows[] = [$x['number'], trim($x['customer'] . ' · ' . $x['description'], ' ·'), $x['status'], $x['sold'], $x['invoiced'], $x['paid'], $x['balance'], $x['commission']];
+		}
+		if ($r['totals'] !== null) {
+			$rows[] = [];
+			$rows[] = [self::b('Total'), self::b($r['totals']['jobs'] . ' jobs'), null, null, $r['totals']['invoiced'], $r['totals']['paid'], null, $r['totals']['commission']];
+		}
+		$w->addSheet('Commission', $rows, ['2.5cm', '8cm']);
 		return $w;
 	}
 }

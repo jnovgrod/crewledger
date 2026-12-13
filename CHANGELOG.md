@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.0 – 2026-12-13
+- **QuickBooks Online** (new QuickBooks tab, for the office). Each company connects to its own QuickBooks file through one Intuit developer app: save the app's client ID and secret, paste the redirect, launch and disconnect addresses shown on the tab into the Intuit app, then press **Connect to QuickBooks** and sign in as an admin of that QuickBooks company. Keys, connecting, disconnecting and the per-company settings are for people who see pay rates. The secret and sign-in tokens are stored encrypted.
+- **Read every hour** (and on **Read from QuickBooks now**): customers, sub-customers, vendors, invoices, credit memos, sales receipts, payments, bills, vendor credits, checks and card charges, from a "read from" date (default January 1). After the first read only what changed is asked for. Charges still in the bank feed's "For review" list show up once accepted in QuickBooks. Errors show on the tab with Intuit's reference.
+- **QuickBooks keeps the customer and vendor lists.** Job customers link to QuickBooks customers by name (case, punctuation and Inc/LLC ignored), jobs to the sub-customer whose name starts with the job number, suppliers to vendors. Names that could match more than one are left for you to pick; you can link or unlink anything by hand.
+- **Jobs go to QuickBooks as sub-customers** named "number description" under their customer (Send to QuickBooks on a job or on the tab, Send all open jobs, or "Add new jobs to QuickBooks automatically" per company). A customer QuickBooks doesn't have is added first. Suppliers can be added as vendors. CrewLedger never changes or deletes anything in QuickBooks, and doesn't write bills or charges.
+- **Job panel:** what QuickBooks has on the job: invoiced, paid, open balance, job costs tagged with it, and its invoices.
+- **Reports:** job profit gets Invoiced and Paid columns (profit still uses the sold value). New, for people who see pay rates, one company at a time: **Company month** (the QuickBooks profit and loss by month next to CrewLedger job hours and paid hours, utilization, gross profit and break-even per job hour) and **Sales rep commission** (payments on the sales rep's jobs in a range, with an optional commission percent per company). Both save to the payroll reports folder.
+- The backup includes which QuickBooks names each customer, job and supplier is linked to; never the tokens or what was read.
+- Tips for the new screens.
+
 ## 0.6.0 – 2026-12-13
 - **Tips on the office screens:** a small **?** beside labels, column headings and section headings that need explaining (Labor cost, Pay rates, PTO, Reports, Jobs, Quotes, Purchasing, Companies, People, Back up and load). Hover, tap or tab to it to read what's being asked for and where the number comes from, e.g. a person's own health premium is the carrier's total monthly premium for them, before the split.
 - **More reports** on the Reports tab, each saved as .ods:

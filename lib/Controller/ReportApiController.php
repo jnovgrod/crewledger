@@ -8,6 +8,7 @@ use OCA\CrewLedger\AppInfo\Application;
 use OCA\CrewLedger\Service\PayRateService;
 use OCA\CrewLedger\Service\ReportService;
 use OCA\CrewLedger\Service\MoreReports;
+use OCA\CrewLedger\Service\QboReports;
 use OCA\CrewLedger\Service\ReportSheets;
 use OCA\CrewLedger\Service\SetupService;
 use OCP\AppFramework\Http;
@@ -37,6 +38,9 @@ class ReportApiController extends OCSController {
 		'locality' => [false, null, 'Hours by state and locality'],
 		'cross' => [false, null, 'Cross-company'],
 		'pto' => [false, 'reports', 'PTO'],
+		// 0.7.0, from QuickBooks. One company at a time.
+		'month' => [true, 'payroll', 'Company month'],
+		'commission' => [true, 'payroll', 'Sales rep commission'],
 	];
 
 	public function __construct(
@@ -46,6 +50,7 @@ class ReportApiController extends OCSController {
 		private ReportService $reports,
 		private ReportSheets $sheets,
 		private MoreReports $more,
+		private QboReports $qboReports,
 		private ITimeFactory $time,
 		private ?string $userId,
 	) {
@@ -95,6 +100,8 @@ class ReportApiController extends OCSController {
 			'seesRates' => $seer,
 			'folders' => $this->sheets->folders(),
 			'combinedName' => $this->reports->combinedName(),
+			'qbo' => $this->qboReports->any(),
+			'commissionPct' => $seer ? array_column(array_map(fn ($c) => [$c['id'], $this->qboReports->commissionPct($c['id'])], $cos), 1, 0) : [],
 			'periods' => $periods,
 			'year' => $year,
 		]);
@@ -125,8 +132,13 @@ class ReportApiController extends OCSController {
 			return new DataResponse(['message' => $err], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
 		$which = $which === 'open' ? 'open' : 'closed';
+		if (in_array($report, ['month', 'commission'], true) && $cid === null) {
+			return new DataResponse(['message' => 'Pick one company: this report reads that company’s QuickBooks.'], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
 		$data = match ($report) {
-			'profit' => $this->reports->jobProfit($cid, $from, $to, $which, $seer),
+			'profit' => $this->qboReports->addToProfit($this->reports->jobProfit($cid, $from, $to, $which, $seer)),
+			'month' => $this->qboReports->companyMonth((int)$cid, $from, $to),
+			'commission' => $this->qboReports->commission((int)$cid, $from, $to),
 			'labor' => $this->reports->laborByJob($cid, $from, $to),
 			'utilization' => $this->reports->utilization($cid, $from, $to),
 			'comp' => $this->reports->workersComp($cid, $from, $to),
@@ -183,6 +195,8 @@ class ReportApiController extends OCSController {
 			'locality' => $this->sheets->localitySheet($r, $heading, $range),
 			'cross' => $this->sheets->crossSheet($r, $heading, $range),
 			'pto' => $this->sheets->ptoSheet($r, $heading, $range),
+			'month' => $this->sheets->monthSheet($r, $heading, $range),
+			'commission' => $this->sheets->commissionSheet($r, $heading, $range),
 		};
 		try {
 			$saved = $this->sheets->save((string)$this->userId, $folder, "$co $title $range", $ods->toString());
@@ -190,6 +204,17 @@ class ReportApiController extends OCSController {
 			return new DataResponse(['message' => 'Couldn’t save the file: ' . $e->getMessage()], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
 		return new DataResponse($saved + ['folder' => $folder]);
+	}
+
+	/** The sales rep commission percent for a company (empty = show the basis only). */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-report-commission')]
+	public function commissionPct(int $companyId, string $pct = ''): DataResponse {
+		if (!$this->setup->canManage($this->userId) || !$this->rates->canSee($this->userId)) {
+			return $this->denied('Only people ticked “Sees pay rates” can set the commission.');
+		}
+		$r = $this->qboReports->saveCommissionPct($companyId, $pct);
+		return new DataResponse($r, $r['errors'] === [] ? Http::STATUS_OK : Http::STATUS_UNPROCESSABLE_ENTITY);
 	}
 
 	/** Where a person's overtime premium for a week goes: a job (the hot job) or spread over the week. */

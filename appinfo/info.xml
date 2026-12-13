@@ -19,8 +19,10 @@
 - Deck cards for quotes and jobs, archived when a job closes or a quote has been lost a while
 - A Talk chat for each job, with the crew and a shared folder for photos and drawings
 - Receipts and supplier invoices from the phone or the office, filed with the job
-- Purchasing: a supplier list, a material list per job, quote requests, purchase orders as PDFs, receiving from the phone, and invoices checked against their PO]]></description>
-	<version>0.6.0</version>
+- Purchasing: a supplier list, a material list per job, quote requests, purchase orders as PDFs, receiving from the phone, and invoices checked against their PO
+- Reports: job profit, labor cost, utilization, workers' comp, overtime, quotes and more, saved as spreadsheets
+- QuickBooks Online: link customers, vendors and jobs, add jobs as sub-customers, and see invoiced and paid per job]]></description>
+	<version>0.7.0</version>
 	<licence>agpl</licence>
 	<author mail="362876789+jnovgrod@users.noreply.github.com" homepage="https://github.com/jnovgrod">Jordan Novgrod</author>
 	<namespace>CrewLedger</namespace>
@@ -34,6 +36,7 @@
 	</dependencies>
 	<background-jobs>
 		<job>OCA\CrewLedger\BackgroundJob\DeckSync</job>
+		<job>OCA\CrewLedger\BackgroundJob\QboSync</job>
 	</background-jobs>
 	<commands>
 		<command>OCA\CrewLedger\Command\Import</command>

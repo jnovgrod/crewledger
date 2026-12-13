@@ -319,6 +319,11 @@
 			'Type of work': 'Fabrication, machining, both, or field work. Decides which crew folder and Deck board a won job uses, and groups the win rate.',
 			'Sales rep’s job number': 'His job number, e.g. 26-1234. The job becomes the sales rep prefix + that number (e.g. SP26-1234).',
 			// sold value and budget
+			'Invoiced': 'From QuickBooks: invoices on the job’s sub-customer, less credit memos, plus sales receipts. Profit still uses the sold value.',
+			'Paid': 'From QuickBooks: customer payments applied to the job’s invoices, plus sales receipts.',
+			'QuickBooks': 'What QuickBooks has on this job’s sub-customer, read hourly: invoices, payments and costs tagged with the job. Changes are made in QuickBooks.',
+			'Open balance': 'Invoiced and not paid yet, from QuickBooks.',
+			'Job costs in QuickBooks': 'Bill, check and card-charge lines tagged with this job in QuickBooks. Compare with the receipts in CrewLedger.',
 			'Sold value and budget': 'What the job sold for, the hours it was priced at, and the margin aimed for. Normally read from the estimate when the quote is won; type them for jobs without an estimate or after a change order. Every change is logged.',
 			'Note (e.g. change order)': 'Why the figures were typed or changed, e.g. “CO #2 added handrail”. Kept in the log with the change.',
 			// receipts
@@ -423,6 +428,26 @@
 			'Reports folder': 'Where reports without wages are saved, as the folder appears in your Files (e.g. the shared reports folder).',
 			'Payroll reports folder': 'Where reports with wages or labor cost are saved. Only people who see pay rates can set it; share that folder with them only.',
 			'Name for all companies together': 'What the companies together are called on combined reports, e.g. the holding company’s short name.',
+			'Paid in range': 'Customer payments dated in the range on the job’s invoices in QuickBooks, plus sales receipts: the commission basis.',
+			'Income': 'From the QuickBooks profit and loss: income and other income for the month.',
+			'Cost of goods sold': 'From the QuickBooks profit and loss: job costs booked to cost of goods sold accounts.',
+			'Overhead': 'From the QuickBooks profit and loss: expenses and other expenses (everything below gross profit).',
+			'Job hours': 'CrewLedger hours on this company’s jobs and standing jobs, by anyone.',
+			'Paid hours': 'CrewLedger hours paid to this company’s people, PTO and holidays included, unpaid time left out.',
+			'Break-even / job hour': 'Overhead ÷ job hours: what each job hour has to bring in above its direct costs to cover overhead.',
+			'Gross / job hour': 'Gross profit ÷ job hours.',
+			'Sales rep commission (%)': 'Percent of the payments on the sales rep’s jobs. Leave empty to show the basis only.',
+		},
+		qbo: {
+			'Intuit app keys': 'The client ID and secret of the app made at developer.intuit.com. One app connects every company. Development keys only reach sandbox test companies; production keys reach the real QuickBooks files.',
+			'Redirect URI': 'Paste this into the Intuit app (Settings › Redirect URIs). QuickBooks sends people back here after they sign in; it must match exactly.',
+			'Launch URL': 'Intuit asks for it when the app gets production keys: where people start. It opens the CrewLedger office.',
+			'Disconnect URL': 'Intuit asks for it too: the page shown after someone disconnects CrewLedger from inside QuickBooks.',
+			'Client secret': 'Kept encrypted and never shown again. Type a new one only to replace it.',
+			'Read QuickBooks from': 'Invoices, payments, bills and expenses dated from this day on are read. Changing it reads everything again.',
+			'Add new jobs to QuickBooks automatically': 'Open jobs made after this is turned on are added as sub-customers at the next hourly read. Jobs made before stay as they are; send those with the buttons below.',
+			'In QuickBooks': 'The QuickBooks customer, sub-customer or vendor this is linked to. Invoiced, paid and costs per job come from what is linked.',
+			'Customer in CrewLedger': 'Customer names as typed on jobs. Names that differ only in case, punctuation or Inc/LLC count as the same.',
 		},
 		purchasing: {
 			'Material list': 'What the job needs to buy: shape, size, grade, length, quantity. Lines are ticked to ask suppliers for prices or to put on a PO.',
@@ -1742,6 +1767,7 @@
 			state.editing === 'quote' && !state.draft.id ? quoteSection() : null,
 			state.editing === 'job' && state.draft.id ? jobWonSection() : null,
 			state.editing === 'job' && state.draft.id && ['job', 'standing'].includes(state.draft.kind) ? jobBudgetSection() : null,
+			state.editing === 'job' && state.draft.id && ['job', 'standing'].includes(state.draft.kind) ? jobQboSection() : null,
 			state.editing === 'job' && state.draft.id && state.draft.kind !== 'quote' ? h('p', {}, h('button', { onclick: () => purGoJob(state.draft.id) }, 'Material list, quote requests and POs →')) : null,
 			state.editing === 'job' && state.draft.id && state.draft.prevailing ? pwSection() : null,
 			state.editing === 'person' && state.draft.id ? mergeSection() : null,
@@ -2656,18 +2682,21 @@
 		if (!T.meta) return [h('div', { class: 'clo-err', role: 'alert' }, T.err)]
 		const seer = T.meta.seesRates
 		const views = [['profit', 'Job profit'], ...(seer ? [['labor', 'Labor by job and person']] : []), ['utilization', 'Overhead and utilization'], ...(seer ? [['comp', 'Workers’ comp']] : []), ['purchasing', 'Open POs and spend'],
-			['winrate', 'Quote win rate'], ['pipeline', 'Quote pipeline'], ['overtime', 'Overtime'], ['locality', 'Hours by state and locality'], ['cross', 'Cross-company'], ['pto', 'PTO']]
-		const go = (k) => { T.view = k; T.data = null; T.err = ''; T.msg = null; rpLoad() }
+			['winrate', 'Quote win rate'], ['pipeline', 'Quote pipeline'], ['overtime', 'Overtime'], ['locality', 'Hours by state and locality'], ['cross', 'Cross-company'], ['pto', 'PTO'],
+			...(seer && T.meta.qbo ? [['month', 'Company month (QuickBooks)'], ['commission', 'Sales rep commission']] : [])]
+		const oneCo = T.view === 'month' || T.view === 'commission'
+		if (oneCo && T.company === 'all' && T.meta.companies.length) T.company = String(T.meta.companies[0].id)
+		const go = (k) => { T.view = k; if ((k === 'month' || k === 'commission') && T.company === 'all' && T.meta.companies.length) T.company = String(T.meta.companies[0].id); T.data = null; T.err = ''; T.msg = null; rpLoad() }
 		const set = (k, v) => { T[k] = v; rpLoad() }
 		const periods = T.view === 'comp' ? (T.meta.periods[T.company] || T.meta.periods.all || []) : []
-		const body = T.loading && !T.data ? [h('p', {}, 'Working it out…')] : !T.data ? [] : ({ profit: rpProfit, labor: rpLabor, utilization: rpUtil, comp: rpComp, purchasing: rpPurch, winrate: rpWin, pipeline: rpPipe, overtime: rpOtReport, locality: rpLocal, cross: rpCross, pto: rpPto })[T.view]()
+		const body = T.loading && !T.data ? [h('p', {}, 'Working it out…')] : !T.data ? [] : ({ profit: rpProfit, labor: rpLabor, utilization: rpUtil, comp: rpComp, purchasing: rpPurch, winrate: rpWin, pipeline: rpPipe, overtime: rpOtReport, locality: rpLocal, cross: rpCross, pto: rpPto, month: rpMonth, commission: rpCommission })[T.view]()
 		const noDates = T.view === 'pipeline' || T.view === 'pto' || (T.view === 'profit' && T.which === 'open')
 		return [
 			h('div', { class: 'clo-toolbar', role: 'tablist', 'aria-label': 'Reports' }, views.map(([k, l]) =>
 				h('button', { class: T.view === k ? 'primary' : '', role: 'tab', 'aria-selected': T.view === k ? 'true' : 'false', onclick: () => go(k) }, l))),
 			h('div', { class: 'clo-toolbar' },
 				T.view === 'cross' ? h('span', { class: 'clo-hint' }, 'Both companies, each way') : h('select', { 'aria-label': 'Company', onchange: (e) => set('company', e.target.value) },
-					[h('option', { value: 'all', selected: T.company === 'all' }, T.meta.combinedName + ' (combined)')].concat(T.meta.companies.map((c) =>
+					(oneCo ? [] : [h('option', { value: 'all', selected: T.company === 'all' }, T.meta.combinedName + ' (combined)')]).concat(T.meta.companies.map((c) =>
 						h('option', { value: String(c.id), selected: T.company === String(c.id) }, `${c.code} · ${c.name}`)))),
 				T.view === 'profit' ? h('select', { 'aria-label': 'Which jobs', onchange: (e) => set('which', e.target.value) },
 					h('option', { value: 'closed', selected: T.which === 'closed' }, 'Jobs closed between'),
@@ -2726,14 +2755,19 @@
 				['Margin', (r) => [pctTxt(r.margin), r.targetMargin !== null ? h('div', { class: r.marginVsTarget < 0 ? 'clo-warn' : 'clo-hint' }, 'target ' + pctTxt(r.targetMargin)) : null]],
 				['Per hour', (r) => usd(r.perHour)],
 			] : []),
+			...(d.qbo ? [
+				['Invoiced', (r) => (r.qboInvoiced === null ? h('span', { class: 'clo-hint' }, 'not linked') : money(r.qboInvoiced))],
+				['Paid', (r) => (r.qboPaid === null ? '' : [money(r.qboPaid), r.qboBalance ? h('div', { class: 'clo-hint' }, money(r.qboBalance) + ' open') : null])],
+			] : []),
 		]
 		const tcols = [['', (t) => h('strong', {}, t.label)], ['Jobs', (t) => t.jobs], ['Sold', (t) => money(t.sold)], ['Hours', (t) => hTxt(t.hours)], ['Materials', (t) => money(t.materials)], ['Committed', (t) => money(t.committed)],
-			...(L ? [['Labor + OT', (t) => money(t.labor + t.otCost)], ['Contribution', (t) => h('strong', {}, money(t.contribution))], ['Margin', (t) => pctTxt(t.margin)], ['Per hour', (t) => usd(t.perHour)]] : [])]
+			...(L ? [['Labor + OT', (t) => money(t.labor + t.otCost)], ['Contribution', (t) => h('strong', {}, money(t.contribution))], ['Margin', (t) => pctTxt(t.margin)], ['Per hour', (t) => usd(t.perHour)]] : []),
+			...(d.qbo ? [['Invoiced', (t) => money(t.qboInvoiced)], ['Paid', (t) => money(t.qboPaid)]] : [])]
 		return [
 			L ? null : h('p', { class: 'clo-hint' }, 'Labor cost and profit are only shown to people ticked “Sees pay rates”.'),
 			h('p', { class: 'clo-hint' }, 'Click a job to type or change its sold value, hour budget and target margin.'),
 			// With a job open beside the list, keep the list to what fits.
-			table(state.editing ? cols.filter(([l]) => ['Job', 'Sold', 'Hours / budget', 'Contribution', 'Margin'].includes(l)) : cols, d.rows.map((r) => ({ ...r, id: r.jobId })), openJob, state.editing === 'job' ? state.draft.id : null),
+			table(state.editing ? cols.filter(([l]) => ['Job', 'Sold', 'Hours / budget', 'Contribution', 'Margin', 'Paid'].includes(l)) : cols, d.rows.map((r) => ({ ...r, id: r.jobId })), openJob, state.editing === 'job' ? state.draft.id : null),
 			d.totals.length ? h('div', { style: 'margin-top:12px' }, table(tcols, d.totals.map((t, i) => ({ ...t, id: 't' + i })), () => {})) : null,
 			L ? rpOvertime(d.overtime, true) : null,
 		]
@@ -2959,6 +2993,229 @@
 			} }, 'Save sold value and budget')))
 	}
 
+	// --- QuickBooks (0.7.0, spec 07): connect each company to its QuickBooks Online file, read
+	// customers, vendors and transactions hourly, link names, and add jobs as sub-customers.
+	// Keys, connecting and settings only for people who see pay rates.
+	const QB = () => state.qbo || (state.qbo = { data: null, err: '', msg: '', co: null, match: null, keys: null, show: 'jobs', filter: '' })
+
+	async function qbLoad() {
+		const T = QB()
+		const r = await api('GET', '/office-qbo')
+		T.data = r.ok ? r.data : null
+		T.err = r.ok ? '' : errText(r, 'Couldn’t load QuickBooks.')
+		if (T.data && !T.keys) T.keys = { clientId: T.data.clientId || '', secret: '', env: T.data.env || 'production' }
+		if (T.data && T.co === null) { const c = T.data.companies.find((x) => x.connected) || T.data.companies[0]; T.co = c ? c.companyId : null }
+		render()
+		if (T.co !== null) qbMatch()
+	}
+	async function qbMatch() {
+		const T = QB()
+		const c = T.data && T.data.companies.find((x) => x.companyId === T.co)
+		if (!c || !c.connected) { T.match = null; render(); return }
+		const r = await api('GET', '/office-qbo-matching?companyId=' + T.co)
+		T.match = r.ok ? r.data : null
+		if (!r.ok) T.err = errText(r)
+		render()
+	}
+	async function qbPost(path, body, done) {
+		const T = QB()
+		state.saving = true; T.msg = ''; render()
+		const r = await api('POST', path, body)
+		state.saving = false
+		if (!r.ok) { T.err = errText(r); render(); return null }
+		T.err = ''
+		if (done) T.msg = typeof done === 'function' ? done(r.data) : done
+		await qbLoad()
+		return r.data
+	}
+	const ago = (t) => (t ? new Date(t * 1000).toLocaleString() : 'never')
+
+	function qbKeys() {
+		const T = QB()
+		const d = T.data
+		const K = T.keys
+		const copy = (label, v) => h('div', { class: 'clo-mini', style: 'margin:4px 0' }, h('span', {}, label), h('div', { style: 'display:flex;gap:6px' },
+			h('input', { value: v, readonly: true, style: 'flex:1;margin:0', 'aria-label': label, onfocus: (e) => e.target.select() }),
+			h('button', { onclick: () => { navigator.clipboard && navigator.clipboard.writeText(v); state.flash = 'Copied'; setTimeout(() => { state.flash = ''; render() }, 2000); render() } }, 'Copy')))
+		return h('details', { class: 'clo-chat', open: !d.hasKeys },
+			h('summary', { style: 'font-weight:bold' }, 'Intuit app keys', d.hasKeys ? h('span', { class: 'clo-hint' }, ` · saved (${d.env === 'sandbox' ? 'development keys, sandbox' : 'production keys'})`) : h('span', { class: 'clo-warn' }, ' · not set yet')),
+			h('p', { class: 'clo-hint' }, 'One Intuit developer app connects every company: each company’s QuickBooks admin signs in to it once. In the app at developer.intuit.com, add these addresses under Settings › Redirect URIs (and as the launch and disconnect URLs), then copy its client ID and secret here.'),
+			copy('Redirect URI', d.redirectUri), copy('Launch URL', d.launchUrl), copy('Disconnect URL', d.disconnectUrl),
+			d.canConnect ? [
+				h('div', { class: 'clo-minirow' },
+					h('label', { class: 'clo-mini' }, 'Client ID', h('input', { value: K.clientId, autocomplete: 'off', oninput: (e) => { K.clientId = e.target.value.trim() } })),
+					h('label', { class: 'clo-mini' }, 'Client secret', h('input', { type: 'password', value: K.secret, autocomplete: 'new-password', placeholder: d.hasKeys ? 'saved — type to replace' : '', oninput: (e) => { K.secret = e.target.value.trim() } })),
+					h('label', { class: 'clo-mini' }, 'Keys', h('select', { onchange: (e) => { K.env = e.target.value } },
+						h('option', { value: 'production', selected: K.env === 'production' }, 'Production (real companies)'),
+						h('option', { value: 'sandbox', selected: K.env === 'sandbox' }, 'Development (sandbox companies)')))),
+				h('div', { class: 'clo-actions' }, h('button', { disabled: state.saving, onclick: () => qbPost('/office-qbo-keys', { clientId: K.clientId, secret: K.secret || null, env: K.env }, 'Keys saved').then(() => { K.secret = '' }) }, 'Save keys')),
+			] : h('p', { class: 'clo-hint' }, 'Only people ticked “Sees pay rates” can change the keys or connect a company.'))
+	}
+
+	function qbCompany(c) {
+		const T = QB()
+		const d = T.data
+		const until = c.signInUntil ? new Date(c.signInUntil * 1000).toLocaleDateString() : ''
+		return h('div', { class: 'clo-chat' + (T.co === c.companyId ? ' on' : '') },
+			h('h4', {}, `${c.code} · ${c.name}`),
+			c.connected ? [
+				h('p', {}, 'Connected to QuickBooks company ', h('strong', {}, c.qboName || '?'), c.env === 'sandbox' ? ' (sandbox)' : '',
+					h('span', { class: 'clo-hint' }, ` · by ${c.connectedBy || '?'} on ${ago(c.connectedAt)}`)),
+				h('p', { class: 'clo-hint' }, `Last read ${ago(c.lastSync)} · ${c.openJobsLinked} of ${c.openJobs} open jobs linked` + (until ? ` · sign-in good to ${until} (renewed by every read)` : '')),
+				c.lastError ? h('div', { class: 'clo-err', role: 'alert' }, c.lastError) : null,
+				h('div', { class: 'clo-actions' },
+					h('button', { disabled: state.saving, onclick: () => qbPost('/office-qbo-sync', { companyId: c.companyId }, (r) => `Read: ${r.counts.customers} customers and jobs, ${r.counts.vendors} vendors, ` + (r.counts.changesOnly ? `${r.counts.transactions} transactions changed since the last read` : `${r.counts.transactions} transactions`) + (r.counts.jobsAdded ? `; ${r.counts.jobsAdded} jobs added` : '')) }, state.saving ? 'Working…' : 'Read from QuickBooks now'),
+					h('button', { class: T.co === c.companyId ? 'primary' : '', onclick: () => { T.co = c.companyId; T.match = null; render(); qbMatch() } }, 'Names and jobs'),
+					d.canConnect ? h('button', { disabled: state.saving, onclick: () => { if (window.confirm(`Disconnect ${c.name} from QuickBooks? What was read is kept; links stay. You can connect again any time.`)) qbPost('/office-qbo-disconnect', { companyId: c.companyId }, 'Disconnected') } }, 'Disconnect') : null),
+				d.canConnect ? h('div', { class: 'clo-minirow' },
+					h('label', { class: 'clo-mini' }, 'Read QuickBooks from', h('input', { type: 'date', value: c.readFrom, onchange: (e) => qbPost('/office-qbo-settings', { companyId: c.companyId, readFrom: e.target.value }, 'Saved: everything from that date is read again on the next read') })),
+					h('label', { style: 'display:flex;gap:8px;align-items:center;align-self:flex-end;margin-bottom:10px' },
+						h('input', { type: 'checkbox', style: 'margin:0', checked: c.autoJobs, onchange: (e) => qbPost('/office-qbo-settings', { companyId: c.companyId, autoJobs: e.target.checked }, e.target.checked ? 'New jobs will be added within the hour' : 'New jobs are no longer added on their own') }),
+						'Add new jobs to QuickBooks automatically')) : null,
+			] : [
+				h('p', { class: 'clo-hint' }, 'Not connected.'),
+				d.canConnect ? h('button', { class: 'primary', disabled: !d.hasKeys, onclick: () => { window.location.href = d.connectUrl.replace(/0$/, String(c.companyId)) } }, d.hasKeys ? 'Connect to QuickBooks' : 'Save the keys first') : null,
+			])
+	}
+
+	function qbMatching() {
+		const T = QB()
+		const m = T.match
+		const c = T.data.companies.find((x) => x.companyId === T.co)
+		if (!c || !c.connected) return null
+		if (!m) return h('p', {}, 'Loading names…')
+		const f = T.filter.toLowerCase()
+		const hit = (...xs) => !f || xs.some((x) => String(x || '').toLowerCase().includes(f))
+		const pick = (list, cur, label, onpick) => h('select', { 'aria-label': label, onclick: (e) => e.stopPropagation(), onchange: (e) => onpick(e.target.value) },
+			[h('option', { value: '', selected: !cur }, cur ? 'Unlink' : 'Pick from QuickBooks…')].concat(list.map((o) => h('option', { value: o.id, selected: cur === o.id }, o.name + (o.active ? '' : ' (inactive)')))))
+		const how = (x) => (x.how ? h('div', { class: 'clo-hint' }, { name: 'matched by name', hand: 'linked by hand', created: 'added from CrewLedger' }[x.how] || x.how) : null)
+		const link = (kind, key, qboId) => qbPost('/office-qbo-link', { companyId: T.co, kind, key, qboId: qboId || null }, qboId ? 'Linked' : 'Unlinked').then(qbMatch)
+		const unJobs = m.jobs.filter((j) => j.status === 'open' && !j.qboId).length
+		const views = [['jobs', `Jobs (${m.jobs.filter((j) => !j.qboId).length} not linked)`], ['customers', `Customers (${m.customers.filter((x) => !x.qboId).length} not linked)`], ['vendors', `Suppliers (${m.vendors.filter((x) => !x.qboId).length} not linked)`]]
+		let body
+		if (T.show === 'jobs') {
+			body = [
+				h('p', { class: 'clo-hint' }, 'Each job is a sub-customer of its customer in QuickBooks, named with the job number first. Jobs already in QuickBooks are linked when their name starts with the job number. Sending adds the customer too if QuickBooks doesn’t have it.'),
+				unJobs ? h('button', { disabled: state.saving, onclick: () => { if (window.confirm(`Add ${unJobs} open jobs to QuickBooks as sub-customers?`)) qbPost('/office-qbo-push-jobs', { companyId: T.co }, (r) => `Added ${r.sent.length} jobs` + (r.failed.length ? '. Not added: ' + r.failed.join('; ') : '')).then(qbMatch) } }, `Send all ${unJobs} open jobs not in QuickBooks`) : null,
+				table([
+					['Job', (j) => [h('strong', {}, j.number), h('div', { class: 'clo-hint' }, [j.customer, j.description].filter(Boolean).join(' · '))]],
+					['Status', (j) => j.status],
+					['In QuickBooks', (j) => [j.qboName ? h('span', {}, j.qboName) : h('span', { class: 'clo-warn' }, 'not linked'), how(j)]],
+					['', (j) => h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
+						j.qboId ? null : h('button', { disabled: state.saving, title: 'Adds “' + j.sendAs + '” under the customer', onclick: (e) => { e.stopPropagation(); qbPost('/office-qbo-push-job', { jobId: j.jobId }, 'Added ' + j.sendAs).then(qbMatch) } }, 'Send to QuickBooks'),
+						pick(m.qboJobs, j.qboId, 'QuickBooks job for ' + j.number, (v) => link('job', String(j.jobId), v)))],
+				], m.jobs.filter((j) => hit(j.number, j.customer, j.description, j.qboName)).map((j) => ({ ...j, id: j.jobId })), () => {}),
+			]
+		} else if (T.show === 'customers') {
+			body = [
+				h('p', { class: 'clo-hint' }, 'QuickBooks keeps the customer list. Job customers are linked by name (case, punctuation and Inc/LLC ignored). Pick by hand when the names differ.'),
+				table([
+					['Customer in CrewLedger', (x) => [h('strong', {}, x.name), h('div', { class: 'clo-hint' }, x.jobs === 1 ? '1 job' : x.jobs + ' jobs')]],
+					['In QuickBooks', (x) => [x.qboName ? x.qboName : h('span', { class: 'clo-warn' }, 'not linked'), how(x)]],
+					['', (x) => pick(m.qboCustomers, x.qboId, 'QuickBooks customer for ' + x.name, (v) => link('customer', x.name, v))],
+				], m.customers.filter((x) => hit(x.name, x.qboName)).map((x) => ({ ...x, id: x.key })), () => {}),
+			]
+		} else {
+			body = [
+				h('p', { class: 'clo-hint' }, 'Suppliers ticked for this company, linked to QuickBooks vendors by name. Bills are still entered and paid in QuickBooks as before.'),
+				table([
+					['Supplier', (x) => h('strong', {}, x.name)],
+					['In QuickBooks', (x) => [x.qboName ? x.qboName : h('span', { class: 'clo-warn' }, 'not linked'), how(x)]],
+					['', (x) => h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
+						x.qboId ? null : h('button', { disabled: state.saving, onclick: (e) => { e.stopPropagation(); qbPost('/office-qbo-push-vendor', { companyId: T.co, supplierId: x.supplierId }, 'Added ' + x.name).then(qbMatch) } }, 'Add to QuickBooks'),
+						pick(m.qboVendors, x.qboId, 'QuickBooks vendor for ' + x.name, (v) => link('vendor', String(x.supplierId), v)))],
+				], m.vendors.filter((x) => hit(x.name, x.qboName)).map((x) => ({ ...x, id: x.supplierId })), () => {}),
+			]
+		}
+		return h('div', { style: 'margin-top:16px' },
+			h('h3', {}, `${c.code}: names and jobs`),
+			h('div', { class: 'clo-toolbar' }, views.map(([k, l]) => h('button', { class: T.show === k ? 'primary' : '', onclick: () => { T.show = k; render() } }, l)),
+				h('input', { type: 'search', placeholder: 'Find…', 'aria-label': 'Find', value: T.filter, style: 'margin-left:auto', oninput: (e) => { T.filter = e.target.value; render() } })),
+			body)
+	}
+
+	function viewQbo() {
+		const T = QB()
+		if (!T.data && !T.err) { qbLoad(); return [h('p', {}, 'Loading…')] }
+		if (!T.data) return [h('div', { class: 'clo-err', role: 'alert' }, T.err)]
+		return [
+			h('p', { class: 'clo-hint' }, 'CrewLedger reads QuickBooks every hour: customers, vendors, invoices, payments, bills and expenses. It only adds customers, jobs and vendors; it never changes or deletes anything in QuickBooks. Card charges still waiting in the bank feed’s “For review” list show up once they are accepted.'),
+			T.err ? h('div', { class: 'clo-err', role: 'alert' }, T.err) : null,
+			T.msg ? h('div', { class: 'clo-note', role: 'status' }, T.msg) : null,
+			qbKeys(),
+			T.data.companies.map(qbCompany),
+			qbMatching(),
+		]
+	}
+
+	// QuickBooks on the job panel: invoiced, paid, open balance and job costs, or a button to add the job.
+	function jobQboSection() {
+		const d = state.draft
+		const Q = state.jobQbo && state.jobQbo.id === d.id ? state.jobQbo : (state.jobQbo = { id: d.id, data: null, err: '' })
+		if (!Q.data && !Q.err && !Q.loading) {
+			Q.loading = true
+			api('GET', '/office-qbo-job?jobId=' + d.id).then((r) => { Q.loading = false; Q.data = r.ok ? r.data : null; Q.err = r.ok ? '' : errText(r); render() })
+		}
+		if (!Q.data) return Q.err ? h('div', { class: 'clo-err' }, Q.err) : null
+		const x = Q.data
+		if (!x.connected) return null
+		const f = x.figures
+		return h('div', { class: 'clo-chat' }, h('h4', {}, 'QuickBooks'),
+			x.linked ? [
+				h('p', { class: 'clo-hint' }, 'Linked to ', h('strong', {}, x.qboName || '?'), ' · read ' + ago(x.lastSync)),
+				h('div', { class: 'clo-minirow' },
+					h('label', { class: 'clo-mini' }, 'Invoiced', h('strong', {}, money(f.invoiced))),
+					h('label', { class: 'clo-mini' }, 'Paid', h('strong', {}, money(f.paid))),
+					h('label', { class: 'clo-mini' }, 'Open balance', h('strong', {}, money(f.balance))),
+					h('label', { class: 'clo-mini' }, 'Job costs in QuickBooks', h('strong', {}, money(f.costs)))),
+				f.invoices.length ? table([['Invoice', (i) => i.doc || '—'], ['Date', (i) => fmtDay(i.date)], ['Amount', (i) => money(i.amount)], ['Open', (i) => (i.balance ? money(i.balance) : 'paid')]],
+					f.invoices.map((i, n) => ({ ...i, id: 'i' + n })), () => {}) : h('p', { class: 'clo-hint' }, 'No invoices on this job in QuickBooks yet.'),
+			] : [
+				h('p', { class: 'clo-hint' }, 'Not in QuickBooks yet. Sending adds “' + x.sendAs + '” under its customer (and the customer, if QuickBooks doesn’t have it).'),
+				h('button', { disabled: state.saving, onclick: async () => {
+					state.saving = true; render()
+					const r = await api('POST', '/office-qbo-push-job', { jobId: d.id })
+					state.saving = false
+					Q.data = null; Q.err = r.ok ? '' : errText(r)
+					if (r.ok) { state.flash = 'Added to QuickBooks'; setTimeout(() => { state.flash = ''; render() }, 4000) }
+					render()
+				} }, 'Send to QuickBooks'),
+			])
+	}
+
+	function rpMonth() {
+		const d = RP().data
+		if (!d.rows.length) return []
+		const cols = [['Month', (r) => h('strong', {}, r.month)], ['Income', (r) => money(r.income)], ['Cost of goods sold', (r) => money(r.cogs)], ['Gross profit', (r) => money(r.gross)], ['Overhead', (r) => money(r.overhead)],
+			['Net', (r) => h('strong', { class: r.net < 0 ? 'clo-warn' : '' }, money(r.net))], ['Job hours', (r) => hTxt(r.jobHours)], ['Paid hours', (r) => hTxt(r.paid)], ['Utilization', (r) => pctTxt(r.utilization)],
+			['Gross / job hour', (r) => usd(r.grossPerHour)], ['Break-even / job hour', (r) => usd(r.breakEven)]]
+		return [table(cols, d.rows.concat(d.totals ? [d.totals] : []).map((r, i) => ({ ...r, id: 'm' + i })), () => {})]
+	}
+
+	function rpCommission() {
+		const T = RP()
+		const d = T.data
+		const cid = Number(T.company)
+		const cur = (T.meta.commissionPct || {})[cid]
+		T.pct = T.pctFor === cid ? T.pct : (T.pctFor = cid, cur === null || cur === undefined ? '' : String(cur))
+		return [
+			h('div', { class: 'clo-minirow' },
+				h('label', { class: 'clo-mini' }, 'Sales rep commission (%)', h('input', { value: T.pct, inputmode: 'decimal', placeholder: 'e.g. 5', oninput: (e) => { T.pct = e.target.value } })),
+				h('button', { style: 'align-self:flex-end', disabled: state.saving, onclick: async () => {
+					const r = await api('POST', '/office-report-commission', { companyId: cid, pct: T.pct })
+					if (!r.ok) { T.err = errText(r); render(); return }
+					T.meta.commissionPct = { ...(T.meta.commissionPct || {}), [cid]: T.pct === '' ? null : Number(T.pct.replace('%', '')) }
+					rpLoad()
+				} }, 'Save')),
+			h('p', {}, h('strong', {}, d.rep), d.totals ? ` · ${d.totals.jobs} jobs · paid in range ${money(d.totals.paid)}` + (d.totals.commission !== null ? ` · commission ${money(d.totals.commission)}` : '') : ''),
+			table([
+				['Job', (r) => [h('strong', {}, r.number), h('div', { class: 'clo-hint' }, [r.customer, r.description].filter(Boolean).join(' · '))]],
+				['Status', (r) => r.status], ['Sold', (r) => money(r.sold)], ['Invoiced', (r) => money(r.invoiced)], ['Paid in range', (r) => h('strong', {}, money(r.paid))], ['Open balance', (r) => money(r.balance)],
+				...(d.pct !== null ? [['Commission', (r) => money(r.commission)]] : []),
+			], d.rows.map((r) => ({ ...r, id: r.jobId })), () => {}),
+		]
+	}
+
 	function render() {
 		const root = document.getElementById('crewledger-office')
 		if (!root) return
@@ -2971,7 +3228,7 @@
 				noCompanies && isOffice() && !['load', 'companies'].includes(state.tab)
 					? h('div', { class: 'clo-note' }, 'Start by adding your companies, or load a setup file.') : null,
 				h('div', { class: 'clo-main' + (state.editing ? (state.editing === 'labor' ? ' with-panel wide' : ' with-panel') : '') },
-					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, purchasing: viewPurchasing, people: viewPeople, pto: viewPto, rates: viewRates, labor: viewLabor, reports: viewReports, companies: viewCompanies, load: viewLoad })[state.tab]()),
+					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, purchasing: viewPurchasing, people: viewPeople, pto: viewPto, rates: viewRates, labor: viewLabor, reports: viewReports, qbo: viewQbo, companies: viewCompanies, load: viewLoad })[state.tab]()),
 					panel()),
 			]
 		}
@@ -2982,14 +3239,14 @@
 			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['reports', 'Reports'], ['people', 'People'], ['pto', 'PTO']]
 				.concat(state.data && (state.data.seesRates || state.data.ratesNobodyYet) ? [['rates', 'Pay rates']] : [])
 				.concat(state.data && state.data.seesRates ? [['labor', 'Labor cost']] : [])
-				.concat([['companies', 'Companies'], ['load', 'Back up and load']])
+				.concat([['qbo', 'QuickBooks'], ['companies', 'Companies'], ['load', 'Back up and load']])
 			: [['quotes', 'Quotes']]
 		hideTip()
 		root.replaceChildren(...[
 			h('header', { class: 'clo-head' },
 				h('h2', {}, 'CrewLedger office'),
 				h('nav', { class: 'clo-tabs', 'aria-label': 'Office sections' }, tabs.map(([k, l]) =>
-					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; if (k === 'pto') P().data = null; if (k === 'rates') R().data = null; if (k === 'labor') { LC().data = null; LC().co = null } if (k === 'reports') { RP().meta = null; RP().data = null; RP().msg = null; RP().err = '' } if (k === 'purchasing') { PU().msg = ''; PU().err = ''; PU().pos = null; PU().suppliers = null } render(); if (k === 'approve') apprInit() } }, l))),
+					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; if (k === 'pto') P().data = null; if (k === 'rates') R().data = null; if (k === 'labor') { LC().data = null; LC().co = null } if (k === 'qbo') { QB().data = null; QB().match = null; QB().msg = ''; QB().err = '' } if (k === 'reports') { RP().meta = null; RP().data = null; RP().msg = null; RP().err = '' } if (k === 'purchasing') { PU().msg = ''; PU().err = ''; PU().pos = null; PU().suppliers = null } render(); if (k === 'approve') apprInit() } }, l))),
 				state.flash ? h('span', { class: 'clo-flash', role: 'status' }, state.flash) : null,
 				h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/') }, 'My time')),
 			body,
