@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.0 – 2026-12-13
+- **Tips on the office screens:** a small **?** beside labels, column headings and section headings that need explaining (Labor cost, Pay rates, PTO, Reports, Jobs, Quotes, Purchasing, Companies, People, Back up and load). Hover, tap or tab to it to read what's being asked for and where the number comes from, e.g. a person's own health premium is the carrier's total monthly premium for them, before the split.
+- **More reports** on the Reports tab, each saved as .ods:
+  - **Quote win rate:** quotes dated in a range, won ÷ (won + lost) by count and by dollars, by company, estimator, type of work, customer and month.
+  - **Quote pipeline:** open quotes by age (0–30, 31–60, 61–90, over 90 days) with their value, follow-ups due and past-due quotes.
+  - **Overtime:** hours over 40 by person and week, the job each week's premium is charged to, and totals by job. The premium in dollars only for people who see pay rates.
+  - **Hours by state and locality:** each person's hours by state and county or city (job site, or the shop's town), for the company that pays them, for withholding. Wages only for people who see pay rates.
+  - **Cross-company:** hours one company's people worked on the other company's jobs, receipts one paid on the other's jobs, and equipment on crew sheets, with a monthly intercompany bill each way at cost (labor at job cost per hour for people who see pay rates).
+  - **PTO:** the PTO tab's table for a year, by company.
+  - Reports with wages or labor cost go to the payroll reports folder; the rest to the reports folder.
+- **A quote's date and value:** quotes have a quote date and a quoted value ($). Empty value = the total read from the quote's estimate (read again whenever the estimate changes, and when the quote is marked lost); a won quote counts at its job's sold value. Existing quotes get their date from an old-style quote number (991204-01-…) or their Deck card. Setup files can carry `quoteDate` and `quoteValue`.
+- Fixed: a new quote's job code and site county, typed on the Add quote form, weren't saved.
+- Company month and the sales rep's commission wait for QuickBooks Online; prevailing-wage forms come with certified payroll.
+
 ## 0.5.1 – 2026-12-12
 - **The customer's order on each job** (Jobs tab › a job): customer PO number, part number, revision, quantity, unit price, due date and a due-date note (e.g. "Multiple releases"), ship date, partial shipment, and **where it sits** (supplier, outside processor or "outsourced"). The PO number, unit price and the typed sold-value note stay in the office; the phone never gets them.
 - **Setup files take these fields too, plus the sold value and hour budget.** A reload fills only empty fields, as before. The sold value is an exception: the order total from the file replaces a value read from the estimate at Won (the estimate's figure stays in its saved totals), but a sold value typed in CrewLedger is kept unless Overwrite is ticked. Loading a sold value is logged.

@@ -7,6 +7,7 @@ namespace OCA\CrewLedger\Controller;
 use OCA\CrewLedger\AppInfo\Application;
 use OCA\CrewLedger\Service\PayRateService;
 use OCA\CrewLedger\Service\ReportService;
+use OCA\CrewLedger\Service\MoreReports;
 use OCA\CrewLedger\Service\ReportSheets;
 use OCA\CrewLedger\Service\SetupService;
 use OCP\AppFramework\Http;
@@ -29,6 +30,13 @@ class ReportApiController extends OCSController {
 		'utilization' => [false, 'reports', 'Overhead and utilization'],
 		'comp' => [true, 'payroll', 'Workers comp by class'],
 		'purchasing' => [false, 'reports', 'Open POs and spend by supplier'],
+		// 0.6.0. Folder null = payroll reports when the report holds pay or labor cost, else reports.
+		'winrate' => [false, 'reports', 'Quote win rate'],
+		'pipeline' => [false, 'reports', 'Quote pipeline'],
+		'overtime' => [false, null, 'Overtime'],
+		'locality' => [false, null, 'Hours by state and locality'],
+		'cross' => [false, null, 'Cross-company'],
+		'pto' => [false, 'reports', 'PTO'],
 	];
 
 	public function __construct(
@@ -37,6 +45,7 @@ class ReportApiController extends OCSController {
 		private PayRateService $rates,
 		private ReportService $reports,
 		private ReportSheets $sheets,
+		private MoreReports $more,
 		private ITimeFactory $time,
 		private ?string $userId,
 	) {
@@ -122,7 +131,16 @@ class ReportApiController extends OCSController {
 			'utilization' => $this->reports->utilization($cid, $from, $to),
 			'comp' => $this->reports->workersComp($cid, $from, $to),
 			'purchasing' => $this->reports->purchasing($cid, $from, $to),
+			'winrate' => $this->more->quoteWinRate($cid, $from, $to, (string)$this->userId),
+			'pipeline' => $this->more->quotePipeline($cid, (string)$this->userId),
+			'overtime' => $this->more->overtime($cid, $from, $to, $seer),
+			'locality' => $this->more->locality($cid, $from, $to, $seer),
+			'cross' => $this->more->crossCompany($from, $to, $seer),
+			'pto' => $this->more->pto($cid, (int)substr($to, 0, 4)),
 		};
+		if ($report === 'cross') {
+			$cid = null; // always both ways
+		}
 		return $data + ['report' => $report, 'companyId' => $cid, 'from' => $from, 'to' => $to, 'which' => $which, 'withLabor' => $data['withLabor'] ?? $seer];
 	}
 
@@ -142,7 +160,16 @@ class ReportApiController extends OCSController {
 			// Labor $ per job can show roughly what one worker costs: payroll reports folder.
 			$folder = $r['withLabor'] ? 'payroll' : 'reports';
 		}
-		$range = $report === 'profit' && $r['which'] === 'open' ? 'to ' . $r['to'] : $r['from'] . ' to ' . $r['to'];
+		if ($folder === null) {
+			// Pay or labor cost on it (only for people who see pay rates) → payroll reports folder.
+			$folder = !empty($r['withCost']) || !empty($r['withWages']) ? 'payroll' : 'reports';
+		}
+		$range = match (true) {
+			$report === 'profit' && $r['which'] === 'open' => 'to ' . $r['to'],
+			$report === 'pipeline' => 'on ' . $r['today'],
+			$report === 'pto' => (string)$r['year'],
+			default => $r['from'] . ' to ' . $r['to'],
+		};
 		$heading = ($r['companyId'] === null ? $this->reports->combinedName() . ' (combined)' : $this->reports->companyMap()[$r['companyId']]->getName()) . ' · ' . $title;
 		$ods = match ($report) {
 			'profit' => $this->sheets->profitSheet($r, $heading, $range),
@@ -150,6 +177,12 @@ class ReportApiController extends OCSController {
 			'utilization' => $this->sheets->utilizationSheet($r, $heading, $range),
 			'comp' => $this->sheets->compSheet($r, $heading, $range),
 			'purchasing' => $this->sheets->purchasingSheet($r, $heading, $range),
+			'winrate' => $this->sheets->winRateSheet($r, $heading, $range),
+			'pipeline' => $this->sheets->pipelineSheet($r, $heading, $range),
+			'overtime' => $this->sheets->overtimeSheet($r, $heading, $range),
+			'locality' => $this->sheets->localitySheet($r, $heading, $range),
+			'cross' => $this->sheets->crossSheet($r, $heading, $range),
+			'pto' => $this->sheets->ptoSheet($r, $heading, $range),
 		};
 		try {
 			$saved = $this->sheets->save((string)$this->userId, $folder, "$co $title $range", $ods->toString());

@@ -84,6 +84,14 @@ use OCP\AppFramework\Db\Entity;
  * @method void setClosedAt(?string $closedAt)
  * @method ?string getBudgetNote()
  * @method void setBudgetNote(?string $budgetNote)
+ * @method ?string getQuoteDate()
+ * @method void setQuoteDate(?string $quoteDate)
+ * @method ?string getQuoteValue()
+ * @method void setQuoteValue(?string $quoteValue)
+ * @method ?float getQuoteEstValue()
+ * @method void setQuoteEstValue(?float $quoteEstValue)
+ * @method ?int getQuoteEstMtime()
+ * @method void setQuoteEstMtime(?int $quoteEstMtime)
  * @method ?string getPwOtRule()
  * @method void setPwOtRule(?string $pwOtRule)
  */
@@ -141,6 +149,10 @@ class Job extends Entity implements JsonSerializable {
 	protected $dueNote = null;
 	protected $closedAt = null;
 	protected $budgetNote = null;
+	protected $quoteDate = null;
+	protected $quoteValue = null;
+	protected $quoteEstValue = null;
+	protected $quoteEstMtime = null;
 	public function __construct() {
 		$this->addType('pwOtRule', 'string');
 		$this->addType('customerPo', 'string');
@@ -154,6 +166,10 @@ class Job extends Entity implements JsonSerializable {
 		$this->addType('dueNote', 'string');
 		$this->addType('closedAt', 'string');
 		$this->addType('budgetNote', 'string');
+		$this->addType('quoteDate', 'string');
+		$this->addType('quoteValue', 'string');
+		$this->addType('quoteEstValue', 'float');
+		$this->addType('quoteEstMtime', 'integer');
 		$this->addType('pwPrime', 'string');
 		$this->addType('pwContract', 'string');
 		$this->addType('pwDeterminationDate', 'string');
@@ -250,6 +266,9 @@ class Job extends Entity implements JsonSerializable {
 			'whereNote' => $this->whereNote,
 			'dueNote' => $this->dueNote,
 			'closedAt' => $this->closedAt,
+			'quoteDate' => $this->quoteDate,
+			'quoteValue' => $this->quoteValue,
+			'quoteEstValue' => $this->quoteEstValue,
 			'budgetNote' => $this->budgetNote,
 		];
 	}

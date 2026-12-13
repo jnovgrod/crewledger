@@ -219,7 +219,7 @@ class QuoteService {
 	 * @return array{row: ?array<string, mixed>, errors: list<string>, notes: list<string>}
 	 */
 	public function create(array $data, string $uid): array {
-		$allowed = ['companyId', 'customer', 'description', 'dueDate', 'estimatorId', 'workType', 'sitePlace', 'siteState', 'salesRef', 'salesRep', 'notes', 'prevailing'];
+		$allowed = ['companyId', 'customer', 'description', 'dueDate', 'estimatorId', 'workType', 'sitePlace', 'siteState', 'salesRef', 'salesRep', 'notes', 'prevailing', 'quoteDate', 'quoteValue', 'jobCode', 'siteCounty'];
 		$data = array_intersect_key($data, array_flip($allowed));
 		$data += ['kind' => 'quote', 'status' => 'open'];
 		$company = isset($data['companyId']) && $data['companyId'] !== '' ? $this->companies->getById((int)$data['companyId']) : null;

@@ -180,12 +180,12 @@ class ReportService {
 	}
 
 	/** @return array<int, Job> */
-	private function jobMap(): array {
+	public function jobMap(): array {
 		return $this->memo['jobs'] ??= array_column(array_map(fn (Job $j) => [(int)$j->getId(), $j], $this->jobs->findWhere([], 'number')), 1, 0);
 	}
 
 	/** @return array<int, Person> */
-	private function personMap(): array {
+	public function personMap(): array {
 		return $this->memo['people'] ??= array_column(array_map(fn (Person $p) => [(int)$p->getId(), $p], $this->people->findWhere([], 'display_name')), 1, 0);
 	}
 
@@ -193,14 +193,14 @@ class ReportService {
 	 * Time entries as plain rows, by date range and/or job ids.
 	 *
 	 * @param list<int>|null $jobIds
-	 * @return list<array{id: int, person: int, date: string, job: int, hours: float, location: string, state: ?string, status: string, crewDay: ?int}>
+	 * @return list<array{id: int, person: int, date: string, job: int, hours: float, location: string, state: ?string, place: ?string, status: string, crewDay: ?int}>
 	 */
-	private function entries(?string $from, ?string $to, ?array $jobIds = null): array {
+	public function entries(?string $from, ?string $to, ?array $jobIds = null): array {
 		if ($jobIds === []) {
 			return [];
 		}
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('id', 'person_id', 'work_date', 'job_id', 'hours', 'location', 'loc_state', 'status', 'crew_day_id')->from('cl_entries');
+		$qb->select('id', 'person_id', 'work_date', 'job_id', 'hours', 'location', 'loc_state', 'loc_place', 'status', 'crew_day_id')->from('cl_entries');
 		if ($from !== null) {
 			$qb->andWhere($qb->expr()->gte('work_date', $qb->createNamedParameter($from)));
 		}
@@ -215,7 +215,7 @@ class ReportService {
 		$out = [];
 		while ($row = $r->fetch()) {
 			$out[] = ['id' => (int)$row['id'], 'person' => (int)$row['person_id'], 'date' => (string)$row['work_date'], 'job' => (int)$row['job_id'],
-				'hours' => (float)$row['hours'], 'location' => (string)$row['location'] === 'site' ? 'site' : 'shop', 'state' => $row['loc_state'] ?: null,
+				'hours' => (float)$row['hours'], 'location' => (string)$row['location'] === 'site' ? 'site' : 'shop', 'state' => $row['loc_state'] ?: null, 'place' => $row['loc_place'] ?: null,
 				'status' => (string)$row['status'], 'crewDay' => $row['crew_day_id'] === null ? null : (int)$row['crew_day_id']];
 		}
 		$r->closeCursor();
@@ -223,7 +223,7 @@ class ReportService {
 	}
 
 	/** @param list<int>|null $jobIds @return list<array<string, mixed>> receipts and supplier invoices */
-	private function receipts(?string $from, ?string $to, ?array $jobIds = null): array {
+	public function receipts(?string $from, ?string $to, ?array $jobIds = null): array {
 		if ($jobIds === []) {
 			return [];
 		}
@@ -306,7 +306,7 @@ class ReportService {
 	}
 
 	/** Is the job a time-off code (PTO, holiday, unpaid)? */
-	private function isTimeOff(?Job $j): bool {
+	public function isTimeOff(?Job $j): bool {
 		return $j !== null && ($j->getKind() === 'timeoff' || in_array(mb_strtoupper((string)$j->getNumber()), self::TIME_OFF, true));
 	}
 

@@ -274,4 +274,137 @@ class ReportSheets {
 		$w->addSheet('Spend by supplier', $s, ['6cm', '3cm']);
 		return $w;
 	}
+
+	// ---- 0.6.0 ---------------------------------------------------------------------------------
+
+	private const SOURCE = ['job' => 'job’s sold value', 'typed' => 'typed', 'estimate' => 'estimate', 'none' => ''];
+
+	/** @param list<array<string, mixed>> $groups */
+	private static function winRows(array $groups, string $by): array {
+		$rows = [array_map([self::class, 'b'], [$by, 'Quotes', 'Won', 'Lost', 'Open', 'Win rate', 'Won $', 'Lost $', 'Open $', 'Win rate by $', 'No value'])];
+		foreach ($groups as $g) {
+			$rows[] = [$g['label'], $g['quotes'], $g['won'], $g['lost'], $g['open'], self::pct($g['winRate']), $g['wonValue'], $g['lostValue'], $g['openValue'], self::pct($g['winRateValue']), $g['noValue'] ?: null];
+		}
+		return $rows;
+	}
+
+	public function winRateSheet(array $r, string $title, string $range): OdsWriter {
+		$w = new OdsWriter();
+		$rows = self::head($title, $range, $r['notes']);
+		$t = $r['total'];
+		$rows[] = [self::b('All quotes'), $t['quotes'] . ' quotes', 'won ' . $t['won'], 'lost ' . $t['lost'], 'open ' . $t['open'], 'win rate ' . (self::pct($t['winRate']) ?? '—'), 'by $ ' . (self::pct($t['winRateValue']) ?? '—')];
+		$rows[] = [];
+		foreach (['company' => 'Company', 'estimator' => 'Quoted by', 'workType' => 'Type of work', 'month' => 'Month'] as $k => $label) {
+			$rows = array_merge($rows, self::winRows($r['by'][$k], $label), [[]]);
+		}
+		$w->addSheet('Win rate', $rows, ['5cm']);
+		$w->addSheet('By customer', self::winRows($r['by']['customer'], 'Customer'), ['7cm']);
+		$q = [array_map([self::class, 'b'], ['Co.', 'Quote', 'Date', 'Customer', 'Description', 'Type of work', 'Quoted by', 'Status', 'Job', 'Value', 'Value from'])];
+		foreach ($r['rows'] as $x) {
+			$q[] = [$x['company'], $x['number'], $x['date'], $x['customer'], $x['description'], $x['workType'], $x['estimator'], $x['status'], $x['job'], $x['value'], self::SOURCE[$x['source']] ?? ''];
+		}
+		$w->addSheet('Quotes', $q, ['1.5cm', '3cm', '2.5cm', '6cm', '7cm']);
+		return $w;
+	}
+
+	public function pipelineSheet(array $r, string $title, string $range): OdsWriter {
+		$w = new OdsWriter();
+		$rows = self::head($title, $range, $r['notes']);
+		$rows[] = array_map([self::class, 'b'], ['Age', 'Quotes', 'Value', 'No value']);
+		foreach ($r['ages'] as $a) {
+			$rows[] = [$a['label'], $a['quotes'], $a['value'], $a['noValue'] ?: null];
+		}
+		$t = $r['total'];
+		$rows[] = [self::b($t['label']), $t['quotes'], $t['value'], $t['noValue'] ?: null];
+		$rows[] = ['Follow-up due', $t['followupDue']];
+		$rows[] = [];
+		$rows[] = array_map([self::class, 'b'], ['Co.', 'Quote', 'Date', 'Age (days)', 'Customer', 'Description', 'Quoted by', 'Due', 'Follow up', 'Value', 'Value from', 'Flags']);
+		foreach ($r['rows'] as $x) {
+			$flags = trim(($x['followupDue'] ? 'follow-up due ' : '') . ($x['pastDue'] ? 'past due' : ''));
+			$rows[] = [$x['company'], $x['number'], $x['date'], $x['age'], $x['customer'], $x['description'], $x['estimator'], $x['due'], $x['followup'], $x['value'], self::SOURCE[$x['source']] ?? '', $flags ?: null];
+		}
+		$w->addSheet('Pipeline', $rows, ['3cm', '3cm', '2.5cm', '2cm', '6cm', '7cm']);
+		return $w;
+	}
+
+	public function overtimeSheet(array $r, string $title, string $range): OdsWriter {
+		$w = new OdsWriter();
+		$cost = $r['withCost'];
+		$rows = self::head($title, $range, $r['notes']);
+		$rows[] = array_map([self::class, 'b'], array_merge(['Co.', 'Person', 'Week of', 'Hours worked', 'Overtime hours', 'Charged to', 'Jobs that week (hours)', 'Not approved yet'], $cost ? ['Premium'] : []));
+		foreach ($r['rows'] as $x) {
+			$to = $x['chargedTo'] ?? ('spread over the week' . ($x['set'] ? '' : ' (not picked yet)'));
+			$rows[] = array_merge([$x['company'], $x['person'], $x['week'], $x['total'], $x['otHours'], $to, implode('; ', array_map(fn ($j) => $j['number'] . ' ' . $j['hours'], $x['jobs'])), $x['pending'] ?: null], $cost ? [$x['premium']] : []);
+		}
+		$rows[] = array_merge([self::b('Total'), null, null, null, $r['totals']['otHours'], null, null, null], $cost ? [$r['totals']['premium']] : []);
+		$w->addSheet('By person and week', $rows, ['1.5cm', '5cm', '2.5cm']);
+		$j = [array_map([self::class, 'b'], array_merge(['Co.', 'Job', 'Overtime hours', 'People'], $cost ? ['Premium'] : []))];
+		foreach ($r['byJob'] as $x) {
+			$j[] = array_merge([$x['company'], $x['job'], $x['otHours'], $x['people']], $cost ? [$x['premium']] : []);
+		}
+		$w->addSheet('By job', $j, ['1.5cm', '8cm']);
+		return $w;
+	}
+
+	public function localitySheet(array $r, string $title, string $range): OdsWriter {
+		$w = new OdsWriter();
+		$wages = $r['withWages'];
+		$rows = self::head($title, $range, $r['notes']);
+		$rows[] = array_map([self::class, 'b'], array_merge(['Paid by', 'Person', 'State', 'County or city', 'Hours'], $wages ? ['Wages'] : []));
+		foreach ($r['rows'] as $x) {
+			$rows[] = array_merge([$x['company'], $x['person'], $x['state'], $x['locality'], $x['hours']], $wages ? [$x['noRate'] ? 'no pay rate' : $x['wages']] : []);
+		}
+		$w->addSheet('By person', $rows, ['2cm', '5cm', '1.5cm', '6cm']);
+		$p = [array_map([self::class, 'b'], array_merge(['State', 'County or city', 'People', 'Hours'], $wages ? ['Wages'] : []))];
+		foreach ($r['places'] as $x) {
+			$p[] = array_merge([$x['state'], $x['locality'], $x['people'], $x['hours']], $wages ? [$x['wages']] : []);
+		}
+		$w->addSheet('By place', $p, ['1.5cm', '6cm']);
+		if ($r['timeOff'] !== []) {
+			$o = [array_map([self::class, 'b'], array_merge(['Paid by', 'Person', 'PTO, holiday and unpaid hours'], $wages ? ['Pay'] : []))];
+			foreach ($r['timeOff'] as $x) {
+				$o[] = array_merge([$x['company'], $x['person'], $x['hours']], $wages ? [$x['wages']] : []);
+			}
+			$w->addSheet('Time off', $o, ['2cm', '5cm']);
+		}
+		return $w;
+	}
+
+	public function crossSheet(array $r, string $title, string $range): OdsWriter {
+		$w = new OdsWriter();
+		$cost = $r['withCost'];
+		$rows = self::head($title, $range, $r['notes']);
+		$rows[] = array_map([self::class, 'b'], array_merge(['Month', 'Paid by', 'For (owes it)', 'Hours'], $cost ? ['Labor', 'Overtime premium'] : [], ['Materials'], $cost ? ['Total'] : []));
+		foreach ($r['bill'] as $b) {
+			$rows[] = array_merge([$b['month'], $b['paidBy'], $b['for'], $b['hours']], $cost ? [$b['labor'], $b['ot'] ?: null] : [], [$b['materials'] ?: null], $cost ? [$b['total']] : []);
+		}
+		$w->addSheet('Intercompany bill', $rows, ['2.5cm', '2cm', '2.5cm']);
+		$l = [array_map([self::class, 'b'], array_merge(['Month', 'Paid by', 'For', 'Person', 'Job', 'Hours', 'Not approved yet'], $cost ? ['Labor at cost', 'Overtime premium'] : []))];
+		foreach ($r['labor'] as $x) {
+			$l[] = array_merge([$x['month'], $x['paidBy'], $x['for'], $x['person'], $x['job'], $x['hours'], $x['pending'] ?: null], $cost ? [$x['noRate'] ? 'no pay rate' : $x['cost'], $x['ot'] ?: null] : []);
+		}
+		$w->addSheet('Hours', $l, ['2.5cm', '2cm', '2cm', '5cm', '8cm']);
+		$m = [array_map([self::class, 'b'], ['Month', 'Paid by', 'For', 'Job', 'Vendor', 'Date', 'Invoice', 'Amount'])];
+		foreach ($r['materials'] as $x) {
+			$m[] = [$x['month'], $x['paidBy'], $x['for'], $x['job'], $x['vendor'], $x['date'], $x['invoice'], $x['amount']];
+		}
+		$w->addSheet('Materials', $m, ['2.5cm', '2cm', '2cm', '8cm', '5cm']);
+		$e = [array_map([self::class, 'b'], ['Date', 'Crew of', 'For', 'Foreman', 'Job', 'Equipment'])];
+		foreach ($r['equipment'] as $x) {
+			$e[] = [$x['date'], $x['crewOf'], $x['for'], $x['foreman'], $x['job'], $x['equipment']];
+		}
+		$w->addSheet('Equipment', $e, ['2.5cm', '2cm', '2cm', '5cm', '8cm', '8cm']);
+		return $w;
+	}
+
+	public function ptoSheet(array $r, string $title, string $range): OdsWriter {
+		$w = new OdsWriter();
+		$rows = self::head($title, $range, $r['notes']);
+		$rows[] = array_map([self::class, 'b'], ['Co.', 'Name', 'Hours for the year', 'Carried over', 'Adjusted', 'Given', 'Used', 'Used, approved', 'Left', 'Unpaid off', 'Time off asked for']);
+		foreach ($r['rows'] as $x) {
+			$rows[] = [$x['company'], $x['displayName'], $x['allowance'], $x['carryover'] ?: null, $x['adjust'] ?: null, $x['given'], $x['used'], $x['usedApproved'], $x['left'], $x['unpaid'] ?: null, implode('; ', $x['ahead']) ?: null];
+		}
+		$w->addSheet('PTO ' . $r['year'], $rows, ['1.5cm', '5cm']);
+		return $w;
+	}
 }

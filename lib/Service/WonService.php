@@ -456,6 +456,38 @@ class WonService {
 		return null;
 	}
 
+	/**
+	 * Read a quote's quoted value (est_sell_total) from its estimate, when the estimate has changed
+	 * since it was last read (0.6.0, quote win rate and pipeline). A value typed on the quote wins
+	 * over it in reports; this only keeps the estimate's figure up to date. Quiet: a quote without
+	 * an estimate, or one the person can't open, keeps what it had.
+	 *
+	 * @return bool whether the quote was changed
+	 */
+	public function refreshQuoteValue(Job $quote, string $uid): bool {
+		if ($quote->getKind() !== 'quote' || $uid === '' || ($quote->getFolderPath() ?? '') === '') {
+			return false;
+		}
+		try {
+			$file = $this->findEstimate($quote, $quote, $uid);
+			if ($file === null) {
+				return false;
+			}
+			$mtime = (int)$file->getMTime();
+			if ($quote->getQuoteEstMtime() !== null && (int)$quote->getQuoteEstMtime() === $mtime) {
+				return false;
+			}
+			$tmp = $this->temp->getTemporaryFile('.ods');
+			$v = OdsTemplate::read($file->getContent(), ['est_sell_total'], (string)$tmp);
+		} catch (\Throwable) {
+			return false;
+		}
+		$quote->setQuoteEstMtime($mtime);
+		$quote->setQuoteEstValue($v['est_sell_total'] !== null && $v['est_sell_total'] > 0 ? round($v['est_sell_total'], 2) : null);
+		$this->jobs->update($quote);
+		return true;
+	}
+
 	/** Mark a quote lost (from the Quotes tab or the Deck lost stack). */
 	public function markLost(Job $quote, string $uid, string $via): ?string {
 		if ($quote->getKind() !== 'quote') {
@@ -465,6 +497,8 @@ class WonService {
 			return 'This quote is already won (job ' . ($this->jobs->getById((int)$quote->getWonJobId())?->getNumber() ?? '?') . ').';
 		}
 		if ($quote->getStatus() !== 'lost') {
+			// Keep the quoted value as it stood when it was lost (0.6.0, win rate by dollars).
+			$this->refreshQuoteValue($quote, $uid);
 			$quote->setStatus('lost');
 			// Its Deck card is archived this many days from now (company setting), once.
 			$quote->setLostAt($this->time->getTime());

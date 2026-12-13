@@ -50,6 +50,7 @@ class SetupService {
 			'folderPath' => 's', 'crewFolders' => 's', 'jobCode' => 's', 'siteCounty' => 's',
 			'pwDetermination' => 's', 'pwDeterminationDate' => 's', 'pwContract' => 's', 'pwPrime' => 's', 'pwOtRule' => 's',
 			'customerPo' => 's', 'partNumber' => 's', 'partRev' => 's', 'qty' => 's', 'unitPrice' => 's', 'shipDate' => 's', 'partialShipment' => 's', 'whereNote' => 's', 'dueNote' => 's',
+			'quoteDate' => 's', 'quoteValue' => 's',
 		],
 	];
 
@@ -61,7 +62,7 @@ class SetupService {
 			'poAddress' => 1000, 'poLogo' => 512, 'poTerms' => 20000, 'poTaxExempt' => 1000, 'purchasingFolder' => 255, 'holidayHours' => 8, 'paidHours' => 8],
 		'person' => ['multiCompanyFrom' => 10, 'uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8, 'pwClass' => 64, 'expectedHours' => 8, 'compShop' => 16, 'compField' => 16, 'siteShare' => 6],
 		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000, 'jobCode' => 8, 'siteCounty' => 64, 'pwDetermination' => 64, 'pwDeterminationDate' => 10, 'pwContract' => 64, 'pwPrime' => 128, 'pwOtRule' => 16,
-			'customerPo' => 64, 'partNumber' => 255, 'partRev' => 16, 'qty' => 16, 'unitPrice' => 16, 'shipDate' => 10, 'partialShipment' => 500, 'whereNote' => 255, 'dueNote' => 64],
+			'customerPo' => 64, 'partNumber' => 255, 'partRev' => 16, 'qty' => 16, 'unitPrice' => 16, 'shipDate' => 10, 'partialShipment' => 500, 'whereNote' => 255, 'dueNote' => 64, 'quoteDate' => 10, 'quoteValue' => 16],
 	];
 
 	private const ENUMS = [
@@ -524,8 +525,11 @@ class SetupService {
 			if (($e->getShipDate() ?? '') !== '' && !EntryRules::isDate((string)$e->getShipDate())) {
 				$errors[] = 'Ship date must be a date.';
 			}
-			// Quantity and unit price (0.5.1): plain numbers; "$1,250.00" is read as 1250.00.
-			foreach (['qty' => 'Quantity', 'unitPrice' => 'Unit price'] as $f => $label) {
+			if (($e->getQuoteDate() ?? '') !== '' && !EntryRules::isDate((string)$e->getQuoteDate())) {
+				$errors[] = 'Quote date must be a date.';
+			}
+			// Quantity, unit price (0.5.1) and quoted value (0.6.0): plain numbers; "$1,250.00" is read as 1250.00.
+			foreach (['qty' => 'Quantity', 'unitPrice' => 'Unit price', 'quoteValue' => 'Quoted value'] as $f => $label) {
 				$get = 'get' . ucfirst($f);
 				$v = $e->$get();
 				if ($v === null || $v === '') {
@@ -901,7 +905,7 @@ class SetupService {
 				continue;
 			}
 			$fields = [];
-			foreach (['customer', 'description', 'sitePlace', 'siteState', 'notes', 'dueDate', 'salesRef', 'salesRep', 'prevailing', 'followupDate', 'followupNotes', 'estimatorId', 'jobCode', 'siteCounty'] as $f) {
+			foreach (['customer', 'description', 'sitePlace', 'siteState', 'notes', 'dueDate', 'salesRef', 'salesRep', 'prevailing', 'followupDate', 'followupNotes', 'estimatorId', 'jobCode', 'siteCounty', 'quoteDate', 'quoteValue'] as $f) {
 				if (array_key_exists($f, $q)) {
 					$fields[$f] = $q[$f];
 				}

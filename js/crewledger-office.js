@@ -7,7 +7,78 @@
 (function () {
 	'use strict'
 
-	const { h, api, prepareFile, uploadFile } = window.CrewLedger
+	const { h: h0, api, prepareFile, uploadFile } = window.CrewLedger
+
+	// Tips (0.6.0): labels, column and section headings that have a tip (TIPS, below) get a "?" right
+	// after their text. Hover, focus or tap it to read the tip; it opens in one floating box so a
+	// panel's edge never cuts it off.
+	const TIP_TAGS = { label: true, th: true, h3: true, h4: true, summary: true }
+	let tipBox = null
+	let tipOwner = null
+	const tipText = (raw) => {
+		const t = String(raw).replace(/\s+/g, ' ').trim()
+		const tab = state.tab || ''
+		return (TIPS[tab] && TIPS[tab][t]) || TIPS.all[t] || null
+	}
+	function hideTip() {
+		if (tipBox) tipBox.style.display = 'none'
+		if (tipOwner) tipOwner.setAttribute('aria-expanded', 'false')
+		tipOwner = null
+	}
+	function showTip(btn, text) {
+		if (!tipBox) {
+			tipBox = document.createElement('div')
+			tipBox.id = 'clo-tipbox'
+			tipBox.className = 'clo-tipbox'
+			tipBox.setAttribute('role', 'tooltip')
+			document.body.append(tipBox)
+			// Scrolling (also the scroll that focusing a "?" causes) moves the box with its "?".
+			window.addEventListener('scroll', () => { if (tipOwner && tipOwner.isConnected) placeTip(tipOwner); else hideTip() }, true)
+		}
+		if (tipOwner && tipOwner !== btn) tipOwner.setAttribute('aria-expanded', 'false')
+		tipOwner = btn
+		btn.setAttribute('aria-expanded', 'true')
+		tipBox.textContent = text
+		tipBox.style.display = 'block'
+		placeTip(btn)
+	}
+	function placeTip(btn) {
+		const w = Math.min(320, window.innerWidth - 16)
+		tipBox.style.width = w + 'px'
+		const r = btn.getBoundingClientRect()
+		tipBox.style.left = Math.min(Math.max(8, r.left - 8), window.innerWidth - w - 8) + 'px'
+		const bh = tipBox.offsetHeight
+		tipBox.style.top = (r.bottom + 6 + bh > window.innerHeight - 8 ? Math.max(8, r.top - bh - 6) : r.bottom + 6) + 'px'
+	}
+	function tipButton(text) {
+		return h0('button', {
+			type: 'button', class: 'clo-tip', 'aria-label': 'What is this?', 'aria-describedby': 'clo-tipbox', 'aria-expanded': 'false', title: '',
+			onmouseenter: (e) => showTip(e.currentTarget, text),
+			onmouseleave: (e) => { if (document.activeElement !== e.currentTarget) hideTip() },
+			onfocus: (e) => showTip(e.currentTarget, text),
+			onblur: hideTip,
+			onclick: (e) => { e.preventDefault(); e.stopPropagation(); e.currentTarget.focus(); showTip(e.currentTarget, text) },
+			onkeydown: (e) => { if (e.key === 'Escape') { hideTip(); e.stopPropagation() } },
+		}, '?')
+	}
+	const h = (tag, attrs, ...kids) => {
+		const el = h0(tag, attrs, ...kids)
+		if (TIP_TAGS[tag]) {
+			for (const node of el.childNodes) {
+				if (node.nodeType === 3 && node.textContent.trim() !== '') {
+					const tip = tipText(node.textContent)
+					if (tip) {
+						// Keep the text and its "?" together (labels stack their parts in a column).
+						const wrap = h0('span', { class: 'clo-tiplabel' })
+						el.replaceChild(wrap, node)
+						wrap.append(node, tipButton(tip))
+					}
+					break
+				}
+			}
+		}
+		return el
+	}
 
 	const KIND_LABEL = { job: 'Job', standing: 'Standing job', quote: 'Quote', overhead: 'Overhead', timeoff: 'Time off' }
 	const ENTRY_LABEL = { self: 'Enters own time', crew: 'Foreman sheet', none: 'Crew only, no login' }
@@ -145,6 +216,8 @@
 			['siteCounty', 'Site county or city', 'text', 'From the company’s locality list'],
 			['description', 'Description or part', 'text', 'Part number, scope or building'],
 			['dueDate', 'Due', 'date'],
+			['quoteDate', 'Quote date', 'date', 'Empty = the date in an old-style quote number, else the day the quote was added to CrewLedger.'],
+			['quoteValue', 'Quoted value ($)', 'text', 'Empty = the total in the quote’s estimate. Type it when the quote wasn’t made with the estimate template, or the estimate isn’t the price sent.'],
 			['estimatorId', 'Quoted by', 'select', estimatorOptions()],
 			['workType', 'Type of work', 'select', [['', '—']].concat(Object.entries(WORK_LABEL))],
 			['sitePlace', 'Job site town', 'text', 'Leave empty for shop work'],
@@ -212,6 +285,164 @@
 			['estimateTemplate', 'Estimate template (in your Files)', 'text', 'e.g. Estimating/Quoting Tools/Estimate_Template.ods. Copied into each new quote folder.'],
 			['quoteSubfolders', 'Subfolders in each quote folder', 'text', 'Optional, separated by commas, e.g. Drawings, Pictures'],
 		],
+	}
+
+	// --- tips (0.6.0): a "?" beside labels, column and section headings, explaining what's asked for.
+	// Matched by the label's text, on the current tab first, then on any tab. Text only: no names.
+	const TIPS = {
+		all: {
+			// jobs and quotes
+			'Job code': 'The company’s type-of-work code, e.g. PM or SS (Companies › Job codes). With the site’s state and county it makes the full reference used for reports and searching; it isn’t added to the job number.',
+			'Site county or city': 'The county (or independent city) where the job is. It decides the locality number in the full reference and the locality on the Hours by state and locality report. Use the name as it’s written in the company’s locality list.',
+			'Job site town': 'The town where the crew works on site. Leave it empty for shop-only work; the crew then picks the shop as where they worked.',
+			'Job site state': 'Two letters, e.g. VA. Hours worked on site count in this state for workers’ comp, withholding and prevailing wage.',
+			'Sales reference': 'The sales rep’s own job number for this job, if it’s one of his. Used on the sales rep sign-off sheet.',
+			'Prevailing wage job': 'Tick if the contract requires prevailing (Davis-Bacon or state) wages. You can then enter the wage determination and the rates for each classification on this job.',
+			'Wage determination number': 'The number printed on the wage determination in the contract (e.g. a state or federal determination number). Kept for certified payroll.',
+			'Determination date': 'The date (or modification date) of that wage determination.',
+			'Overtime on this job': 'The overtime rule in the contract: usually over 40 hours a week; some contracts also pay overtime over 8 hours in a day.',
+			'Customer PO number': 'The customer’s purchase order number for this job, from their PO. Office only; it isn’t shown on the phone.',
+			'Part number': 'The customer’s part number (or what’s being made if there’s none). Shown on the job and in searches.',
+			'Revision': 'The part’s revision letter or number from the drawing or PO, e.g. C.',
+			'Quantity': 'How many pieces the order is for. A plain number.',
+			'Unit price ($)': 'The price per piece on the customer’s PO. Office only. The job’s total (sold value) is entered under Sold value and budget.',
+			'Due date note': 'For a due date that isn’t one date, e.g. “Multiple releases” or “End of June”.',
+			'Ship date': 'When it shipped (or the last shipment).',
+			'Partial shipment': 'What has shipped so far when not all of it has, e.g. “270 of 800 on Mar 3”.',
+			'Where it sits': 'Where the work is right now when it isn’t in our shop: the supplier, galvanizer or outside processor. For work sent out, also make a PO to that supplier (Purchasing) so it’s tracked with dates and receiving.',
+			'Pin to top of job picker': 'Puts this job at the top of the crew’s job list on the phone. Use it for the few jobs most people are on.',
+			'Office folder (in your Files)': 'The job’s folder on the office side, as the path appears in your Files. CrewLedger only links it: nothing is moved or renamed.',
+			'Crew folders (in your Files)': 'Folders the crew uses for this job (drawings, programs), one per line. Linked only, and shared into the job chat.',
+			'Quote date': 'The day the quote was made or sent. Used for the quote win rate by month and the pipeline’s age. Empty = the date in an old-style quote number, else the day it was added to CrewLedger.',
+			'Quoted value ($)': 'The price we quoted, in dollars. Leave it empty and CrewLedger reads the total from the quote’s estimate (the est_sell_total cell). Type it for quotes made without the estimate template, or when the price sent differs from the estimate. Won quotes use the job’s sold value instead.',
+			'Quoted by': 'The estimator who priced the quote. Used for win rate by estimator.',
+			'Type of work': 'Fabrication, machining, both, or field work. Decides which crew folder and Deck board a won job uses, and groups the win rate.',
+			'Sales rep’s job number': 'His job number, e.g. 26-1234. The job becomes the sales rep prefix + that number (e.g. SP26-1234).',
+			// sold value and budget
+			'Sold value and budget': 'What the job sold for, the hours it was priced at, and the margin aimed for. Normally read from the estimate when the quote is won; type them for jobs without an estimate or after a change order. Every change is logged.',
+			'Note (e.g. change order)': 'Why the figures were typed or changed, e.g. “CO #2 added handrail”. Kept in the log with the change.',
+			// receipts
+			'How it was paid': 'Company card: nothing to pay back. Paid personally: the person is paid back (tracked until marked paid back). Invoice to pay: a supplier bill, tracked until paid. Company check or cash: already paid.',
+			'PO it’s for (optional)': 'If this is the supplier’s invoice (or a receipt) for a purchase order, pick the PO. The receipt then takes the PO’s job, and the PO shows what’s been invoiced against what was ordered.',
+		},
+		people: {
+			'Name shown': 'How the person appears on lists, sheets and reports. Use it to tell apart two people with the same name, e.g. “Sr.” and “Jr.”.',
+			'Paid by (main company)': 'The company that employs and pays this person. Their PTO and holidays stay with this company.',
+			'Nextcloud account': 'The login this person uses. Without one, they can still be put on a foreman’s crew sheet.',
+			'How time is entered': 'Enters own time: they log their hours on the phone. Foreman sheet: their foreman enters hours for the crew. Crew only, no login: only ever on a crew sheet.',
+			'Pay type': 'Hourly or salary. Salaried people get no overtime premium in reports.',
+			'Prevailing-wage classification': 'Their trade on prevailing-wage jobs, e.g. Ironworker. It must match a classification in the job’s rates for the pay check to find their required rate.',
+			'On payroll': 'Untick for people who aren’t paid through payroll (e.g. an owner or a helper paid another way). They’re left out of PTO lists and planned costs.',
+			'Both companies pay from': 'For someone paid by both companies: from this date each company pays for the hours on its own jobs. Before it, the main company pays for everything (and bills the other on the cross-company report).',
+		},
+		companies: {
+			'Short code': 'A few letters for the company, e.g. LT. Shown in lists and used in file names.',
+			'First day of any pay period': 'Any past day a pay period started on. The rest of the periods are counted from it, weekly or every 2 weeks.',
+			'Jobs folder, office side (in your Files)': 'Where job folders live, e.g. Data/Jobs. A won quote’s folder moves to this folder › the year it was won.',
+			'Crew folders': 'Where the crew-side job folder is made, shared into the job chat. One folder, or by type of work, e.g. “fab: Welding; mach: Shop Files”.',
+			'Job numbers': 'How new job numbers continue: 4 digits counting up (8866), or year and count (26-101).',
+			'Sales rep job prefix': 'Letters put in front of the sales rep’s own job number, e.g. SP. Leave empty if the company has no outside sales rep.',
+			'Deck boards': 'The Deck board new quote cards go on, or one board per type of work.',
+			'Deck stacks': 'The lists on the board for new quotes, won and lost, in that order. Missing ones are added.',
+			'State numbers (for the full job number)': 'The digit for each state in the full job reference, e.g. VA = 1; MD = 2.',
+			'Locality numbers': 'The digit for each county or city in the full job reference. A county not on the list counts as 0.',
+			'Address for POs and quote requests': 'Printed under the logo on POs and quote requests, and used when a PO ships to our shop: street, town, phone, email.',
+			'Tax-exempt note on POs': 'The exemption wording and certificate number printed on POs and quote requests, so suppliers don’t charge sales tax.',
+			'Company cards': 'The company’s cards, e.g. “1234 Amex; 5678 Visa shop”, offered when a receipt was paid by card. Only the last 4 digits; never the full number.',
+			'Time off chat': 'The Talk chat where time-off requests from the phone are posted, so everyone sees who’s off. Paste the chat’s link or type its exact name.',
+			'Quoting code': 'The overhead code that time spent quoting goes on. Hours logged on a quote are kept on this code with the quote named, and move to the job if it’s won.',
+			'Crew group': 'A Nextcloud group kept in step with this company’s people; everyone in it is added to each job chat.',
+			'Quote letters': 'The letters at the start of quote numbers, e.g. LT makes LT26-201.',
+			'Estimate template (in your Files)': 'The estimate spreadsheet copied into each new quote folder. CrewLedger reads its named totals (hours, sell total, markup) when the quote is won, and its sell total for quote reports.',
+		},
+		pto: {
+			'Hours for the year': 'PTO hours given for the calendar year (vacation and sick in one balance), usable from Jan 1.',
+			'Carried over': 'Hours left from last year that the person asked to keep.',
+			'Adjusted': 'Hours added or taken off during the year, with a note why.',
+			'Used': 'All PTO hours dated this year, approved or not.',
+			'Left': 'Given (hours for the year + carried over + adjusted) minus used. Going over is allowed.',
+			'Unpaid off': 'Time off without pay (the UNP code). It doesn’t come out of PTO.',
+			'Time off asked for': 'Requests made from the phone, from today on.',
+		},
+		rates: {
+			'Who sees pay rates': 'Only people ticked here see pay, benefits, labor cost and reports with wages. After the first person, only supervisors can be given it.',
+			'Fringe / h': 'Benefits per hour worked that count toward the fringe on prevailing-wage jobs: worked out from the Labor cost tab, or the typed value if there’s none.',
+			'Benefit value per hour ($), typed': 'A rough per-hour figure for benefits, used only until this person has benefits or a plan on the Labor cost tab. Then the worked-out figure is used.',
+			'Starts': 'The first day this rate (or line) applies. Earlier dates keep the earlier rate, so past reports stay right.',
+		},
+		labor: {
+			'Pay / h': 'The hourly rate, or salary ÷ 2080.',
+			'Comp class': 'The person’s workers’ comp class codes: one for shop work, one for field work.',
+			'Taxes / h': 'Employer payroll taxes per hour worked: Social Security, Medicare, federal and state unemployment (and Maryland FAMLI if a rate is entered).',
+			'Comp / h': 'Workers’ comp per hour worked: wages × the class rate per $100, split between the shop and field class.',
+			'Other / h': 'The person’s share of other company costs per hour worked.',
+			'Job cost / h': 'What an hour of this person’s work really costs: wages + benefits + payroll taxes + comp + other costs, per hour worked. Reports use it for labor on jobs.',
+			'Per hour': 'Per hour worked (paid hours minus PTO and holidays), not per hour paid.',
+			'Shop class': 'The comp class code for this person’s shop work, from the policy (Workers’ comp view).',
+			'Field class': 'The comp class code for this person’s work on job sites.',
+			'% of hours on site': 'Share of their hours worked on site, to split wages between the shop and field class. Leave empty to use their actual shop and site hours over the last 12 months.',
+			'Hours worked a year': 'Hours they actually work in a year, which benefits are spread over. Leave empty to use paid hours minus PTO and holidays.',
+			'Own premium': 'This person’s own monthly premium on the plan, when the carrier prices each person (e.g. by age). “tier’s” means the plan’s tier premium is used.',
+			'This person’s premium ($ / month)': 'The total monthly premium the carrier charges for this person (and their dependents on the tier), from the bill: before the company/employee split. The plan’s split is then applied to it. Leave empty to use the tier’s premium.',
+			'Tier': 'Who’s covered: employee only, + spouse, + child(ren), or family. Decides the premium (unless this person has their own) and, for a set employee amount, what they pay.',
+			'Plan': 'The insurance plan they’re on, or “waived” if they turned it down.',
+			'Other benefits': 'What the company pays for this person besides plan premiums, e.g. a 401(k) match or life insurance. Only what the company pays; never the employee’s share.',
+			'Class code': 'The workers’ comp class code from the policy, e.g. 5040.',
+			'Rate per $100': 'The comp rate for this class from the policy: dollars per $100 of wages.',
+			'Premium / month': 'The carrier’s monthly premium for this tier, before the split.',
+			'Premium split': 'How the premium is shared: the company pays a percentage, or the employee pays a set amount a month and the company the rest.',
+			'Company pays %': 'The company’s share of the premium, in percent. 50 = half.',
+			'Employee pays $ / month': 'What the employee pays each month for this tier; the company pays the rest of the premium.',
+			'Employer rate %': 'The company’s rate for this tax and year, from the state’s rate notice (state unemployment) or the law.',
+			'Wage base $': 'Wages per worker per year the tax applies to. Above it, no more tax that year.',
+			'Paid holiday hours a year': 'Holiday hours the company pays each year, e.g. 64 for 8 holidays.',
+			'Paid hours a year (empty = 2080)': 'Hours a full-time person is paid in a year. 2080 = 40 hours × 52 weeks.',
+			'Other company costs': 'Costs of having people that aren’t pay, benefits, taxes or comp, e.g. uniforms or training. Spread over everyone’s hours or per person. Never counted as fringe.',
+		},
+		reports: {
+			'Hours / budget': 'Approved hours on the job against the hours it was priced at.',
+			'Materials': 'Receipts and supplier invoices on the job.',
+			'Committed': 'Open POs’ totals not yet invoiced: money already promised to suppliers.',
+			'Labor': 'Approved hours × each worker’s job cost per hour (Labor cost tab).',
+			'Contribution': 'Sold − materials − labor − overtime premium: what the job left toward overhead and profit.',
+			'Margin': 'Contribution ÷ sold, compared with the target margin from the estimate.',
+			'Utilization': 'Hours on jobs and standing jobs ÷ all hours worked (jobs + quoting + overhead). PTO and holidays aren’t counted.',
+			'Overtime weeks': 'For each person’s week over 40 hours, pick the job that caused it (a hot job) to carry the overtime premium, or leave it spread over the week’s jobs.',
+			'Charge it to': 'The job that takes this week’s overtime premium, or “spread” to share it by hours.',
+			'Est. premium': 'Wages ÷ 100 × the class rate. An estimate for the comp audit; the insurer’s figure may differ.',
+			'Win rate': 'Won ÷ (won + lost). Open quotes don’t count either way.',
+			'Win rate by $': 'Won dollars ÷ (won + lost dollars), using quotes that have a value.',
+			'No value': 'Quotes with no dollar figure: no typed value, no readable estimate total, and (if won) no sold value on the job.',
+			'Age': 'Days since the quote date.',
+			'Per hour': 'Contribution ÷ approved hours on the job.',
+			'Overtime': 'Approved hours over 40 in a Monday–Sunday week (PTO, holiday and unpaid left out).',
+			'Premium': 'Overtime hours × half the pay rate × (1 + the employer’s payroll taxes): the extra the overtime cost.',
+			'County or city': 'Where the hours were worked: the job site’s county (or town), or the shop’s town for shop hours.',
+			'Intercompany bill, at cost': 'What each company owes the other for the month: hours its people worked and receipts it paid on the other company’s jobs, at cost (no markup).',
+			'For (owes it)': 'The company the work or materials were for; it owes the company that paid.',
+			'Reports folder': 'Where reports without wages are saved, as the folder appears in your Files (e.g. the shared reports folder).',
+			'Payroll reports folder': 'Where reports with wages or labor cost are saved. Only people who see pay rates can set it; share that folder with them only.',
+			'Name for all companies together': 'What the companies together are called on combined reports, e.g. the holding company’s short name.',
+		},
+		purchasing: {
+			'Material list': 'What the job needs to buy: shape, size, grade, length, quantity. Lines are ticked to ask suppliers for prices or to put on a PO.',
+			'Quote requests': 'Price requests sent to suppliers for the ticked material, as an .odt filed in the job’s Purchasing folder. No customer name on them.',
+			'Purchase orders': 'Orders to suppliers. Each gets a PDF to email; receiving and the supplier’s invoices are tracked against it.',
+			'Overwrite what’s already on the list with the sheet’s values': 'Normally suppliers already on the list only get empty fields filled in. With this ticked, the sheet’s contact, address and account numbers replace what’s on the list.',
+			'Buys here': 'Which companies buy from this supplier, with their account number there. A supplier not ticked for a company isn’t offered to it.',
+			'Invoiced': 'Supplier invoices linked to this PO so far.',
+			'Material received': 'Record what came in, line by line, with the packing slip. Part deliveries are fine.',
+			'Supplier invoices and receipts': 'Bills linked to this PO. Over the PO total by more than 2% or $50 is flagged.',
+		},
+		quotes: {
+			'Follow up': 'The date to chase the customer about this quote. Quotes due for follow-up are flagged.',
+		},
+		load: {
+			'Back up': 'Downloads everything as one file for your own backup. Nothing changes. Do it before loading a setup file.',
+			'Overwrite what’s already in CrewLedger with the file (only if you mean to undo changes made since)': 'Normally a setup file only adds new rows and fills empty fields. With this ticked, the file’s values replace what’s in CrewLedger, including anything typed since. Download all data first.',
+			'Load a setup file': 'Adds companies, people, jobs and quotes from a setup file. Anything already in CrewLedger is kept, and what the file would change is listed. Tick Overwrite only to let the file win over what’s been typed here.',
+		},
+		approve: {},
 	}
 
 	async function load() {
@@ -713,7 +944,8 @@
 				: h('p', { class: 'clo-hint' }, 'No folder yet.'),
 			d.status === 'won' || !isOffice() ? null : h('div', { class: 'clo-actions' },
 				h('button', { disabled: state.saving, onclick: quoteFolder }, d.folderPath ? 'Add anything missing (estimate, subfolders)' : 'Make folder')),
-			d.status === 'won' ? null : h('p', { class: 'clo-hint' }, 'Changing the customer or description later doesn’t rename the folder.'))
+			d.status === 'won' ? null : h('p', { class: 'clo-hint' }, 'Changing the customer or description later doesn’t rename the folder.'),
+			d.status !== 'won' && d.quoteEstValue !== null && d.quoteEstValue !== undefined ? h('p', { class: 'clo-hint' }, `The estimate’s total, last read: ${usd(d.quoteEstValue)}` + (d.quoteValue ? ' (the typed value is used instead).' : '.')) : null)
 	}
 
 	// --- follow-up, won, lost ------------------------------------------------------
@@ -2423,22 +2655,26 @@
 		if (!T.meta && !T.err) { rpMeta(); return [h('p', {}, 'Loading…')] }
 		if (!T.meta) return [h('div', { class: 'clo-err', role: 'alert' }, T.err)]
 		const seer = T.meta.seesRates
-		const views = [['profit', 'Job profit'], ...(seer ? [['labor', 'Labor by job and person']] : []), ['utilization', 'Overhead and utilization'], ...(seer ? [['comp', 'Workers’ comp']] : []), ['purchasing', 'Open POs and spend']]
+		const views = [['profit', 'Job profit'], ...(seer ? [['labor', 'Labor by job and person']] : []), ['utilization', 'Overhead and utilization'], ...(seer ? [['comp', 'Workers’ comp']] : []), ['purchasing', 'Open POs and spend'],
+			['winrate', 'Quote win rate'], ['pipeline', 'Quote pipeline'], ['overtime', 'Overtime'], ['locality', 'Hours by state and locality'], ['cross', 'Cross-company'], ['pto', 'PTO']]
 		const go = (k) => { T.view = k; T.data = null; T.err = ''; T.msg = null; rpLoad() }
 		const set = (k, v) => { T[k] = v; rpLoad() }
 		const periods = T.view === 'comp' ? (T.meta.periods[T.company] || T.meta.periods.all || []) : []
-		const body = T.loading && !T.data ? [h('p', {}, 'Working it out…')] : !T.data ? [] : ({ profit: rpProfit, labor: rpLabor, utilization: rpUtil, comp: rpComp, purchasing: rpPurch })[T.view]()
+		const body = T.loading && !T.data ? [h('p', {}, 'Working it out…')] : !T.data ? [] : ({ profit: rpProfit, labor: rpLabor, utilization: rpUtil, comp: rpComp, purchasing: rpPurch, winrate: rpWin, pipeline: rpPipe, overtime: rpOtReport, locality: rpLocal, cross: rpCross, pto: rpPto })[T.view]()
+		const noDates = T.view === 'pipeline' || T.view === 'pto' || (T.view === 'profit' && T.which === 'open')
 		return [
 			h('div', { class: 'clo-toolbar', role: 'tablist', 'aria-label': 'Reports' }, views.map(([k, l]) =>
 				h('button', { class: T.view === k ? 'primary' : '', role: 'tab', 'aria-selected': T.view === k ? 'true' : 'false', onclick: () => go(k) }, l))),
 			h('div', { class: 'clo-toolbar' },
-				h('select', { 'aria-label': 'Company', onchange: (e) => set('company', e.target.value) },
+				T.view === 'cross' ? h('span', { class: 'clo-hint' }, 'Both companies, each way') : h('select', { 'aria-label': 'Company', onchange: (e) => set('company', e.target.value) },
 					[h('option', { value: 'all', selected: T.company === 'all' }, T.meta.combinedName + ' (combined)')].concat(T.meta.companies.map((c) =>
 						h('option', { value: String(c.id), selected: T.company === String(c.id) }, `${c.code} · ${c.name}`)))),
 				T.view === 'profit' ? h('select', { 'aria-label': 'Which jobs', onchange: (e) => set('which', e.target.value) },
 					h('option', { value: 'closed', selected: T.which === 'closed' }, 'Jobs closed between'),
 					h('option', { value: 'open', selected: T.which === 'open' }, 'Open jobs, to date')) : null,
-				T.view === 'profit' && T.which === 'open' ? null : [
+				T.view === 'pto' ? h('select', { 'aria-label': 'Year', onchange: (e) => { T.to = e.target.value + '-12-31'; T.from = e.target.value + '-01-01'; rpLoad() } },
+					[yearNow() - 1, yearNow(), yearNow() + 1].map((y) => h('option', { value: String(y), selected: T.to.slice(0, 4) === String(y) }, String(y)))) : null,
+				noDates ? null : [
 					h('label', { class: 'clo-hint', style: 'display:flex;gap:6px;align-items:center' }, T.view === 'profit' ? '' : 'From',
 						h('input', { type: 'date', 'aria-label': 'From', value: T.from, style: 'margin:0', onchange: (e) => set('from', e.target.value) })),
 					h('label', { class: 'clo-hint', style: 'display:flex;gap:6px;align-items:center' }, T.view === 'profit' ? 'and' : 'to',
@@ -2567,6 +2803,111 @@
 		]
 	}
 
+	// --- 0.6.0 reports ---
+	const SOURCE_TXT = { job: 'job’s sold value', typed: 'typed', estimate: 'estimate', none: '' }
+	const valueCell = (r) => (r.value === null ? h('span', { class: 'clo-hint' }, 'no value') : [usd(r.value, 0), h('div', { class: 'clo-hint' }, SOURCE_TXT[r.source])])
+	const openQuote = (id) => { const q = jobById(id); if (q) { state.tab = 'quotes'; edit('quote', { ...q, estimatorId: q.estimatorId ?? '', workType: q.workType ?? '' }) } }
+
+	function rpWin() {
+		const T = RP()
+		const d = T.data
+		const by = T.by || (T.by = 'company')
+		const BY = { company: 'Company', estimator: 'Quoted by', workType: 'Type of work', customer: 'Customer', month: 'Month' }
+		const t = d.total
+		return [
+			h('p', {}, h('strong', {}, `${t.quotes} quotes: ${t.won} won, ${t.lost} lost, ${t.open} open. `),
+				`Win rate ${pctTxt(t.winRate) || '—'} by count, ${pctTxt(t.winRateValue) || '—'} by dollars (won ${money(t.wonValue)} of ${money(t.wonValue + t.lostValue)} decided).`,
+				t.noValue ? h('span', { class: 'clo-hint' }, ` ${t.noValue} without a value.`) : null),
+			h('div', { class: 'clo-toolbar' }, h('label', { class: 'clo-mini' }, 'Group by', h('select', { onchange: (e) => { T.by = e.target.value; render() } },
+				Object.entries(BY).map(([k, l]) => h('option', { value: k, selected: by === k }, l))))),
+			table([
+				[BY[by], (r) => r.label], ['Quotes', (r) => r.quotes], ['Won', (r) => r.won], ['Lost', (r) => r.lost], ['Open', (r) => r.open],
+				['Win rate', (r) => h('strong', {}, pctTxt(r.winRate))], ['Won $', (r) => (r.wonValue ? money(r.wonValue) : '')], ['Lost $', (r) => (r.lostValue ? money(r.lostValue) : '')], ['Open $', (r) => (r.openValue ? money(r.openValue) : '')],
+				['Win rate by $', (r) => pctTxt(r.winRateValue)], ['No value', (r) => r.noValue || ''],
+			], d.by[by].map((r, i) => ({ ...r, id: 'g' + i })), () => {}),
+			h('details', { class: 'clo-chat' }, h('summary', {}, `The ${d.rows.length} quotes`),
+				table([
+					['Quote', (r) => [h('strong', {}, r.number), ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Date', (r) => fmtDay(r.date)], ['Customer', (r) => r.customer], ['Description', (r) => r.description],
+					['Quoted by', (r) => r.estimator], ['Status', (r) => QUOTE_STATUS[r.status] + (r.job ? ' · ' + r.job : '')], ['Value', valueCell],
+				], d.rows, (r) => openQuote(r.id))),
+		]
+	}
+
+	function rpPipe() {
+		const d = RP().data
+		return [
+			table([['Age', (r) => r.label], ['Quotes', (r) => r.quotes], ['Value', (r) => money(r.value)], ['No value', (r) => r.noValue || '']],
+				d.ages.concat([{ ...d.total }]).map((r, i) => ({ ...r, id: 'a' + i })), () => {}),
+			d.total.followupDue ? h('p', { class: 'clo-warn' }, d.total.followupDue === 1 ? '1 quote has a follow-up due.' : `${d.total.followupDue} quotes have a follow-up due.`) : null,
+			table([
+				['Quote', (r) => [h('strong', {}, r.number), ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Date', (r) => fmtDay(r.date)], ['Age', (r) => r.age + ' d'],
+				['Customer', (r) => r.customer], ['Description', (r) => r.description], ['Quoted by', (r) => r.estimator],
+				['Due', (r) => (r.pastDue ? h('span', { class: 'clo-warn' }, fmtDay(r.due)) : fmtDay(r.due))],
+				['Follow up', (r) => (r.followupDue ? h('span', { class: 'clo-warn' }, fmtDay(r.followup) + ' · due') : fmtDay(r.followup))], ['Value', valueCell],
+			], d.rows, (r) => openQuote(r.id)),
+		]
+	}
+
+	function rpOtReport() {
+		const d = RP().data
+		const cost = d.withCost
+		return [
+			h('p', {}, h('strong', {}, `${hTxt(d.totals.otHours)} overtime`), cost && d.totals.premium !== null ? ` · premium ${usd(d.totals.premium)}` : ''),
+			table([
+				['Person', (r) => [r.person, ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Week of', (r) => fmtDay(r.week)], ['Hours worked', (r) => hTxt(r.total)],
+				['Overtime', (r) => h('strong', {}, hTxt(r.otHours))], ['Charged to', (r) => r.chargedTo || h('span', { class: 'clo-hint' }, 'spread' + (r.set ? '' : ' (not picked yet)'))],
+				['Jobs that week', (r) => r.jobs.map((j) => `${j.number} ${fmtH(j.hours)}`).join(' · ')], ['Not approved', (r) => (r.pending ? hTxt(r.pending) : '')],
+				...(cost ? [['Premium', (r) => usd(r.premium)]] : []),
+			], d.rows.map((r, i) => ({ ...r, id: 'o' + i })), () => {}),
+			h('h4', {}, 'By job'),
+			table([['Job', (r) => [r.job, ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Overtime', (r) => hTxt(r.otHours)], ['People', (r) => r.people], ...(cost ? [['Premium', (r) => usd(r.premium)]] : [])],
+				d.byJob.map((r, i) => ({ ...r, id: 'j' + i })), () => {}),
+		]
+	}
+
+	function rpLocal() {
+		const d = RP().data
+		const w = d.withWages
+		return [
+			table([['Paid by', (r) => r.company], ['Person', (r) => r.person], ['State', (r) => r.state], ['County or city', (r) => r.locality], ['Hours', (r) => hTxt(r.hours)],
+				...(w ? [['Wages', (r) => (r.noRate ? h('span', { class: 'clo-warn' }, 'no pay rate') : usd(r.wages))]] : [])], d.rows.map((r, i) => ({ ...r, id: 'l' + i })), () => {}),
+			h('h4', {}, 'By place'),
+			table([['State', (r) => r.state], ['County or city', (r) => r.locality], ['People', (r) => r.people], ['Hours', (r) => hTxt(r.hours)], ...(w ? [['Wages', (r) => usd(r.wages)]] : [])],
+				d.places.map((r, i) => ({ ...r, id: 'p' + i })), () => {}),
+			d.timeOff.length ? h('p', { class: 'clo-hint' }, 'PTO, holiday and unpaid (not worked in a place): ' + d.timeOff.map((o) => `${o.person} ${fmtH(o.hours)}`).join(' · ')) : null,
+		]
+	}
+
+	function rpCross() {
+		const d = RP().data
+		const cost = d.withCost
+		return [
+			h('h4', {}, 'Intercompany bill, at cost'),
+			table([['Month', (r) => r.month], ['Paid by', (r) => r.paidBy], ['For (owes it)', (r) => h('strong', {}, r.for)], ['Hours', (r) => hTxt(r.hours)],
+				...(cost ? [['Labor', (r) => usd(r.labor)], ['Overtime premium', (r) => (r.ot ? usd(r.ot) : '')]] : []), ['Materials', (r) => (r.materials ? usd(r.materials) : '')],
+				...(cost ? [['Total', (r) => h('strong', {}, usd(r.total))]] : [])], d.bill.map((r, i) => ({ ...r, id: 'b' + i })), () => {}),
+			h('h4', {}, 'Hours'),
+			table([['Month', (r) => r.month], ['Paid by → for', (r) => `${r.paidBy} → ${r.for}`], ['Person', (r) => r.person], ['Job', (r) => r.job], ['Hours', (r) => hTxt(r.hours)],
+				['Not approved', (r) => (r.pending ? hTxt(r.pending) : '')], ...(cost ? [['Labor at cost', (r) => (r.noRate ? h('span', { class: 'clo-warn' }, 'no pay rate') : usd(r.cost))]] : [])],
+			d.labor.map((r, i) => ({ ...r, id: 'h' + i })), () => {}),
+			h('h4', {}, 'Materials'),
+			table([['Date', (r) => fmtDay(r.date)], ['Paid by → for', (r) => `${r.paidBy} → ${r.for}`], ['Job', (r) => r.job], ['Vendor', (r) => r.vendor], ['Amount', (r) => usd(r.amount)]],
+				d.materials.map((r, i) => ({ ...r, id: 'm' + i })), () => {}),
+			d.equipment.length ? [h('h4', {}, 'Equipment on crew sheets (not priced)'),
+				table([['Date', (r) => fmtDay(r.date)], ['Crew of → for', (r) => `${r.crewOf} → ${r.for}`], ['Foreman', (r) => r.foreman], ['Job', (r) => r.job], ['Equipment', (r) => r.equipment]],
+					d.equipment.map((r, i) => ({ ...r, id: 'e' + i })), () => {})] : null,
+		]
+	}
+
+	function rpPto() {
+		const d = RP().data
+		return [table([
+			['Name', (r) => [r.displayName, ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Hours for the year', (r) => hTxt(r.allowance)], ['Carried over', (r) => (r.carryover ? hTxt(r.carryover) : '')],
+			['Adjusted', (r) => (r.adjust ? hTxt(r.adjust) : '')], ['Used', (r) => hTxt(r.used)], ['Left', (r) => (r.over ? h('span', { class: 'clo-warn' }, hTxt(r.left)) : h('strong', {}, hTxt(r.left)))],
+			['Unpaid off', (r) => (r.unpaid ? hTxt(r.unpaid) : '')], ['Time off asked for', (r) => r.ahead.join(', ')],
+		], d.rows.map((r) => ({ ...r, id: r.personId })), () => {})]
+	}
+
 	function rpFolders() {
 		const T = RP()
 		const F = T.folders || { reports: '', payroll: '' }
@@ -2581,7 +2922,7 @@
 		}
 		return h('details', { class: 'clo-chat', style: 'margin-top:20px' },
 			h('summary', {}, 'Where reports are saved'),
-			h('p', { class: 'clo-hint' }, 'Folders as they appear in your Files. Reports with wages or labor cost (job profit, labor, workers’ comp) go to the payroll reports folder; the rest to the reports folder. A file is never overwritten. If a folder isn’t set or you can’t add files to it, the report goes to your own Files › CrewLedger/Reports.'),
+			h('p', { class: 'clo-hint' }, 'Folders as they appear in your Files. Reports with wages or labor cost (job profit, labor, workers’ comp, and overtime, locality or cross-company when you see pay rates) go to the payroll reports folder; the rest to the reports folder. A file is never overwritten. If a folder isn’t set or you can’t add files to it, the report goes to your own Files › CrewLedger/Reports.'),
 			h('div', { class: 'clo-minirow' },
 				h('label', { class: 'clo-mini' }, 'Reports folder', h('input', { value: F.reports, placeholder: 'e.g. Company Reports', style: 'width:280px', oninput: (e) => { F.reports = e.target.value; T.folders = F } })),
 				T.meta.seesRates ? h('label', { class: 'clo-mini' }, 'Payroll reports folder', h('input', { value: F.payroll, placeholder: 'e.g. Company Payroll', style: 'width:280px', oninput: (e) => { F.payroll = e.target.value; T.folders = F } })) : null,
@@ -2643,6 +2984,7 @@
 				.concat(state.data && state.data.seesRates ? [['labor', 'Labor cost']] : [])
 				.concat([['companies', 'Companies'], ['load', 'Back up and load']])
 			: [['quotes', 'Quotes']]
+		hideTip()
 		root.replaceChildren(...[
 			h('header', { class: 'clo-head' },
 				h('h2', {}, 'CrewLedger office'),

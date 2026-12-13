@@ -99,3 +99,9 @@ button.clo-link { background: none; border: none; padding: 0; min-height: 0; col
 .clo-cost th.num,.clo-cost td.num{width:92px;text-align:right}
 .clo-table th.num{text-align:right}
 .clo-mini input[type=date]{width:150px}
+/* 0.6.0 tips: a small "?" after a label or heading; its text opens in one floating box */
+.clo-tiplabel{display:inline-flex;align-items:center;flex-wrap:nowrap}
+button.clo-tip{flex:none;align-self:center;width:18px!important;height:18px!important;min-width:18px!important;min-height:18px!important;max-width:18px;padding:0!important;margin:0 0 0 6px!important}
+.clo-tip{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;min-width:18px;min-height:18px;padding:0;margin:0 0 0 6px;border-radius:50%;border:1px solid var(--color-border-dark);background:var(--color-background-hover);color:var(--color-text-maxcontrast);font-size:11px;font-weight:bold;line-height:1;cursor:help;vertical-align:middle;box-shadow:none}
+.clo-tip:hover,.clo-tip:focus-visible,.clo-tip[aria-expanded="true"]{color:var(--color-main-text);border-color:var(--color-primary-element)}
+.clo-tipbox{position:fixed;z-index:10000;display:none;padding:8px 10px;border-radius:var(--border-radius-large);border:1px solid var(--color-border-dark);background:var(--color-main-background);color:var(--color-main-text);box-shadow:0 2px 10px var(--color-box-shadow);font-size:13px;font-weight:normal;line-height:1.45;text-align:left;white-space:normal;text-transform:none;letter-spacing:normal}
