@@ -72,8 +72,10 @@ class JobCodeTest extends TestCase {
 
 	public function testSiteNeedsAState(): void {
 		$v = fn (?string $typed) => EntryRules::validate($this->job('AA'), '2099-01-05', 8, 'work', 'site', null, '2099-01-06', false, null, false, $typed);
-		$this->assertContains('Type the job site’s town and state (two letters).', $v(null));
-		$this->assertSame([], $v('YY'));
+		$this->assertContains('Type the job site’s town and state (pick the state from the list).', $v(null));
+		// 0.7.2: a US state, not any two letters
+		$this->assertContains('Type the job site’s town and state (pick the state from the list).', $v('YY'));
+		$this->assertSame([], $v('VA'));
 	}
 
 	public function testOverheadForBothCompanies(): void {

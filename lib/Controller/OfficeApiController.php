@@ -574,4 +574,28 @@ class OfficeApiController extends OCSController {
 		}
 		return new DataResponse(['created' => $made, 'notes' => array_values(array_unique($notes))]);
 	}
+
+	/**
+	 * Site hours that don't match their job's site, and jobs whose state isn't a US state (0.7.2).
+	 * Approvers only: it's about time and payroll.
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/office-site-hours')]
+	public function siteHours(): DataResponse {
+		if (!$this->setup->canManage($this->userId)) {
+			return $this->denied();
+		}
+		return new DataResponse($this->setup->siteMismatches());
+	}
+
+	/** @param list<int> $jobIds */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-site-hours/fix')]
+	public function fixSiteHours(array $jobIds = []): DataResponse {
+		if (!$this->setup->canManage($this->userId)) {
+			return $this->denied();
+		}
+		$r = $this->setup->fixSiteHours(array_values(array_filter($jobIds, 'is_numeric')), (string)$this->userId);
+		return new DataResponse($r + $this->setup->siteMismatches());
+	}
 }

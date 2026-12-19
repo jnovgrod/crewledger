@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2 – 2026-12-19
+- **Payroll sheets go to the payroll reports folder:** closing a pay period saves the payroll sheet (and the sales rep sign-off sheet) in the payroll reports folder set on the Reports tab, in a folder per company and year (e.g. LT/2026). Without that folder, or if the person closing can't add files there, it goes to their own Files › CrewLedger/Payroll as before, and the screen says why.
+- **Hours with an old job site:** Approve time lists site hours saved with a place that isn't their job's site now (hours entered before the job's town or state was corrected), with what they were saved as, their dates and the closed pay periods they're in. **Fix all** gives them the job's site and says which pay periods to reopen and close again for new payroll sheets. Jobs whose state isn't a US state are listed to correct on the Jobs tab. Approvers only; logged.
+- **States are picked from a list:** job site and shop states are chosen from the US states (nearby ones first) on the office forms and the phone, and anything else is refused, so a county can't be typed in as a state. A saved state that isn't a US state shows as such so it can be corrected.
 ## 0.7.1 – 2026-12-19
 - **Customer PO # at job intake:** + New job asks for it, and so does Won (Quotes tab). It may be left empty; the Jobs list has a Customer PO column that shows “no PO yet” on open jobs until it’s typed in. A job won by moving its Deck card starts with no PO yet.
 - **Office staff:** a person setting for office people who work on jobs and quotes (add and edit, Won/Lost, job chats), purchasing, receipts, the QuickBooks tab (not keys or connecting) and the reports without anyone’s time or pay (job profit without labor, quote win rate, quote pipeline, open POs and spend). They never see time, approvals, payroll, people, PTO, pay rates or labor cost.

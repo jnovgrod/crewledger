@@ -44,6 +44,28 @@ class ReportSheets {
 		$this->config->setValueString(Application::APP_ID, self::FOLDERS[$which], mb_substr($path, 0, 255));
 	}
 
+	/**
+	 * The payroll reports folder as this person sees it, for payroll sheets at pay-period close (0.7.2).
+	 *
+	 * @return array{folder: ?Folder, note: ?string}
+	 */
+	public function payrollFolder(string $uid): array {
+		$want = $this->folders()['payroll'];
+		if ($want === '') {
+			return ['folder' => null, 'note' => 'the payroll reports folder isn’t set yet (Reports tab › Where reports are saved)'];
+		}
+		try {
+			$uf = $this->root->getUserFolder($uid);
+			$n = $uf->nodeExists($want) ? $uf->get($want) : null;
+			if ($n instanceof Folder && $n->isCreatable()) {
+				return ['folder' => $n, 'note' => null];
+			}
+			return ['folder' => null, 'note' => $n === null ? "“{$want}” isn’t in your Files (is it shared with you?)" : "you can’t add files to “{$want}”"];
+		} catch (\Throwable) {
+			return ['folder' => null, 'note' => "“{$want}” couldn’t be opened"];
+		}
+	}
+
 	/** A safe file-name part: letters, digits, space, - . _ */
 	public static function namePart(string $s): string {
 		return trim((string)preg_replace('/[^\p{L}\p{N} ._-]+/u', '', $s)) ?: 'report';

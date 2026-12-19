@@ -7,7 +7,7 @@
 (function () {
 	'use strict'
 
-	const { h: h0, api, prepareFile, uploadFile } = window.CrewLedger
+	const { h: h0, api, prepareFile, uploadFile, stateOptions } = window.CrewLedger
 
 	// Tips (0.6.0): labels, column and section headings that have a tip (TIPS, below) get a "?" right
 	// after their text. Hover, focus or tap it to read the tip; it opens in one floating box so a
@@ -138,7 +138,7 @@
 			['siteCounty', 'Site county or city', 'text', 'From the company’s locality list, e.g. South County'],
 			['description', 'Description', 'text', 'Part number, scope or building'],
 			['sitePlace', 'Job site town', 'text', 'Leave empty for shop-only work'],
-			['siteState', 'Job site state', 'text', 'Two letters, e.g. MD'],
+			['siteState', 'Job site state', 'select', stateOptions(state.draft && state.draft.siteState, '— (no site)')],
 			['salesRef', 'Sales reference', 'text', 'Sales rep’s job number'],
 			['prevailing', 'Prevailing wage job', 'check'],
 			...(state.draft && state.draft.prevailing ? [
@@ -206,7 +206,7 @@
 				['workType', 'Type of work', 'select', [['', '—']].concat(Object.entries(WORK_LABEL)), 'Decides the crew folder and Deck board'],
 				['jobCode', 'Job code', 'text', 'Type of work code from the company’s list, e.g. PM or SS'],
 				['sitePlace', 'Job site town', 'text', 'Leave empty for shop-only work'],
-				['siteState', 'Job site state', 'text', 'Two letters, e.g. MD'],
+				['siteState', 'Job site state', 'select', stateOptions(state.draft && state.draft.siteState, '— (no site)')],
 				['siteCounty', 'Site county or city', 'text', 'From the company’s locality list'],
 				['prevailing', 'Prevailing wage job', 'check'],
 				['notes', 'Notes', 'textarea'],
@@ -226,7 +226,7 @@
 			['estimatorId', 'Quoted by', 'select', estimatorOptions()],
 			['workType', 'Type of work', 'select', [['', '—']].concat(Object.entries(WORK_LABEL))],
 			['sitePlace', 'Job site town', 'text', 'Leave empty for shop work'],
-			['siteState', 'Job site state', 'text', 'Two letters, e.g. VA'],
+			['siteState', 'Job site state', 'select', stateOptions(state.draft && state.draft.siteState, '— (no site)')],
 			['salesRep', 'Sales rep’s quote (the job takes the sales rep’s own job number, e.g. SP26-1234)', 'check'],
 			['salesRef', 'Sales rep’s job number', 'text', 'Only for a sales rep’s quote, and only if you already have it; otherwise you’re asked for it when the quote is won.'],
 			['notes', 'Notes', 'textarea'],
@@ -260,7 +260,7 @@
 			['code', 'Short code', 'text', 'e.g. LT, EPI'],
 			['name', 'Name', 'text'],
 			['shopPlace', 'Shop town', 'text'],
-			['shopState', 'Shop state', 'text', 'Two letters'],
+			['shopState', 'Shop state', 'select', stateOptions(state.draft && state.draft.shopState)],
 			['payPeriodDays', 'Pay period', 'select', [[7, 'Weekly'], [14, 'Every 2 weeks']]],
 			['payPeriodAnchor', 'First day of any pay period', 'date', 'Any past period start; the rest follow from it'],
 			['jobsFolder', 'Jobs folder, office side (in your Files)', 'text', 'e.g. Data/Jobs. A won quote’s folder moves to <this>/<year won>/.'],
@@ -303,7 +303,8 @@
 			'Job code': 'The company’s type-of-work code, e.g. PM or SS (Companies › Job codes). With the site’s state and county it makes the full reference used for reports and searching; it isn’t added to the job number.',
 			'Site county or city': 'The county (or independent city) where the job is. It decides the locality number in the full reference and the locality on the Hours by state and locality report. Use the name as it’s written in the company’s locality list.',
 			'Job site town': 'The town where the crew works on site. Leave it empty for shop-only work; the crew then picks the shop as where they worked.',
-			'Job site state': 'Two letters, e.g. VA. Hours worked on site count in this state for workers’ comp, withholding and prevailing wage.',
+			'Job site state': 'Picked from the list of US states. Hours worked on site count in this state for workers’ comp, withholding and prevailing wage; changing it changes the job’s site hours too.',
+			'Hours with an old job site': 'Hours saved with a place that isn’t their job’s site now, usually because the job’s town or state was corrected after they were entered. Fix all gives them the job’s site, closed pay periods included; then reopen and close those periods to get new payroll sheets.',
 			'Sales reference': 'The sales rep’s own job number for this job, if it’s one of his. Used on the sales rep sign-off sheet.',
 			'Prevailing wage job': 'Tick if the contract requires prevailing (Davis-Bacon or state) wages. You can then enter the wage determination and the rates for each classification on this job.',
 			'Wage determination number': 'The number printed on the wage determination in the contract (e.g. a state or federal determination number). Kept for certified payroll.',
@@ -434,7 +435,7 @@
 			'Intercompany bill, at cost': 'What each company owes the other for the month: hours its people worked and receipts it paid on the other company’s jobs, at cost (no markup).',
 			'For (owes it)': 'The company the work or materials were for; it owes the company that paid.',
 			'Reports folder': 'Where reports without wages are saved, as the folder appears in your Files (e.g. the shared reports folder).',
-			'Payroll reports folder': 'Where reports with wages or labor cost are saved. Only people who see pay rates can set it; share that folder with them only.',
+			'Payroll reports folder': 'Where reports with wages or labor cost are saved, and the payroll sheets from closing a pay period (in company › year folders). Only people who see pay rates can set it; share that folder with them only.',
 			'Name for all companies together': 'What the companies together are called on combined reports, e.g. the holding company’s short name.',
 			'Paid in range': 'Customer payments dated in the range on the job’s invoices in QuickBooks, plus sales receipts: the commission basis.',
 			'Income': 'From the QuickBooks profit and loss: income and other income for the month.',
@@ -618,8 +619,9 @@
 		const a = A()
 		if (!a.companyId && state.data.companies.length) a.companyId = state.data.companies[0].id
 		if (!a.companyId) return
-		const r = await api('GET', '/periods/' + a.companyId)
+		const [r, sh] = await Promise.all([api('GET', '/periods/' + a.companyId), api('GET', '/office-site-hours')])
 		a.periods = r.ok ? r.data : []
+		a.siteHours = sh.ok ? sh.data : null
 		if (!a.start || !a.periods.some((p) => p.start === a.start)) {
 			// default to the most recent period that has ended, else the current one
 			const today = new Date().toISOString().slice(0, 10)
@@ -659,6 +661,45 @@
 		if (pr.ok) a.periods = pr.data
 		await apprLoad()
 		return r.ok
+	}
+
+	// Site hours saved with an old place: hours entered before their job's site was corrected (0.7.2).
+	function siteHoursBlock() {
+		const a = A()
+		const s = a.siteHours
+		if (!s || (!s.jobs.length && !s.badStates.length && !a.siteNotes)) return null
+		const fixable = s.jobs.filter((j) => j.siteOk)
+		return h('div', { class: 'clo-sheets' },
+			h('h3', {}, 'Hours with an old job site'),
+			s.jobs.length ? h('p', { class: 'clo-hint' }, 'These hours were saved with a place that isn’t their job’s site now (the job was corrected after they were entered). Payroll’s By state tab and the reports use the place saved on each hour.') : null,
+			s.jobs.length ? h('table', { class: 'clo-table' },
+				h('thead', {}, h('tr', {}, ['Job', 'Site now', 'Saved as', 'Hours', 'Dates', 'Closed pay periods'].map((t) => h('th', {}, t)))),
+				h('tbody', {}, s.jobs.map((j) => h('tr', {},
+					h('td', {}, `${j.company} ${j.number}` + (j.customer ? ` · ${j.customer}` : '')),
+					h('td', { class: j.siteOk ? '' : 'clo-warn' }, j.site + (j.siteOk ? '' : ' (not a US state: fix the job first)')),
+					h('td', {}, j.was.map((w) => `${w.place}: ${fmtH(w.hours)} h`).join('; ')),
+					h('td', {}, fmtH(j.hours)),
+					h('td', {}, j.from === j.to ? j.from : `${j.from} – ${j.to}`),
+					h('td', {}, j.closed.map((c) => `${c.company} from ${c.start}`).join(', ') || '—'))))) : null,
+			fixable.length ? h('button', { class: 'primary', disabled: a.busy, onclick: async () => {
+				a.busy = true; render()
+				const r = await api('POST', '/office-site-hours/fix', { jobIds: fixable.map((j) => j.jobId) })
+				a.busy = false
+				if (r.ok) {
+					a.siteHours = { jobs: r.data.jobs, badStates: r.data.badStates }
+					const periods = [...new Set(fixable.flatMap((j) => j.closed.map((c) => `${c.company} pay period from ${c.start}`)))]
+					a.siteNotes = r.data.notes.concat(periods.length ? ['To get new payroll sheets with the right states, reopen and close again: ' + periods.join(', ') + '.'] : [])
+				} else {
+					a.siteNotes = [(r.data && r.data.message) || 'That didn’t work.']
+				}
+				await apprLoad()
+			} }, `Fix all: give ${fixable.length === 1 ? 'this job’s' : 'these ' + fixable.length + ' jobs’'} hours the job’s site`) : null,
+			s.badStates.length ? h('div', { class: 'clo-note' },
+				h('strong', {}, 'Jobs with a state that isn’t a US state: '),
+				s.badStates.map((j) => `${j.company} ${j.number} (${j.site})`).join('; '),
+				'. Open each on the Jobs tab and pick the state from the list; its hours follow.') : null,
+			a.siteNotes ? h('div', { class: 'clo-note', role: 'status' }, a.siteNotes.map((n) => h('div', {}, n)),
+				h('button', { onclick: () => { a.siteNotes = null; render() } }, 'OK')) : null)
 	}
 
 	// Crew sheets are approved, sent back and un-approved as one (0.7.1).
@@ -884,7 +925,7 @@
 				a.periods.map((p) => h('option', { value: p.start, selected: a.start === p.start }, `${fmtDate(p.start)} – ${fmtDate(p.end)}${p.status === 'closed' ? ' · closed' : p.status === 'reopened' ? ' · reopened' : ''}`))),
 			rv ? h('span', { class: 'clo-count' }, `${rv.counts.submitted} waiting · ${rv.counts.approved} approved · ${rv.counts.sentBack} sent back · ${rv.counts.pending} held`) : null,
 			a.msg ? h('span', { class: 'clo-flash', role: 'status' }, a.msg) : null)
-		if (!rv) return [toolbar, a.err ? h('div', { class: 'clo-err' }, a.err) : h('p', {}, 'Loading…')]
+		if (!rv) return [toolbar, siteHoursBlock(), a.err ? h('div', { class: 'clo-err' }, a.err) : h('p', {}, 'Loading…')]
 
 		// A crew sheet with any flagged line is left for a look, whole.
 		const flaggedSheets = new Set((rv.sheets || []).filter((sh) => sh.flags.length || sh.status !== 'submitted').map((sh) => sh.sheetId))
@@ -918,12 +959,12 @@
 					`Approve all without flags (${clean.length})`),
 				a.confirm === 'close'
 					? [h('span', {}, ' Close and make the payroll sheet? '),
-						h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/close', { companyId: a.companyId, start: a.start }, (d) => 'Closed. Sheet saved to ' + d.filePath) }, 'Yes, close it'),
+						h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/close', { companyId: a.companyId, start: a.start }, (d) => 'Closed. Sheet saved to ' + d.filePath + (d.note ? ' — ' + d.note : '')) }, 'Yes, close it'),
 						h('button', { onclick: () => { a.confirm = null; render() } }, 'Cancel')]
 					: h('button', { disabled: a.busy || remaining > 0, title: remaining > 0 ? 'Approve or resolve every entry first' : '', onclick: () => { a.confirm = 'close'; render() } }, 'Close pay period'),
 				remaining > 0 ? h('span', { class: 'clo-hint' }, `${remaining} left to approve or resolve before closing`) : null)
 		}
-		return [toolbar, closeBar, signoffBar(rv, closed), a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null, sheetsBlock(rv, closed), people.map((r) => personCard(r, closed))]
+		return [toolbar, siteHoursBlock(), closeBar, signoffBar(rv, closed), a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null, sheetsBlock(rv, closed), people.map((r) => personCard(r, closed))]
 	}
 
 	// --- views -----------------------------------------------------------------

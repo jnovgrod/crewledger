@@ -47,6 +47,7 @@ class ApprovalService {
 		private SignoffService $signoff,
 		private PwService $pw,
 		private PayRateService $rates,
+		private ReportSheets $sheets,
 	) {
 	}
 
@@ -511,10 +512,34 @@ class ApprovalService {
 		// Company codes are limited to letters, numbers, - and _ on save; strip anything else here too.
 		$code = (string)preg_replace('/[^A-Za-z0-9_-]/', '', (string)$c->getCode()) ?: 'company';
 		$name = "{$code} payroll {$start} to {$end}.ods";
-		try {
-			$folder = $this->folder($uid, 'CrewLedger/Payroll');
-		} catch (\RuntimeException $ex) {
-			return ['errors' => [$ex->getMessage()], 'filePath' => null];
+		// Payroll sheets go to the payroll reports folder › company › year (decided 2026-12-19, 0.7.2);
+		// without one the closer's own Files › CrewLedger/Payroll, as before, with a note.
+		$folder = null;
+		$folderNote = null;
+		$pf = $this->sheets->payrollFolder($uid);
+		if ($pf['folder'] !== null) {
+			try {
+				$folder = $pf['folder'];
+				foreach ([$code, substr($start, 0, 4)] as $part) {
+					$node = $folder->nodeExists($part) ? $folder->get($part) : $folder->newFolder($part);
+					if (!$node instanceof Folder) {
+						throw new \RuntimeException("“{$part}” in the payroll reports folder isn’t a folder");
+					}
+					$folder = $node;
+				}
+			} catch (\Throwable $ex) {
+				$folder = null;
+				$folderNote = $ex instanceof \RuntimeException ? $ex->getMessage() : 'the payroll reports folder couldn’t take the file';
+			}
+		} else {
+			$folderNote = $pf['note'];
+		}
+		if ($folder === null) {
+			try {
+				$folder = $this->folder($uid, 'CrewLedger/Payroll');
+			} catch (\RuntimeException $ex) {
+				return ['errors' => [$ex->getMessage()], 'filePath' => null];
+			}
 		}
 		// Prevailing-wage check (05): site hours on prevailing jobs against the jobs' rates. It shows pay,
 		// so it's only worked out when the person closing sees pay rates.
@@ -545,7 +570,8 @@ class ApprovalService {
 		$p->setSignoffScanPath(null);
 		$p = $isNew ? $this->periods->insert($p) : $this->periods->update($p);
 		$this->log('period', $p->getId(), 'close', null, $uid, $path);
-		return ['errors' => [], 'filePath' => self::displayPath($path)];
+		return ['errors' => [], 'filePath' => self::displayPath($path),
+			'note' => $folderNote === null ? null : 'Saved in your own Files › CrewLedger/Payroll: ' . $folderNote . '.'];
 	}
 
 	/**

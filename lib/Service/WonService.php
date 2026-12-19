@@ -188,8 +188,8 @@ class WonService {
 			return ['job' => null, 'errors' => ["Job code {$code} isn’t on " . $c->getCode() . '’s list (' . implode(', ', array_keys($codes)) . ').']];
 		}
 		$state = strtoupper(trim((string)($d['siteState'] ?? '')));
-		if ($state !== '' && !preg_match('/^[A-Z]{2}$/', $state)) {
-			return ['job' => null, 'errors' => ['Job site state: two letters, e.g. MD.']];
+		if ($state !== '' && !UsStates::valid($state)) {
+			return ['job' => null, 'errors' => ['Pick the job site’s state from the list (“' . $state . '” isn’t a US state).']];
 		}
 		$work = in_array($d['workType'] ?? '', ['fab', 'mach', 'mix', 'field'], true) ? (string)$d['workType'] : null;
 		$po = self::cleanPo(isset($d['customerPo']) ? (string)$d['customerPo'] : null);

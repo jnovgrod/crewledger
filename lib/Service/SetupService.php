@@ -300,7 +300,7 @@ class SetupService {
 	 * @param array<string, mixed> $before
 	 * @return list<string> notes for the office
 	 */
-	private function siteChanged(Job $job, array $before, string $byUid): array {
+	private function siteChanged(Job $job, array $before, string $byUid, string $action = 'entries'): array {
 		$changed = 0;
 		$closed = [];
 		$closedCache = [];
@@ -328,13 +328,110 @@ class SetupService {
 		if ($changed === 0) {
 			return [];
 		}
-		$this->log('job_site', (int)$job->getId(), 'entries', $byUid, ['from' => [$before['sitePlace'] ?? null, $before['siteState'] ?? null],
+		$this->log('job_site', (int)$job->getId(), $action, $byUid, ['from' => [$before['sitePlace'] ?? null, $before['siteState'] ?? null],
 			'to' => [$job->getSitePlace(), $job->getSiteState()], 'entries' => $changed, 'closedPeriods' => $closed]);
 		$notes = [$changed . ' site hour' . ($changed === 1 ? '' : 's') . ' on ' . $job->getNumber() . ' now show the new site (' . trim(($job->getSitePlace() ?? '') . ', ' . ($job->getSiteState() ?? ''), ' ,') . ').'];
 		foreach ($closed as $period => $lines) {
 			$notes[] = 'Already closed — ' . $period . ', its payroll sheet went out with the old place: ' . implode('; ', $lines) . '.';
 		}
 		return $notes;
+	}
+
+	/**
+	 * Site hours whose saved place or state isn't their job's site (0.7.2): hours entered before a
+	 * job's site was corrected, before 0.7.1 updated them. Also jobs whose state isn't a US state.
+	 * Only jobs with a site state set are matched; a job without one can't be compared.
+	 *
+	 * @return array{jobs: list<array<string, mixed>>, badStates: list<array<string, mixed>>}
+	 */
+	public function siteMismatches(): array {
+		$codes = [];
+		foreach ($this->companies->findWhere([]) as $c) {
+			$codes[(int)$c->getId()] = (string)$c->getCode();
+		}
+		$jobs = [];
+		$byJob = [];
+		foreach ($this->entries->findWhere(['location' => 'site'], 'work_date') as $en) {
+			$jid = (int)$en->getJobId();
+			if (!array_key_exists($jid, $jobs)) {
+				$jobs[$jid] = $this->jobs->getById($jid);
+			}
+			$job = $jobs[$jid];
+			if ($job === null || ($job->getSiteState() ?? '') === '') {
+				continue;
+			}
+			if ($en->getLocPlace() === $job->getSitePlace() && $en->getLocState() === $job->getSiteState()) {
+				continue;
+			}
+			$old = trim(($en->getLocPlace() ?? '') . ', ' . ($en->getLocState() ?? ''), ' ,') ?: 'blank';
+			$row = &$byJob[$jid];
+			$row ??= ['jobId' => $jid, 'company' => $codes[(int)$job->getCompanyId()] ?? '', 'number' => $job->getNumber(), 'customer' => $job->getCustomer(),
+				'site' => trim(($job->getSitePlace() ?? '') . ', ' . $job->getSiteState(), ' ,'), 'siteOk' => UsStates::valid($job->getSiteState()),
+				'entries' => 0, 'hours' => 0.0, 'was' => [], 'from' => null, 'to' => null, 'closed' => []];
+			$row['entries']++;
+			$row['hours'] += (float)$en->getHours();
+			$row['was'][$old] = ($row['was'][$old] ?? 0) + (float)$en->getHours();
+			$d = (string)$en->getWorkDate();
+			$row['from'] = $row['from'] === null || $d < $row['from'] ? $d : $row['from'];
+			$row['to'] = $row['to'] === null || $d > $row['to'] ? $d : $row['to'];
+			$person = $this->people->getById((int)$en->getPersonId());
+			$payer = $person !== null ? $this->companies->getById(EntryRules::payCompanyId($person, $job, $d)) : null;
+			if ($payer !== null) {
+				$start = EntryRules::companyPeriodStart($d, $payer);
+				if ($this->periods->findOneWhere(['company_id' => $payer->getId(), 'start_date' => $start])?->getStatus() === 'closed') {
+					$row['closed'][$payer->getCode() . ' ' . $start] = ['company' => $payer->getCode(), 'companyId' => (int)$payer->getId(), 'start' => $start];
+				}
+			}
+			unset($row);
+		}
+		$out = [];
+		foreach ($byJob as $r) {
+			$r['hours'] = round($r['hours'], 2);
+			$was = [];
+			foreach ($r['was'] as $k => $h) {
+				$was[] = ['place' => $k, 'hours' => round($h, 2)];
+			}
+			$r['was'] = $was;
+			$r['closed'] = array_values($r['closed']);
+			$out[] = $r;
+		}
+		usort($out, fn ($a, $b) => [$a['company'], $a['number']] <=> [$b['company'], $b['number']]);
+		$bad = [];
+		foreach ($this->jobs->findWhere([]) as $j) {
+			if (($j->getSiteState() ?? '') !== '' && !UsStates::valid($j->getSiteState())) {
+				$bad[] = ['jobId' => (int)$j->getId(), 'company' => $codes[(int)$j->getCompanyId()] ?? '', 'number' => $j->getNumber(), 'kind' => $j->getKind(),
+					'customer' => $j->getCustomer(), 'site' => trim(($j->getSitePlace() ?? '') . ', ' . $j->getSiteState(), ' ,')];
+			}
+		}
+		return ['jobs' => $out, 'badStates' => $bad];
+	}
+
+	/**
+	 * Fix all (0.7.2): the listed jobs' site hours take the job's site. A job whose own state isn't
+	 * a US state is skipped: fix the job first.
+	 *
+	 * @param list<int> $jobIds
+	 * @return array{fixed: int, notes: list<string>}
+	 */
+	public function fixSiteHours(array $jobIds, string $byUid): array {
+		$fixed = 0;
+		$notes = [];
+		foreach (array_unique(array_map('intval', $jobIds)) as $id) {
+			$job = $this->jobs->getById($id);
+			if ($job === null || ($job->getSiteState() ?? '') === '') {
+				continue;
+			}
+			if (!UsStates::valid($job->getSiteState())) {
+				$notes[] = $job->getNumber() . ' skipped: its own state “' . $job->getSiteState() . '” isn’t a US state. Correct the job first (Jobs tab).';
+				continue;
+			}
+			$n = $this->siteChanged($job, ['sitePlace' => null, 'siteState' => null], $byUid, 'entries_fixed');
+			if ($n !== []) {
+				$fixed++;
+				$notes = array_merge($notes, $n);
+			}
+		}
+		return ['fixed' => $fixed, 'notes' => $notes];
 	}
 
 	private function defaults(string $kind, Entity $e): void {
@@ -418,6 +515,9 @@ class SetupService {
 	/** @return list<string> */
 	private function check(string $kind, Entity $e): array {
 		$errors = [];
+		if ($e instanceof Job && ($e->getSiteState() ?? '') !== '' && !UsStates::valid($e->getSiteState())) {
+			$errors[] = 'Pick the job site’s state from the list (“' . $e->getSiteState() . '” isn’t a US state).';
+		}
 		foreach (self::MAX[$kind] as $field => $max) {
 			$v = $e->{'get' . ucfirst($field)}();
 			if (is_string($v) && mb_strlen($v) > $max) {
@@ -519,8 +619,8 @@ class SetupService {
 			} elseif (!preg_match('/^[A-Z0-9_-]{1,16}$/', $e->getCode())) {
 				$errors[] = 'The short code can only use letters, numbers, - and _.';
 			}
-			if ($e->getShopState() !== null && !preg_match('/^[A-Z]{2}$/', $e->getShopState())) {
-				$errors[] = 'Shop state must be two letters, e.g. MD.';
+			if ($e->getShopState() !== null && !UsStates::valid($e->getShopState())) {
+				$errors[] = 'Pick the shop’s state from the list (“' . $e->getShopState() . '” isn’t a US state).';
 			}
 			if (!in_array((int)$e->getPayPeriodDays(), [7, 14], true)) {
 				$errors[] = 'Pay period must be weekly or every 2 weeks.';

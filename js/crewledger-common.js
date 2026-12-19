@@ -73,5 +73,14 @@
 		return token
 	}
 
-	window.CrewLedger = { h, api, prepareFile, uploadFile }
+	// US states for job sites and shops (0.7.2), nearby ones first; the same list as lib/Service/UsStates.php.
+	const STATES = [['VA', 'Virginia'], ['MD', 'Maryland'], ['WV', 'West Virginia'], ['PA', 'Pennsylvania'], ['DC', 'District of Columbia'], ['AL', 'Alabama'], ['AK', 'Alaska'], ['AZ', 'Arizona'], ['AR', 'Arkansas'], ['CA', 'California'], ['CO', 'Colorado'], ['CT', 'Connecticut'], ['DE', 'Delaware'], ['FL', 'Florida'], ['GA', 'Georgia'], ['HI', 'Hawaii'], ['ID', 'Idaho'], ['IL', 'Illinois'], ['IN', 'Indiana'], ['IA', 'Iowa'], ['KS', 'Kansas'], ['KY', 'Kentucky'], ['LA', 'Louisiana'], ['ME', 'Maine'], ['MA', 'Massachusetts'], ['MI', 'Michigan'], ['MN', 'Minnesota'], ['MS', 'Mississippi'], ['MO', 'Missouri'], ['MT', 'Montana'], ['NE', 'Nebraska'], ['NV', 'Nevada'], ['NH', 'New Hampshire'], ['NJ', 'New Jersey'], ['NM', 'New Mexico'], ['NY', 'New York'], ['NC', 'North Carolina'], ['ND', 'North Dakota'], ['OH', 'Ohio'], ['OK', 'Oklahoma'], ['OR', 'Oregon'], ['RI', 'Rhode Island'], ['SC', 'South Carolina'], ['SD', 'South Dakota'], ['TN', 'Tennessee'], ['TX', 'Texas'], ['UT', 'Utah'], ['VT', 'Vermont'], ['WA', 'Washington'], ['WI', 'Wisconsin'], ['WY', 'Wyoming']]
+	// Options for a state picker; a saved value that isn't a state stays visible so it can be corrected.
+	const stateOptions = (current, blank) => {
+		const cur = String(current || '').toUpperCase()
+		const list = [['', blank || 'Pick a state…']]
+		if (cur && !STATES.some(([c]) => c === cur)) list.push([cur, cur + ' (not a US state: pick one)'])
+		return list.concat(STATES.map(([c, n]) => [c, c + ' · ' + n]))
+	}
+	window.CrewLedger = { h, api, prepareFile, uploadFile, STATES, stateOptions }
 })()

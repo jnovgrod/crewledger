@@ -23,7 +23,7 @@
 		tried: false, errors: [], editingId: null, picker: false, query: '', sections: null, closedPrompt: null, saving: false, flash: '',
 	}
 
-	const { h, api, prepareFile, uploadFile } = window.CrewLedger
+	const { h, api, prepareFile, uploadFile, STATES, stateOptions } = window.CrewLedger
 
 	const addDays = (iso, n) => {
 		const d = new Date(iso + 'T12:00:00')
@@ -219,7 +219,7 @@
 		return w
 	}
 	function whereMissing(w, job) {
-		return w.location === 'site' && !(job && job.siteState) && !/^[A-Za-z]{2}$/.test((w.siteState || '').trim())
+		return w.location === 'site' && !(job && job.siteState) && !STATES.some(([c]) => c === (w.siteState || '').trim().toUpperCase())
 	}
 	function whereField(w, job, ro, label, tried) {
 		const shops = [...(state.me.shops || [])].sort((a, b) => (b.id === homeShopId()) - (a.id === homeShopId()))
@@ -238,11 +238,12 @@
 			h('div', { class: 'cl-chips' }, chips),
 			needSite ? h('div', { class: 'cl-chips' },
 				h('input', { class: 'cl-input', style: 'flex:1;min-width:140px', value: w.sitePlace || '', disabled: ro, placeholder: 'Town', 'aria-label': 'Job site town', oninput: (e) => { w.sitePlace = e.target.value } }),
-				h('input', { class: 'cl-input' + (tried && whereMissing(w, job) ? ' err' : ''), style: 'width:64px;text-transform:uppercase', maxlength: '2', value: w.siteState || '', disabled: ro, placeholder: 'ST', 'aria-label': 'Job site state', oninput: (e) => { w.siteState = e.target.value } }),
+				h('select', { class: 'cl-input' + (tried && whereMissing(w, job) ? ' err' : ''), style: 'width:auto;min-width:120px', disabled: ro, 'aria-label': 'Job site state', onchange: (e) => { w.siteState = e.target.value } },
+					stateOptions(w.siteState, 'State…').map(([c, t]) => h('option', { value: c, selected: c === (w.siteState || '').toUpperCase() }, t))),
 				h('input', { class: 'cl-input', style: 'flex:1;min-width:160px', value: w.siteCounty || '', disabled: ro, placeholder: 'County or city (if known)', 'aria-label': 'Job site county', list: 'cl-localities', oninput: (e) => { w.siteCounty = e.target.value } }),
 				h('datalist', { id: 'cl-localities' }, ((state.me.shops || []).find((x) => x.code === job.companyCode) || { localities: [] }).localities.map((n) => h('option', { value: n })))) : null,
 			needSite ? h('span', { class: 'cl-muted' }, 'This job has no site yet. The town and state you type are kept on the job.') : null,
-			tried && whereMissing(w, job) ? h('span', { class: 'cl-warn' }, 'Type the job site’s town and state.') : null)
+			tried && whereMissing(w, job) ? h('span', { class: 'cl-warn' }, 'Type the job site’s town and pick its state.') : null)
 	}
 
 	// --- crew sheets (foremen) ---------------------------------------------------
@@ -750,7 +751,10 @@
 						h('span', { class: 'cl-label' }, 'Type of work'),
 						h('div', { class: 'cl-chips' }, WORK.map(([k, l]) => h('button', { class: 'cl-chip' + (d.workType === k ? ' on' : ''), onclick: () => { d.workType = k; render() } }, l)))),
 					input('sitePlace', 'Job site town', 'Leave empty for shop work'),
-					input('siteState', 'State', 'e.g. VA', { maxlength: 2, style: 'width:80px' }),
+					h('label', { class: 'cl-field' },
+						h('span', { class: 'cl-label' }, 'State'),
+						h('select', { class: 'cl-input', style: 'width:auto', onchange: (e) => { d.siteState = e.target.value } },
+							stateOptions(d.siteState, '—').map(([c, t]) => h('option', { value: c, selected: c === (d.siteState || '') }, t)))),
 					h('label', { class: 'cl-field' },
 						h('span', { class: 'cl-label' }, 'Notes for the estimator'),
 						h('textarea', { class: 'cl-input', rows: 3, oninput: (e) => { d.notes = e.target.value } }, d.notes || ''))),

@@ -61,8 +61,8 @@ class EntryRules {
 		}
 		if (!in_array($location, ['shop', 'site'], true)) {
 			$errors[] = 'Where must be shop or site.';
-		} elseif ($location === 'site' && $job !== null && ($job->getSiteState() ?? '') === '' && !preg_match('/^[A-Z]{2}$/', strtoupper(trim((string)$typedSiteState)))) {
-			$errors[] = 'Type the job site’s town and state (two letters).';
+		} elseif ($location === 'site' && $job !== null && ($job->getSiteState() ?? '') === '' && !UsStates::valid($typedSiteState)) {
+			$errors[] = 'Type the job site’s town and state (pick the state from the list).';
 		}
 		if ($job !== null && self::isClosedJob($job, $today) && !in_array($tag, self::TAGS, true)) {
 			$errors[] = 'Say whether this is added work, warranty or rework.';
