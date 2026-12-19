@@ -57,6 +57,7 @@ class ReceiptService {
 		private LoggerInterface $logger,
 		private TaskManager $tasks,
 		private PoMapper $pos,
+		private \OCA\CrewLedger\Db\SupplierMapper $suppliers,
 	) {
 	}
 
@@ -239,6 +240,27 @@ class ReceiptService {
 		$r->setPaidHow($how);
 		if (array_key_exists('vendor', $d)) {
 			$r->setVendor(mb_substr(trim((string)$d['vendor']), 0, 128) ?: null);
+		}
+		// 0.7.3: bought on our terms (invoiced later). The supplier is picked from those the company has
+		// terms with; on the phone that's the only way to say "invoiced".
+		if (array_key_exists('supplierId', $d)) {
+			$sid = $d['supplierId'] === null || $d['supplierId'] === '' ? null : (int)$d['supplierId'];
+			$sup = $sid ? $this->suppliers->getById($sid) : null;
+			if ($sid !== null && $sup === null) {
+				$errors[] = 'Unknown supplier.';
+			}
+			$r->setSupplierId($sup === null ? null : (int)$sup->getId());
+			if ($sup !== null) {
+				$r->setVendor((string)$sup->getName());
+			}
+		}
+		if ($how === 'invoice' && !$office) {
+			$sup = $r->getSupplierId() ? $this->suppliers->getById((int)$r->getSupplierId()) : null;
+			if ($sup === null) {
+				$errors[] = 'Pick the supplier we have terms with.';
+			} elseif ($r->getCompanyId() && ($sup->getActive() === false || !array_key_exists((string)$r->getCompanyId(), SupplierService::termsOf($sup)))) {
+				$errors[] = $sup->getName() . ' isn’t on the terms list for this job’s company. Pay another way, or ask the office.';
+			}
 		}
 		if (array_key_exists('docDate', $d) || $r->getDocDate() === null) {
 			[$v, $e] = self::date($d['docDate'] ?? '', false, 'date');
@@ -489,8 +511,18 @@ class ReceiptService {
 			'personName' => $person?->getDisplayName(),
 			'poNumber' => $r->getPoId() ? $this->pos->getById((int)$r->getPoId())?->getNumber() : null,
 			'open' => in_array($r->getPaidHow(), ['personal', 'invoice'], true) && $r->getSettledAt() === null,
+			// 0.7.3: bought on terms, the supplier's invoice not entered yet (the office adds its number)
+			'invoiceToCome' => self::invoiceToCome($r),
 			'ocrPending' => $r->getOcrState() === 'pending',
 		];
+	}
+
+	/**
+	 * Bought on our terms from the phone (a supplier picked from the terms list, 0.7.3) and the
+	 * supplier's invoice not entered yet. Invoices the office typed without a number don't count.
+	 */
+	public static function invoiceToCome(Receipt $r): bool {
+		return $r->getPaidHow() === 'invoice' && $r->getSupplierId() !== null && ($r->getInvoiceNumber() ?? '') === '' && $r->getSettledAt() === null;
 	}
 
 	/** @return list<array<string, mixed>> the person's own, newest first */
@@ -545,7 +577,8 @@ class ReceiptService {
 			}
 			$open = in_array($r->getPaidHow(), ['personal', 'invoice'], true) && $r->getSettledAt() === null;
 			$status = (string)($f['status'] ?? 'all');
-			if (($status === 'open' && !$open) || ($status === 'paid' && $open)) {
+			$toCome = self::invoiceToCome($r);
+			if (($status === 'open' && !$open) || ($status === 'paid' && $open) || ($status === 'tocome' && !$toCome)) {
 				continue;
 			}
 			$jid = (int)$r->getJobId();

@@ -304,6 +304,7 @@
 			'Site county or city': 'The county (or independent city) where the job is. It decides the locality number in the full reference and the locality on the Hours by state and locality report. Use the name as it’s written in the company’s locality list.',
 			'Job site town': 'The town where the crew works on site. Leave it empty for shop-only work; the crew then picks the shop as where they worked.',
 			'Job site state': 'Picked from the list of US states. Hours worked on site count in this state for workers’ comp, withholding and prevailing wage; changing it changes the job’s site hours too.',
+			'We have terms': 'We buy from this supplier on account and they invoice us. The phone then offers “Invoiced (we have terms)” for this supplier on that company’s jobs; the office adds the supplier’s invoice number, due date and final amount to that same receipt when the invoice comes.',
 			'Hours with an old job site': 'Hours saved with a place that isn’t their job’s site now, usually because the job’s town or state was corrected after they were entered. Fix all gives them the job’s site, closed pay periods included; then reopen and close those periods to get new payroll sheets.',
 			'Sales reference': 'The sales rep’s own job number for this job, if it’s one of his. Used on the sales rep sign-off sheet.',
 			'Prevailing wage job': 'Tick if the contract requires prevailing (Davis-Bacon or state) wages. You can then enter the wage determination and the rates for each classification on this job.',
@@ -1953,7 +1954,7 @@
 	const RPAID = { card: 'Company card', personal: 'Paid personally', invoice: 'Invoice to pay', company: 'Company check or cash' }
 	const money2 = (v) => (v === null || v === undefined || v === '' ? '' : '$' + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 	const rStatus = (x) => x.paidHow === 'personal' ? (x.settledAt ? 'Paid back ' + fmtDay(x.settledAt) : 'To pay back')
-		: x.paidHow === 'invoice' ? (x.settledAt ? 'Paid ' + fmtDay(x.settledAt) : 'Unpaid' + (x.dueDate ? ', due ' + fmtDay(x.dueDate) : '')) : ''
+		: x.paidHow === 'invoice' ? (x.settledAt ? 'Paid ' + fmtDay(x.settledAt) : x.invoiceToCome ? 'Invoice not in yet (add its number)' : 'Unpaid' + (x.dueDate ? ', due ' + fmtDay(x.dueDate) : '')) : ''
 	const rQuery = () => {
 		const f = state.rf
 		const p = new URLSearchParams()
@@ -1984,7 +1985,7 @@
 					state.data.companies.map((c) => h('option', { value: String(c.id), selected: f.company === String(c.id) }, c.code))),
 				h('input', { type: 'month', 'aria-label': 'Month', value: f.month, onchange: set('month') }),
 				h('select', { 'aria-label': 'Status', onchange: set('status') },
-					[['all', 'All'], ['open', 'Still owed (to pay / pay back)'], ['paid', 'Settled']].map(([k, l]) => h('option', { value: k, selected: f.status === k }, l))),
+					[['all', 'All'], ['open', 'Still owed (to pay / pay back)'], ['tocome', 'Bought on terms, invoice not in yet'], ['paid', 'Settled']].map(([k, l]) => h('option', { value: k, selected: f.status === k }, l))),
 				h('select', { 'aria-label': 'How paid', onchange: set('how') }, h('option', { value: '' }, 'Any way paid'),
 					Object.entries(RPAID).map(([k, l]) => h('option', { value: k, selected: f.how === k }, l))),
 				h('input', { 'aria-label': 'Search receipts', placeholder: 'Vendor, job, invoice #, who', value: f.q,
@@ -2239,7 +2240,8 @@
 		const T = PU()
 		if (T.suppliers === null) { purLoadSuppliers(); return [h('p', {}, 'Loading…')] }
 		const I = T.imp
-		const buys = (s) => Object.entries(s.buysFor || {}).map(([cid, acct]) => companyName(Number(cid)) + (acct ? ' #' + acct : '')).join(', ')
+		const buys = (s) => Object.entries(s.buysFor || {}).map(([cid, acct]) => companyName(Number(cid)) + (acct ? ' #' + acct : '')
+			+ (Object.prototype.hasOwnProperty.call(s.termsFor || {}, cid) ? ' (terms' + (s.termsFor[cid] ? ': ' + s.termsFor[cid] : '') + ')' : '')).join(', ')
 		return [
 			h('div', { class: 'clo-toolbar' },
 				h('input', { 'aria-label': 'Search suppliers', placeholder: 'Name, contact, phone', value: T.sq || '', oninput: (e) => { T.sq = e.target.value; render() } }),
@@ -2331,7 +2333,7 @@
 		state.editing = 'supplier'
 		state.errors = []
 		state.notes = []
-		state.draft = s ? { ...s, buysFor: { ...(s.buysFor || {}) } } : { active: true, buysFor: {} }
+		state.draft = s ? { ...s, buysFor: { ...(s.buysFor || {}) }, termsFor: { ...(s.termsFor || {}) } } : { active: true, buysFor: {}, termsFor: {} }
 		render()
 	}
 	function supplierPanel() {
@@ -2347,9 +2349,12 @@
 				state.data.companies.map((c) => {
 					const k = String(c.id)
 					const on = Object.prototype.hasOwnProperty.call(d.buysFor, k)
-					return h('div', { style: 'display:flex;gap:8px;align-items:center' },
-						h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', checked: on, onchange: () => { if (on) delete d.buysFor[k]; else d.buysFor[k] = ''; render() } }), ' ', c.code),
-						on ? h('input', { 'aria-label': c.code + ' account number', placeholder: 'Account number', value: d.buysFor[k] || '', oninput: (e) => { d.buysFor[k] = e.target.value } }) : null)
+					return h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
+						h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', checked: on, onchange: () => { if (on) { delete d.buysFor[k]; delete d.termsFor[k] } else d.buysFor[k] = ''; render() } }), ' ', c.code),
+						on ? h('input', { 'aria-label': c.code + ' account number', placeholder: 'Account number', value: d.buysFor[k] || '', oninput: (e) => { d.buysFor[k] = e.target.value } }) : null,
+						// 0.7.3: we have terms here (bought on account, invoiced later): the phone offers "Invoiced"
+						on ? h('label', { class: 'clo-check', style: 'white-space:nowrap' }, h('input', { type: 'checkbox', checked: Object.prototype.hasOwnProperty.call(d.termsFor, k), onchange: (e) => { if (e.target.checked) d.termsFor[k] = ''; else delete d.termsFor[k]; render() } }), ' We have terms') : null,
+						on && Object.prototype.hasOwnProperty.call(d.termsFor, k) ? h('input', { 'aria-label': c.code + ' terms', placeholder: 'e.g. Net 30', style: 'width:110px', value: d.termsFor[k] || '', oninput: (e) => { d.termsFor[k] = e.target.value } }) : null)
 				})),
 			field(['notes', 'Notes', 'textarea', 'e.g. won’t ship to one company, minimum order, cut charges']),
 			field(['active', 'Active (shown when picking a supplier)', 'check']),

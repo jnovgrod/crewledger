@@ -823,7 +823,7 @@
 
 	function receiptStatus(x) {
 		if (x.paidHow === 'personal') return x.settledAt ? 'Paid back ' + x.settledAt : 'To pay you back'
-		if (x.paidHow === 'invoice') return x.settledAt ? 'Paid ' + x.settledAt : 'Unpaid' + (x.dueDate ? ', due ' + x.dueDate : '')
+		if (x.paidHow === 'invoice') return x.settledAt ? 'Paid ' + x.settledAt : x.invoiceToCome ? 'Invoice to come' : 'Unpaid' + (x.dueDate ? ', due ' + x.dueDate : '')
 		return ''
 	}
 
@@ -862,6 +862,7 @@
 		const D = R.data
 		const job = D.jobs.find((j) => String(j.id) === String(d.jobId))
 		const co = job ? D.companies.find((c) => c.id === job.companyId) : null
+		const termList = job ? ((D.terms || {})[String(job.companyId)] || []) : []
 		const input = (key, label, extra) => h('label', { class: 'cl-field' },
 			h('span', { class: 'cl-label' }, label),
 			h('input', Object.assign({ class: 'cl-input', value: d[key] || '', oninput: (e) => { d[key] = e.target.value } }, extra || {})))
@@ -898,14 +899,20 @@
 					h('option', { value: '' }, 'No'),
 					D.pos.filter((x) => !d.jobId || String(x.jobId) === String(d.jobId) || String(x.id) === String(d.poId)).map((x) => h('option', { value: String(x.id), selected: String(x.id) === String(d.poId || '') }, `${x.number} ${x.supplierName || ''}`)))) : null,
 			h('div', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'How was it paid?'),
-				// Invoices to pay are the office's; the field picks between these three.
-				chips('paidHow', Object.fromEntries(Object.entries(D.paid).filter(([k]) => k !== 'invoice' || d.paidHow === 'invoice')))),
+				// 0.7.3: "Invoiced (we have terms)" only when the job's company has terms with a supplier.
+				chips('paidHow', Object.fromEntries(Object.entries(D.paid).filter(([k]) => k !== 'invoice' || termList.length || d.paidHow === 'invoice')
+					.map(([k, l]) => [k, k === 'invoice' ? 'Invoiced (we have terms)' : l])))),
+			d.paidHow === 'invoice' ? h('div', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Which supplier?'),
+				termList.length
+					? h('div', { class: 'cl-chips' }, termList.map((s) => h('button', { class: 'cl-chip' + (String(d.supplierId) === String(s.id) ? ' on' : ''), onclick: () => { d.supplierId = s.id; d.vendor = s.name; render() } }, s.name + (s.terms ? ' · ' + s.terms : ''))))
+					: h('span', { class: 'cl-warn' }, job ? 'This job’s company has no terms with any supplier. Pick another way it was paid.' : 'Pick the job first.'),
+				h('span', { class: 'cl-muted' }, 'The supplier bills us. The office adds their invoice when it comes.')) : null,
 			d.paidHow === 'card' ? (co && co.cards.length
 				? h('div', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Which card?'),
 					h('div', { class: 'cl-chips' }, co.cards.map((c) => h('button', { class: 'cl-chip' + (d.card === c ? ' on' : ''), onclick: () => { d.card = c; render() } }, c))))
 				: input('card', 'Which card? (last 4 digits)', { inputmode: 'numeric', maxlength: 30 })) : null,
-			input('vendor', 'Vendor', { placeholder: 'e.g. the supply house' }),
-			input('amount', 'Amount', { inputmode: 'decimal', placeholder: '0.00' }),
+			d.paidHow !== 'invoice' ? input('vendor', 'Vendor', { placeholder: 'e.g. the supply house' }) : null,
+			input('amount', d.paidHow === 'invoice' ? 'Amount on the ticket (if it shows one)' : 'Amount', { inputmode: 'decimal', placeholder: '0.00' }),
 			input('docDate', 'Date', { type: 'date' }),
 			h('label', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Note'),
 				h('textarea', { class: 'cl-input', rows: 2, oninput: (e) => { d.note = e.target.value } }, d.note || '')),
@@ -916,6 +923,7 @@
 				onclick: async () => {
 					R.errors = []
 					if (!d.jobId) R.errors.push('Pick the job or overhead code.')
+					if (d.paidHow === 'invoice' && !d.supplierId) R.errors.push('Pick the supplier we have terms with.')
 					if (!d.id && !R.files.length) R.errors.push('Add a photo or scan.')
 					if (R.errors.length) { render(); return }
 					R.saving = true; R.flash = 'Sending…'; render()
@@ -926,7 +934,7 @@
 						if (!token) { R.saving = false; R.errors = ['A photo didn’t send. Check the connection and try again.']; render(); return }
 						uploads.push({ token, name: f.name })
 					}
-					const body = { kind: d.kind || 'receipt', paidHow: d.paidHow, jobId: Number(d.jobId), card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, note: d.note, poId: d.poId ? Number(d.poId) : null }
+					const body = { kind: d.kind || 'receipt', paidHow: d.paidHow, jobId: Number(d.jobId), card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, note: d.note, poId: d.poId ? Number(d.poId) : null, supplierId: d.paidHow === 'invoice' ? Number(d.supplierId) : null }
 					const r = d.id ? await api('POST', '/receipt-update', { id: d.id, data: body }) : await api('POST', '/receipts', { data: Object.assign(body, { uploads }) })
 					R.saving = false
 					if (!r.ok) { R.flash = ''; R.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }

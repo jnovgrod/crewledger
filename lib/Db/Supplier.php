@@ -22,6 +22,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setAddress(?string $address)
  * @method ?string getCompanies()
  * @method void setCompanies(?string $companies)
+ * @method ?string getTerms()
+ * @method void setTerms(?string $terms)
  * @method ?string getNotes()
  * @method void setNotes(?string $notes)
  * @method ?bool getActive()
@@ -40,6 +42,7 @@ class Supplier extends Entity implements JsonSerializable {
 	protected $phone = null;
 	protected $address = null;
 	protected $companies = null;
+	protected $terms = null;
 	protected $notes = null;
 	protected $active = null;
 	protected $createdBy = null;
@@ -53,6 +56,7 @@ class Supplier extends Entity implements JsonSerializable {
 		$this->addType('phone', 'string');
 		$this->addType('address', 'string');
 		$this->addType('companies', 'string');
+		$this->addType('terms', 'string');
 		$this->addType('notes', 'string');
 		$this->addType('active', 'boolean');
 		$this->addType('createdBy', 'string');
@@ -69,6 +73,7 @@ class Supplier extends Entity implements JsonSerializable {
 			'phone' => $this->phone,
 			'address' => $this->address,
 			'companies' => $this->companies,
+			'terms' => $this->terms,
 			'notes' => $this->notes,
 			'active' => $this->active,
 			'createdBy' => $this->createdBy,

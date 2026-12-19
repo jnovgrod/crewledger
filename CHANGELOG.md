@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.3 – 2026-12-19
+- **Invoiced (we have terms) on phone receipts:** suppliers on Purchasing › Suppliers get a **We have terms** tick (and the terms, e.g. Net 30) for each company that buys there. On the phone, a receipt on that company's job can then be marked **Invoiced (we have terms)**: pick the supplier from that company's terms list, photo the counter ticket or packing slip, and type the amount if it shows one. The office Receipts tab lists these as **invoice not in yet**; when the supplier's invoice comes, the office adds its number, due date and final amount to the same receipt, so the cost is counted once. Suppliers without terms (or not active) can't be picked; the phone shows names and terms only, never account numbers.
+- Backups and setup files carry each supplier's terms (`"terms": {"LT": "Net 30"}`).
 ## 0.7.2 – 2026-12-19
 - **Payroll sheets go to the payroll reports folder:** closing a pay period saves the payroll sheet (and the sales rep sign-off sheet) in the payroll reports folder set on the Reports tab, in a folder per company and year (e.g. LT/2026). Without that folder, or if the person closing can't add files there, it goes to their own Files › CrewLedger/Payroll as before, and the screen says why.
 - **Hours with an old job site:** Approve time lists site hours saved with a place that isn't their job's site now (hours entered before the job's town or state was corrected), with what they were saved as, their dates and the closed pay periods they're in. **Fix all** gives them the job's site and says which pay periods to reopen and close again for new payroll sheets. Jobs whose state isn't a US state are listed to correct on the Jobs tab. Approvers only; logged.

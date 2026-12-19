@@ -53,6 +53,15 @@ class ExportService {
 				$by[$codes[$cid] ?? $cid] = $acct;
 			}
 			$row['companies'] = $by;
+			// 0.7.3: terms by company code, loadable back like companies
+			$terms = [];
+			foreach (SupplierService::termsOf($s) as $cid => $t) {
+				$terms[$codes[$cid] ?? $cid] = $t;
+			}
+			unset($row['terms']);
+			if ($terms !== []) {
+				$row['terms'] = $terms;
+			}
 			$out[] = $row;
 		}
 		return $out;

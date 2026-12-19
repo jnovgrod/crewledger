@@ -54,9 +54,53 @@ class SupplierService {
 		return $out;
 	}
 
+	/**
+	 * Companies that have terms with the supplier (bought on account, invoiced later; 0.7.3), with
+	 * the terms as typed (e.g. Net 30; may be empty). Only companies that buy there count.
+	 *
+	 * @return array<string, string> company id => terms
+	 */
+	public static function termsOf(Supplier $s): array {
+		$t = json_decode((string)$s->getTerms(), true);
+		$buys = self::companiesOf($s);
+		$out = [];
+		foreach (is_array($t) ? $t : [] as $k => $v) {
+			if (array_key_exists((string)$k, $buys)) {
+				$out[(string)$k] = is_string($v) ? $v : '';
+			}
+		}
+		return $out;
+	}
+
+	public function hasTerms(Supplier $s, int $companyId): bool {
+		return $s->getActive() !== false && array_key_exists((string)$companyId, self::termsOf($s));
+	}
+
 	/** @return array<string, mixed> */
 	public function row(Supplier $s): array {
-		return $s->jsonSerialize() + ['buysFor' => self::companiesOf($s), 'active' => $s->getActive() !== false];
+		return $s->jsonSerialize() + ['buysFor' => self::companiesOf($s), 'termsFor' => self::termsOf($s), 'active' => $s->getActive() !== false];
+	}
+
+	/**
+	 * Suppliers each company has terms with, for the phone's "Invoiced (we have terms)" (0.7.3).
+	 * Names and terms only: no account numbers or contacts.
+	 *
+	 * @return array<string, list<array{id: int, name: string, terms: string}>> company id => suppliers
+	 */
+	public function termsForPhone(): array {
+		$out = [];
+		foreach ($this->suppliers->findWhere([], 'name') as $s) {
+			if ($s->getActive() === false) {
+				continue;
+			}
+			foreach (self::termsOf($s) as $cid => $terms) {
+				$out[$cid][] = ['id' => (int)$s->getId(), 'name' => (string)$s->getName(), 'terms' => $terms];
+			}
+		}
+		foreach ($out as &$list) {
+			usort($list, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
+		}
+		return $out;
 	}
 
 	/** @return list<array<string, mixed>> */
@@ -143,6 +187,22 @@ class SupplierService {
 				$map[(string)$cid] = $a;
 			}
 			$s->setCompanies($map === [] ? null : (json_encode($map, JSON_FORCE_OBJECT) ?: null));
+		}
+		// 0.7.3: terms per company, {companyId: "Net 30"}; false/null = no terms. Only companies ticked.
+		if (array_key_exists('termsFor', $d)) {
+			$buys = self::companiesOf($s);
+			$tmap = [];
+			foreach (is_array($d['termsFor']) ? $d['termsFor'] : [] as $cid => $t) {
+				if (!array_key_exists((string)$cid, $buys) || $t === false || $t === null) {
+					continue;
+				}
+				$tmap[(string)$cid] = EntryRules::cleanText(is_scalar($t) && $t !== true ? (string)$t : '', 64) ?? '';
+			}
+			$s->setTerms($tmap === [] ? null : (json_encode($tmap, JSON_FORCE_OBJECT) ?: null));
+		} elseif (array_key_exists('buysFor', $d) && $s->getTerms() !== null) {
+			// a company no longer ticked loses its terms too
+			$keep = array_intersect_key(json_decode((string)$s->getTerms(), true) ?: [], self::companiesOf($s));
+			$s->setTerms($keep === [] ? null : (json_encode($keep, JSON_FORCE_OBJECT) ?: null));
 		}
 		if (array_key_exists('active', $d)) {
 			$s->setActive(filter_var($d['active'], FILTER_VALIDATE_BOOLEAN));
@@ -336,6 +396,18 @@ class SupplierService {
 				$buys = $have;
 			}
 			$d['buysFor'] = $buys;
+			// 0.7.3: "terms": {"LT": "Net 30"} (or a list of codes); added to what's there, never taken away
+			if (is_array($x['terms'] ?? null)) {
+				$tm = $row !== null ? self::termsOf($row) : [];
+				foreach ($x['terms'] as $k => $v) {
+					[$code, $t] = is_int($k) ? [(string)$v, ''] : [(string)$k, is_scalar($v) ? (string)$v : ''];
+					$cid = $codes[strtoupper(trim($code))] ?? null;
+					if ($cid !== null && array_key_exists((string)$cid, $buys) && (!array_key_exists((string)$cid, $tm) || ($t !== '' && ($tm[(string)$cid] === '' || $overwrite)))) {
+						$tm[(string)$cid] = $t !== '' ? $t : ($tm[(string)$cid] ?? '');
+					}
+				}
+				$d['termsFor'] = $tm;
+			}
 			$r = $this->save($d, $uid);
 			if ($r['errors'] !== []) {
 				$res['errors'][] = $name . ': ' . implode(' ', $r['errors']);

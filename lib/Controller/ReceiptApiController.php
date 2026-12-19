@@ -34,6 +34,7 @@ class ReceiptApiController extends OCSController {
 		private EntryMapper $entryMapper,
 		private PurchasingService $purchasing,
 		private ?string $userId,
+		private \OCA\CrewLedger\Service\SupplierService $supplierService,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -90,6 +91,8 @@ class ReceiptApiController extends OCSController {
 			'pos' => array_map(fn ($po) => ['id' => $po['id'], 'number' => $po['number'], 'jobId' => $po['jobId'], 'supplierName' => $po['supplierName']],
 				$this->purchasing->openForPhone($p, $office)),
 			'office' => $office,
+			// 0.7.3: suppliers each company has terms with (names and terms only), for "Invoiced"
+			'terms' => $this->supplierService->termsForPhone(),
 		]);
 	}
 
