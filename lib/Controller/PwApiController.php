@@ -32,7 +32,7 @@ class PwApiController extends OCSController {
 	}
 
 	private function office(): ?DataResponse {
-		return $this->setup->canManage($this->userId) ? null : new DataResponse(['message' => 'Office only.'], Http::STATUS_FORBIDDEN);
+		return $this->setup->canOffice($this->userId) ? null : new DataResponse(['message' => 'Office only.'], Http::STATUS_FORBIDDEN);
 	}
 
 	#[NoAdminRequired]

@@ -22,7 +22,7 @@
 - Purchasing: a supplier list, a material list per job, quote requests, purchase orders as PDFs, receiving from the phone, and invoices checked against their PO
 - Reports: job profit, labor cost, utilization, workers' comp, overtime, quotes and more, saved as spreadsheets
 - QuickBooks Online: link customers, vendors and jobs, add jobs as sub-customers, and see invoiced and paid per job]]></description>
-	<version>0.7.0</version>
+	<version>0.7.1</version>
 	<licence>agpl</licence>
 	<author mail="362876789+jnovgrod@users.noreply.github.com" homepage="https://github.com/jnovgrod">Jordan Novgrod</author>
 	<namespace>CrewLedger</namespace>

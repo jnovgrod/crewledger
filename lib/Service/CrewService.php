@@ -71,6 +71,10 @@ class CrewService {
 	private function lines(Person $foreman, int $key): array {
 		$out = [];
 		$first = $this->days->getById($key);
+		if ($first === null) {
+			// The sheet's first line was taken off: its other lines still carry its id.
+			$first = $this->days->findWhere(['sheet_id' => $key], 'id')[0] ?? null;
+		}
 		if ($first === null || $first->getForemanId() !== $foreman->getId()) {
 			return [];
 		}
@@ -409,6 +413,30 @@ class CrewService {
 			$out[] = ['name' => mb_substr($name, 0, 80), 'kind' => ($it['kind'] ?? '') === 'rental' ? 'rental' : 'owned', 'hours' => $hours];
 		}
 		return array_slice($out, 0, 20);
+	}
+
+	/**
+	 * Every time entry on the crew sheet that this crew line belongs to (0.7.1: a sheet is approved
+	 * or sent back as one).
+	 *
+	 * @return list<int> entry ids
+	 */
+	public function sheetEntryIds(int $crewDayId): array {
+		$d = $this->days->getById($crewDayId);
+		if ($d === null) {
+			return [];
+		}
+		$key = self::sheetKey($d);
+		$ids = [];
+		foreach ($this->days->findWhere(['foreman_id' => $d->getForemanId(), 'work_date' => $d->getWorkDate()], 'id') as $line) {
+			if (self::sheetKey($line) !== $key) {
+				continue;
+			}
+			foreach ($this->entries->findWhere(['crew_day_id' => (int)$line->getId()], 'id') as $e) {
+				$ids[] = (int)$e->getId();
+			}
+		}
+		return $ids;
 	}
 
 	/** @return array<int, array{foreman: ?string, sheetId: int}> crew day id => info, for approvals */

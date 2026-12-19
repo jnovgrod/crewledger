@@ -64,7 +64,7 @@ class EntryRules {
 		} elseif ($location === 'site' && $job !== null && ($job->getSiteState() ?? '') === '' && !preg_match('/^[A-Z]{2}$/', strtoupper(trim((string)$typedSiteState)))) {
 			$errors[] = 'Type the job site’s town and state (two letters).';
 		}
-		if ($job !== null && self::isClosedJob($job) && !in_array($tag, self::TAGS, true)) {
+		if ($job !== null && self::isClosedJob($job, $today) && !in_array($tag, self::TAGS, true)) {
 			$errors[] = 'Say whether this is added work, warranty or rework.';
 		}
 		if ($job !== null && $job->getKind() === 'quote' && $job->getStatus() !== 'open') {
@@ -76,8 +76,29 @@ class EntryRules {
 		return $errors;
 	}
 
-	public static function isClosedJob(Job $job): bool {
-		return in_array($job->getKind(), ['job', 'standing'], true) && $job->getStatus() === 'closed';
+	/** Days after a job is closed during which time can still be added as usual (0.7.1: "a week buffer"). */
+	public const CLOSE_GRACE_DAYS = 7;
+
+	/**
+	 * A job closed in the last week still takes time as usual, for hours not in yet when it was closed.
+	 * After that, hours on it are held until the job is reopened.
+	 */
+	public static function isClosedJob(Job $job, ?string $today = null): bool {
+		return in_array($job->getKind(), ['job', 'standing'], true) && $job->getStatus() === 'closed' && !self::inCloseGrace($job, $today);
+	}
+
+	/** The last day a closed job takes time as usual, or null (not closed, or no closing date). */
+	public static function closeGraceUntil(Job $job): ?string {
+		$closed = (string)($job->getClosedAt() ?? '');
+		if ($job->getStatus() !== 'closed' || !self::isDate($closed)) {
+			return null;
+		}
+		return (new \DateTimeImmutable($closed))->modify('+' . self::CLOSE_GRACE_DAYS . ' days')->format('Y-m-d');
+	}
+
+	public static function inCloseGrace(Job $job, ?string $today = null): bool {
+		$until = self::closeGraceUntil($job);
+		return $until !== null && ($today ?? date('Y-m-d')) <= $until;
 	}
 
 	/**

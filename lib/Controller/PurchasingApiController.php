@@ -42,7 +42,7 @@ class PurchasingApiController extends OCSController {
 	}
 
 	private function office(): bool {
-		return $this->setup->canManage($this->userId);
+		return $this->setup->canOffice($this->userId);
 	}
 
 	private function denied(): DataResponse {

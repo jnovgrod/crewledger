@@ -36,6 +36,7 @@ class TalkService {
 	private const ROOM_SERVICE = 'OCA\\Talk\\Service\\RoomService';
 	private const PARTICIPANT_SERVICE = 'OCA\\Talk\\Service\\ParticipantService';
 	private const MANAGER = 'OCA\\Talk\\Manager';
+	private const CHAT_MANAGER = 'OCA\\Talk\\Chat\\ChatManager';
 	private const TYPE_GROUP = 2;
 	private const READ_WRITE = 0;
 	private const READ_ONLY = 1;
@@ -387,6 +388,62 @@ class TalkService {
 			])));
 		$svc->setDescription($room, mb_substr($desc, 0, 2000));
 		$svc->setReadOnly($room, $closed && $lock ? self::READ_ONLY : self::READ_WRITE);
+	}
+
+	/**
+	 * Post a message in a conversation as this person (added to it first if needed).
+	 */
+	public function postAs(?string $token, string $uid, string $text): bool {
+		if (!$this->available() || !$token || ($user = $this->users->get($uid)) === null) {
+			return false;
+		}
+		try {
+			$room = $this->room($token);
+			if ($room === null) {
+				return false;
+			}
+			$this->ensureMember($room, $user);
+			$participant = Server::get(self::PARTICIPANT_SERVICE)->getParticipant($room, $uid, false);
+			Server::get(self::CHAT_MANAGER)->sendMessage($room, $participant, 'users', $uid, mb_substr($text, 0, 30000), new \DateTime());
+			return true;
+		} catch (\Throwable $e) {
+			$this->logger->warning('CrewLedger could not post in a Talk conversation', ['exception' => $e]);
+			return false;
+		}
+	}
+
+	/** The quote's shared Pictures folder, as the person who can see the quote folder (made if missing). */
+	public function quotePictures(Job $quote, string $folderUid): ?Folder {
+		if (!$quote->getFolderPath()) {
+			return null;
+		}
+		try {
+			$folder = $this->root->getUserFolder($folderUid)->get((string)$quote->getFolderPath());
+			if (!$folder instanceof Folder) {
+				return null;
+			}
+			$pics = $folder->nodeExists(self::QUOTE_SHARED) ? $folder->get(self::QUOTE_SHARED) : $folder->newFolder(self::QUOTE_SHARED);
+			return $pics instanceof Folder ? $pics : null;
+		} catch (\Throwable) {
+			return null;
+		}
+	}
+
+	/** Share one file into a conversation: it shows in the chat as a picture or file. */
+	public function shareFileInto(\OCP\Files\File $file, string $token, string $uid): bool {
+		try {
+			$share = $this->shares->newShare();
+			$share->setNode($file);
+			$share->setShareType(IShare::TYPE_ROOM);
+			$share->setSharedWith($token);
+			$share->setSharedBy($uid);
+			$share->setPermissions(Constants::PERMISSION_READ);
+			$this->shares->createShare($share);
+			return true;
+		} catch (\Throwable $e) {
+			$this->logger->warning('CrewLedger could not share a photo into a Talk conversation', ['exception' => $e]);
+			return false;
+		}
 	}
 
 	private function shareIntoRoom(Folder $folder, string $token, string $uid): void {

@@ -186,8 +186,41 @@ class ApprovalService {
 				'flags' => $personFlags,
 			];
 		}
+		// Crew sheets in this period, each approved or sent back as one (0.7.1).
+		$sheets = [];
+		foreach ($rows as $r) {
+			foreach ($r['entries'] as $row) {
+				if ($row['crew'] === null) {
+					continue;
+				}
+				$k = (string)$row['crew']['sheetId'];
+				$sheets[$k] ??= ['sheetId' => (int)$k, 'foreman' => $row['crew']['foreman'], 'date' => $row['workDate'], 'jobs' => [], 'people' => [],
+					'hours' => 0.0, 'entryIds' => [], 'statuses' => [], 'flags' => [], 'reviewNote' => null];
+				$sheets[$k]['jobs'][$row['job']['number'] ?? '?'] = true;
+				$sheets[$k]['people'][$r['person']['displayName'] ?? '?'] = true;
+				$sheets[$k]['hours'] += (float)$row['hours'];
+				$sheets[$k]['entryIds'][] = (int)$row['id'];
+				$sheets[$k]['statuses'][(string)$row['status']] = true;
+				foreach ($row['flags'] as $f) {
+					$sheets[$k]['flags'][$f] = true;
+				}
+				$sheets[$k]['reviewNote'] ??= $row['reviewNote'] ?? null;
+			}
+		}
+		$sheets = array_values(array_map(function ($x) {
+			$st = array_keys($x['statuses']);
+			$x['status'] = count($st) === 1 ? $st[0] : (in_array('sent_back', $st, true) ? 'sent_back' : (in_array('pending_reopen', $st, true) ? 'pending_reopen' : 'submitted'));
+			$x['jobs'] = array_keys($x['jobs']);
+			$x['people'] = array_keys($x['people']);
+			$x['flags'] = array_keys($x['flags']);
+			$x['hours'] = round($x['hours'], 2);
+			unset($x['statuses']);
+			return $x;
+		}, $sheets));
+		usort($sheets, fn ($a, $b) => [$a['date'], (string)$a['foreman']] <=> [$b['date'], (string)$b['foreman']]);
 		$period = $this->period($c, $start);
 		return [
+			'sheets' => $sheets,
 			'company' => $c->jsonSerialize(),
 			'start' => $start,
 			'end' => $end,
@@ -273,33 +306,76 @@ class ApprovalService {
 	}
 
 	/**
+	 * The entries to act on for one picked entry: itself, or every entry on its crew sheet
+	 * (0.7.1: crew sheets are approved, sent back and un-approved as one).
+	 *
+	 * @return array{0: list<Entry>, 1: ?string} [entries, "foreman's crew sheet on date" or null]
+	 */
+	private function group(Entry $e): array {
+		if ($e->getCrewDayId() === null) {
+			return [[$e], null];
+		}
+		$out = [];
+		foreach ($this->crew->sheetEntryIds((int)$e->getCrewDayId()) as $id) {
+			$x = $this->entries->getById($id);
+			if ($x !== null) {
+				$out[] = $x;
+			}
+		}
+		$info = $this->crew->info([(int)$e->getCrewDayId()])[(int)$e->getCrewDayId()] ?? null;
+		return [$out ?: [$e], ($info['foreman'] ?? 'The foreman') . '’s crew sheet for ' . $e->getWorkDate()];
+	}
+
+	/**
 	 * @param list<int> $ids
 	 * @return array{approved: int, skipped: list<string>}
 	 */
 	public function approve(array $ids, string $uid): array {
 		$n = 0;
 		$skipped = [];
+		$done = [];
 		foreach ($ids as $id) {
+			if (isset($done[(int)$id])) {
+				continue;
+			}
 			/** @var ?Entry $e */
 			$e = $this->entries->getById((int)$id);
 			if ($e === null) {
 				continue;
 			}
-			if ($e->getStatus() !== 'submitted') {
-				$skipped[] = "#$id is " . str_replace('_', ' ', (string)$e->getStatus());
+			[$group, $sheet] = $this->group($e);
+			foreach ($group as $x) {
+				$done[(int)$x->getId()] = true;
+			}
+			// All or nothing: a sheet with a line that can't be approved stays as it is.
+			$why = null;
+			foreach ($group as $x) {
+				if (!in_array($x->getStatus(), ['submitted', 'approved'], true)) {
+					$why = $sheet === null ? "#{$x->getId()} is " . str_replace('_', ' ', (string)$x->getStatus())
+						: 'a line on it is ' . str_replace(['pending_reopen', 'sent_back', '_'], ['held on a closed job', 'sent back', ' '], (string)$x->getStatus());
+					break;
+				}
+				if ($x->getStatus() === 'submitted' && ($err = $this->editable($x))) {
+					$why = $err;
+					break;
+				}
+			}
+			if ($why !== null) {
+				$skipped[] = $sheet === null ? $why : $sheet . ' wasn’t approved: ' . $why . '.';
 				continue;
 			}
-			if ($err = $this->editable($e)) {
-				$skipped[] = $err;
-				continue;
+			foreach ($group as $x) {
+				if ($x->getStatus() !== 'submitted') {
+					continue;
+				}
+				$x->setStatus('approved');
+				$x->setReviewNote(null);
+				$x->setReviewedBy($uid);
+				$x->setReviewedAt($this->time->getTime());
+				$this->entries->update($x);
+				$this->log('entry', $x->getId(), 'approve', $sheet, $uid);
+				$n++;
 			}
-			$e->setStatus('approved');
-			$e->setReviewNote(null);
-			$e->setReviewedBy($uid);
-			$e->setReviewedAt($this->time->getTime());
-			$this->entries->update($e);
-			$this->log('entry', $e->getId(), 'approve', null, $uid);
-			$n++;
 		}
 		return ['approved' => $n, 'skipped' => array_values(array_unique($skipped))];
 	}
@@ -315,20 +391,28 @@ class ApprovalService {
 		if ($e === null) {
 			return ['That entry no longer exists.'];
 		}
-		if ($err = $this->editable($e)) {
-			return [$err];
+		[$group, $sheet] = $this->group($e);
+		foreach ($group as $x) {
+			if ($err = $this->editable($x)) {
+				return [$sheet === null ? $err : $sheet . ' has a line in a closed pay period. ' . $err];
+			}
 		}
-		$e->setStatus('sent_back');
-		$e->setReviewNote(mb_substr($note, 0, 500));
-		$e->setReviewedBy($uid);
-		$e->setReviewedAt($this->time->getTime());
-		$this->entries->update($e);
-		$this->log('entry', $id, 'send_back', $note, $uid);
+		foreach ($group as $x) {
+			if ($x->getStatus() === 'pending_reopen') {
+				continue;
+			}
+			$x->setStatus('sent_back');
+			$x->setReviewNote(mb_substr($note, 0, 500));
+			$x->setReviewedBy($uid);
+			$x->setReviewedAt($this->time->getTime());
+			$this->entries->update($x);
+			$this->log('entry', (int)$x->getId(), 'send_back', $note, $uid);
+		}
 		return [];
 	}
 
 	/**
-	 * Undo an approval so the entry can be sent back or fixed.
+	 * Undo an approval so the entry (or its whole crew sheet) can be sent back or fixed.
 	 *
 	 * @return list<string> errors
 	 */
@@ -338,14 +422,22 @@ class ApprovalService {
 		if ($e === null || $e->getStatus() !== 'approved') {
 			return ['Only approved entries can be un-approved.'];
 		}
-		if ($err = $this->editable($e)) {
-			return [$err];
+		[$group, $sheet] = $this->group($e);
+		foreach ($group as $x) {
+			if ($x->getStatus() === 'approved' && ($err = $this->editable($x))) {
+				return [$sheet === null ? $err : $sheet . ' has a line in a closed pay period. ' . $err];
+			}
 		}
-		$e->setStatus('submitted');
-		$e->setReviewedBy(null);
-		$e->setReviewedAt(null);
-		$this->entries->update($e);
-		$this->log('entry', $id, 'unapprove', null, $uid);
+		foreach ($group as $x) {
+			if ($x->getStatus() !== 'approved') {
+				continue;
+			}
+			$x->setStatus('submitted');
+			$x->setReviewedBy(null);
+			$x->setReviewedAt(null);
+			$this->entries->update($x);
+			$this->log('entry', (int)$x->getId(), 'unapprove', $sheet, $uid);
+		}
 		return [];
 	}
 

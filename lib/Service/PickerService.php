@@ -44,7 +44,9 @@ class PickerService {
 		$hidden = EntryService::OFFICE_ONLY;
 		$map = fn (array $list) => array_values(array_map(fn (Job $j) => array_diff_key($j->jsonSerialize(), $hidden)
 			+ ['companyCode' => ($cos[(int)$j->getCompanyId()] ?? null)?->getCode(), 'reference' => JobCode::reference($j, $cos[(int)$j->getCompanyId()] ?? null),
-				'quoting' => isset($quoting[(int)$j->getId()])], $list));
+				'quoting' => isset($quoting[(int)$j->getId()]),
+				// Closed in the last week: time still goes in as usual until this day (0.7.1).
+				'closingUntil' => EntryRules::inCloseGrace($j, $today) ? EntryRules::closeGraceUntil($j) : null], $list));
 		$multi = (bool)$person->getMultiCompany();
 
 		if ($query !== '') {
@@ -68,6 +70,12 @@ class PickerService {
 					}
 				}
 			}
+			foreach ($closed as $i => $j) {
+				if (EntryRules::inCloseGrace($j, $today)) {
+					$open[] = $j;
+					unset($closed[$i]);
+				}
+			}
 			return [
 				'active' => $map(array_filter($open, fn (Job $j) => in_array($j->getKind(), ['job', 'standing', 'overhead', 'timeoff'], true))),
 				'quotes' => $map(array_filter($open, fn (Job $j) => $j->getKind() === 'quote')),
@@ -83,13 +91,20 @@ class PickerService {
 		} else {
 			$own = $companyId === null ? [] : $this->jobs->findWhere(['company_id' => $companyId, 'status' => 'open'], 'number');
 		}
+		// Jobs closed in the last week still show with the open ones.
+		foreach ($this->jobs->findWhere(['status' => 'closed'], 'number') as $j) {
+			if (in_array($j->getKind(), ['job', 'standing'], true) && EntryRules::inCloseGrace($j, $today)
+				&& ($multi || $j->getCompanyId() === $companyId)) {
+				$own[] = $j;
+			}
+		}
 		$since = (new \DateTimeImmutable($today))->modify('-14 days')->format('Y-m-d');
 		$recentIds = $this->entries->recentJobIds($person->getId(), $since);
 		$recent = [];
 		foreach ($recentIds as $id) {
 			/** @var ?Job $j */
 			$j = $this->jobs->getById($id);
-			if ($j !== null && $j->getStatus() === 'open' && !$j->getPinned()) {
+			if ($j !== null && ($j->getStatus() === 'open' || EntryRules::inCloseGrace($j, $today)) && !$j->getPinned()) {
 				$recent[] = $j;
 			}
 		}

@@ -40,7 +40,7 @@ class ReceiptFileController extends Controller {
 		$r = $this->receipts->getReceipt($id);
 		$uid = (string)$this->userId;
 		$p = $this->userId === null ? null : $this->entries->personForUser($uid);
-		if ($r === null || $this->userId === null || !$this->receipts->canSee($r, $p, $uid, $this->setup->canManage($uid))) {
+		if ($r === null || $this->userId === null || !$this->receipts->canSee($r, $p, $uid, $this->setup->canOffice($uid))) {
 			return new DataDisplayResponse('Not found', Http::STATUS_NOT_FOUND);
 		}
 		$f = $this->receipts->file($r, $n);
@@ -57,7 +57,7 @@ class ReceiptFileController extends Controller {
 	#[NoCSRFRequired]
 	#[FrontpageRoute(verb: 'GET', url: '/receipts/export')]
 	public function export(?int $companyId = null, ?string $month = null, ?int $jobId = null, ?string $status = null, ?string $paidHow = null, ?string $q = null): Response {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return new DataDisplayResponse('Office only.', Http::STATUS_FORBIDDEN);
 		}
 		$rows = $this->receipts->list(compact('companyId', 'month', 'jobId', 'status', 'paidHow', 'q'));

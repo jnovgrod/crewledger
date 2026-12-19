@@ -15,6 +15,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setMultiCompanyFrom(?string $multiCompanyFrom)
  * @method ?bool getStartQuotes()
  * @method void setStartQuotes(?bool $startQuotes)
+ * @method ?bool getOfficeStaff()
+ * @method void setOfficeStaff(?bool $officeStaff)
  * @method void setMultiCompany(?bool $multiCompany)
  * @method ?string getUid()
  * @method void setUid(?string $uid)
@@ -83,6 +85,7 @@ class Person extends Entity implements JsonSerializable {
 	protected $quoteFollowup = null;
 	protected $multiCompany = null;
 	protected $startQuotes = null;
+	protected $officeStaff = null;
 	protected $multiCompanyFrom = null;
 	/** Sees pay rates (0.4.6). Never set by the setup file or the person form: only through PayRateService::setAccess. */
 	protected $seesRates = null;
@@ -112,6 +115,7 @@ class Person extends Entity implements JsonSerializable {
 		$this->addType('active', 'boolean');
 		$this->addType('quoteFollowup', 'boolean');
 		$this->addType('multiCompanyFrom', 'string');
+		$this->addType('officeStaff', 'boolean');
 		$this->addType('startQuotes', 'boolean');
 		$this->addType('multiCompany', 'boolean');
 		$this->addType('seesRates', 'boolean');
@@ -143,6 +147,7 @@ class Person extends Entity implements JsonSerializable {
 			'quoteFollowup' => $this->quoteFollowup,
 			'multiCompany' => $this->multiCompany,
 			'startQuotes' => $this->startQuotes,
+			'officeStaff' => $this->officeStaff,
 			'multiCompanyFrom' => $this->multiCompanyFrom,
 			'seesRates' => (bool)$this->seesRates,
 			'pwClass' => $this->pwClass,

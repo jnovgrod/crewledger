@@ -152,6 +152,24 @@ class TimeApiController extends OCSController {
 		return new DataResponse($r, $r['errors'] === [] ? Http::STATUS_CREATED : Http::STATUS_UNPROCESSABLE_ENTITY);
 	}
 
+	/**
+	 * Photos for a quote started from the phone (each sent in pieces first): filed in the quote's
+	 * Pictures folder and posted in its chat.
+	 *
+	 * @param list<string> $tokens
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/field-quote-photos')]
+	public function quotePhotos(int $quoteId, array $tokens = [], string $caption = ''): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		@set_time_limit(0);
+		$r = $this->fieldQuotes->addPhotos($person, (string)$this->userId, $quoteId, array_values(array_map('strval', $tokens)), $caption);
+		return new DataResponse($r, $r['added'] > 0 ? Http::STATUS_OK : Http::STATUS_UNPROCESSABLE_ENTITY);
+	}
+
 	/** Your time-off requests and who in your company is off coming up. */
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/timeoff')]

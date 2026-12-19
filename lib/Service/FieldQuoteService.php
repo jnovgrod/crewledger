@@ -20,7 +20,11 @@ use OCP\IUserManager;
  */
 class FieldQuoteService {
 	/** What the phone shows of a quote. */
-	private const SHOWN = ['id', 'companyId', 'number', 'status', 'customer', 'description', 'sitePlace', 'siteState', 'siteCounty', 'workType', 'talkToken', 'createdAt', 'wonJobId'];
+	private const SHOWN = ['id', 'companyId', 'number', 'status', 'customer', 'quoteContact', 'quoteContactPhone', 'description', 'sitePlace', 'siteState', 'siteCounty', 'workType', 'talkToken', 'createdAt', 'wonJobId'];
+
+	/** Photos per upload, and the picture types taken. */
+	public const MAX_PHOTOS = 20;
+	private const PHOTO_TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/heic' => 'heic', 'image/heif' => 'heic', 'image/webp' => 'webp'];
 
 	public function __construct(
 		private QuoteService $quotes,
@@ -30,6 +34,8 @@ class FieldQuoteService {
 		private CompanyMapper $companies,
 		private PersonMapper $people,
 		private IUserManager $users,
+		private ReceiptService $uploads,
+		private \OCP\AppFramework\Utility\ITimeFactory $time,
 	) {
 	}
 
@@ -40,7 +46,8 @@ class FieldQuoteService {
 
 	/** @return list<int> companies this person may start quotes for */
 	public function companiesFor(Person $p): array {
-		if (!$p->getStartQuotes()) {
+		// Foremen (crew leaders) can always start quotes (0.7.1); others when ticked.
+		if (!$p->getStartQuotes() && !$p->getIsForeman()) {
 			return [];
 		}
 		if ($p->getMultiCompany()) {
@@ -98,8 +105,16 @@ class FieldQuoteService {
 		if (!in_array($companyId, $allowed, true)) {
 			return ['quote' => null, 'notes' => [], 'errors' => ['Pick the company the quote is for.']];
 		}
+		if (trim((string)($data['customer'] ?? '')) === '') {
+			return ['quote' => null, 'notes' => [], 'errors' => ['Who is it for? Enter the customer.']];
+		}
 		if (trim((string)($data['description'] ?? '')) === '') {
 			return ['quote' => null, 'notes' => [], 'errors' => ['Say what the customer wants.']];
+		}
+		$contact = trim((string)($data['quoteContact'] ?? ''));
+		$phone = trim((string)($data['quoteContactPhone'] ?? ''));
+		if (mb_strlen($contact) > 128 || mb_strlen($phone) > 32) {
+			return ['quote' => null, 'notes' => [], 'errors' => ['The contact’s name or phone is too long.']];
 		}
 		$office = $this->officeUid($companyId);
 		if ($office === null) {
@@ -110,6 +125,8 @@ class FieldQuoteService {
 		$r = $this->quotes->create([
 			'companyId' => $companyId,
 			'customer' => trim((string)($data['customer'] ?? '')),
+			'quoteContact' => $contact === '' ? null : $contact,
+			'quoteContactPhone' => $phone === '' ? null : $phone,
 			'description' => trim((string)$data['description']),
 			'sitePlace' => trim((string)($data['sitePlace'] ?? '')) ?: null,
 			'siteState' => strtoupper(trim((string)($data['siteState'] ?? ''))) ?: null,
@@ -132,6 +149,77 @@ class FieldQuoteService {
 			$out[] = 'The quote ' . $q->getNumber() . ' is saved; its chat couldn’t be made (' . implode(' ', $chat['errors']) . '). The office can make it.';
 		}
 		$q = $this->jobs->getById((int)$q->getId()) ?? $q;
+		if ($q->getTalkToken()) {
+			// What was asked goes into the chat, so the office and the crew talk about it there.
+			$this->talk->postAs($q->getTalkToken(), $uid, implode("\n", array_filter([
+				'New quote ' . $q->getNumber() . ' for ' . $q->getCustomer() . '.',
+				$contact !== '' ? 'Contact: ' . $contact . ($phone !== '' ? ', ' . $phone : '') : null,
+				'Wants: ' . $q->getDescription(),
+				$q->getSitePlace() || $q->getSiteState() ? 'Site: ' . trim(($q->getSitePlace() ?? '') . ', ' . ($q->getSiteState() ?? ''), ' ,') : null,
+				$notes !== '' ? 'Notes: ' . $notes : null,
+			])));
+		}
 		return ['quote' => self::shown($q, $this->companies->getById($companyId)?->getCode()), 'notes' => $out, 'errors' => []];
+	}
+
+	/**
+	 * Photos from the phone for a quote this person started (or could start): saved in the quote's
+	 * Pictures folder and posted in the quote chat.
+	 *
+	 * @param list<string> $tokens upload tokens (each photo sent in pieces first)
+	 * @return array{added: int, errors: list<string>}
+	 */
+	public function addPhotos(Person $p, string $uid, int $quoteId, array $tokens, string $caption = ''): array {
+		$q = $this->jobs->getById($quoteId);
+		if ($q === null || $q->getKind() !== 'quote') {
+			return ['added' => 0, 'errors' => ['Unknown quote.']];
+		}
+		if ((int)$q->getStartedBy() !== (int)$p->getId() && !in_array((int)$q->getCompanyId(), $this->companiesFor($p), true)) {
+			return ['added' => 0, 'errors' => ['You can add photos only to quotes you can start.']];
+		}
+		if ($q->getStatus() !== 'open') {
+			return ['added' => 0, 'errors' => ['This quote is no longer open.']];
+		}
+		if ($tokens === [] || count($tokens) > self::MAX_PHOTOS) {
+			return ['added' => 0, 'errors' => ['Add 1 to ' . self::MAX_PHOTOS . ' photos at a time.']];
+		}
+		$office = $this->officeUid((int)$q->getCompanyId());
+		$pics = $office === null ? null : $this->talk->quotePictures($q, $office);
+		if ($pics === null) {
+			return ['added' => 0, 'errors' => ['The quote has no folder yet, so the photos can’t be filed. Ask the office.']];
+		}
+		$finfo = new \finfo(FILEINFO_MIME_TYPE);
+		$stamp = $this->time->getDateTime()->format('Y-m-d His');
+		$who = preg_replace('/[^\p{L}\p{N} ._-]+/u', '', (string)$p->getDisplayName()) ?: 'photo';
+		$files = [];
+		$errors = [];
+		foreach (array_values($tokens) as $i => $token) {
+			$data = $this->uploads->takeUpload($uid, (string)$token);
+			if ($data === null) {
+				$errors[] = 'Photo ' . ($i + 1) . ' didn’t arrive; send it again.';
+				continue;
+			}
+			$ext = self::PHOTO_TYPES[(string)$finfo->buffer($data)] ?? null;
+			if ($ext === null) {
+				$errors[] = 'Photo ' . ($i + 1) . ' isn’t a picture.';
+				continue;
+			}
+			$name = $q->getNumber() . ' ' . $stamp . ' ' . $who . ' ' . ($i + 1) . '.' . $ext;
+			for ($n = 2; $pics->nodeExists($name); $n++) {
+				$name = $q->getNumber() . ' ' . $stamp . ' ' . $who . ' ' . ($i + 1) . ' (' . $n . ').' . $ext;
+			}
+			$files[] = $pics->newFile($name, $data);
+		}
+		if ($files === []) {
+			return ['added' => 0, 'errors' => $errors ?: ['No photos were added.']];
+		}
+		if ($q->getTalkToken()) {
+			$caption = trim(mb_substr($caption, 0, 1000));
+			$this->talk->postAs($q->getTalkToken(), $uid, count($files) . ' photo' . (count($files) === 1 ? '' : 's') . ' for ' . $q->getNumber() . ($caption !== '' ? ': ' . $caption : '.'));
+			foreach ($files as $f) {
+				$this->talk->shareFileInto($f, (string)$q->getTalkToken(), $office);
+			}
+		}
+		return ['added' => count($files), 'errors' => $errors];
 	}
 }

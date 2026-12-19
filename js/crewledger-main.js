@@ -126,7 +126,7 @@
 			return
 		}
 		state.quoteFor = null
-		if (job.status === 'closed') {
+		if (held(job)) {
 			state.closedPrompt = job
 			state.tag = 'added'
 			render()
@@ -135,13 +135,17 @@
 		choose(job)
 	}
 
+	// A closed job takes time as usual for a week after it closes (closingUntil); after that hours are held.
+	const held = (job) => job.status === 'closed' && !job.closingUntil
+	const fmtShort = (d) => new Date(d + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+
 	function choose(job) {
 		if (state.pickerFor === 'crew') {
 			const l = state.crew.draft.lines[state.pickerLine || 0]
 			l.job = job
 			// Crews work on site unless they say otherwise; overhead and time off are the shop.
 			Object.assign(l.where, { location: ['overhead', 'timeoff'].includes(job.kind) ? 'shop' : 'site', shopCompanyId: null })
-			l.tag = job.status === 'closed' ? state.tag : null
+			l.tag = held(job) ? state.tag : null
 			Object.assign(state, { picker: false, query: '', closedPrompt: null, tag: null })
 			render()
 			return
@@ -150,7 +154,7 @@
 		Object.assign(state, {
 			job, picker: false, query: '', closedPrompt: null,
 			where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' },
-			tag: job.status === 'closed' ? state.tag : null,
+			tag: held(job) ? state.tag : null,
 		})
 		if (timeoff) {
 			state.note = job.description || job.number
@@ -543,7 +547,8 @@
 					h('span', { 'aria-hidden': 'true' }, '›')),
 				jobMissing && h('span', { class: 'cl-warn' }, 'Pick a job to save.'),
 				job && job.talkToken ? h('a', { class: 'cl-link', href: OC.generateUrl('/call/' + job.talkToken) }, 'Open job chat') : null,
-				job && job.status === 'closed' && h('div', { class: 'cl-note warn' }, `Closed job: your hours wait until the office reopens ${job.number}.`),
+				job && held(job) && h('div', { class: 'cl-note warn' }, `Closed job: your hours wait until the office reopens ${job.number}.`),
+				job && job.closingUntil && h('div', { class: 'cl-note info' }, `${job.number} is closed. Time for it still goes in as usual until ${fmtShort(job.closingUntil)}.`),
 				job && job.kind === 'quote' && h('div', { class: 'cl-note info' }, 'Quoting time. It counts as quoting overhead unless this quote is won, then moves to the job.'),
 				job && job.kind === 'timeoff' && job.number === 'VAC' && ptoYear(state.date) ? h('div', { class: 'cl-note info' }, ptoLine(ptoYear(state.date))) : null,
 				job && job.kind === 'timeoff' && job.number === 'UNP' ? h('div', { class: 'cl-note info' }, 'Time off without pay: kept on record, not paid and not taken from your PTO.') : null),
@@ -634,7 +639,7 @@
 		const s = state.sections
 		const row = (j) => h('button', { class: 'cl-pick', onclick: () => pick(j) },
 			h('span', {}, h('div', { class: 'cl-jobnum' }, jobNum(j)), h('div', { class: 'cl-muted' }, jobLabel(j))),
-			h('span', { class: 'cl-muted' }, j.status === 'closed' ? 'Closed' : (j.kind === 'quote' ? 'Quote' : '')))
+			h('span', { class: 'cl-muted' }, j.closingUntil ? 'Closing ' + fmtShort(j.closingUntil) : j.status === 'closed' ? 'Closed' : (j.kind === 'quote' ? 'Quote' : '')))
 		const sec = (title, list, cls) => list && list.length ? [h('div', { class: 'cl-sec' + (cls ? ' ' + cls : '') }, title), ...list.map(row)] : []
 		let timer = null
 		const qf = state.quoteFor
@@ -694,43 +699,83 @@
 		state.fq.data = r.ok ? r.data : { companies: [], quotes: [] }
 	}
 
+	// Photos picked for a quote: shrunk, sent in pieces, then filed in the quote's Pictures folder and
+	// posted in its chat (0.7.1).
+	async function sendQuotePhotos(quoteId, files, caption) {
+		const f = state.fq
+		const tokens = []
+		for (let i = 0; i < files.length; i++) {
+			f.progress = `Sending photo ${i + 1} of ${files.length}…`
+			render()
+			const t = await uploadFile(await prepareFile(files[i]))
+			if (t) tokens.push(t)
+		}
+		f.progress = ''
+		if (!tokens.length) return { ok: false, errors: ['The photos didn’t send. Try again with a better signal.'] }
+		const r = await api('POST', '/field-quote-photos', { quoteId, tokens, caption: caption || '' })
+		return { ok: r.ok, added: r.data && r.data.added, errors: (r.data && (r.data.errors || [r.data.message])) || [] }
+	}
+
+	function photoPicker(onPick) {
+		return h('label', { class: 'cl-chip', style: 'display:inline-block;cursor:pointer' }, '📷 Add photos',
+			h('input', { type: 'file', accept: 'image/*', multiple: true, style: 'display:none', onchange: (e) => { onPick(Array.from(e.target.files || [])); e.target.value = '' } }))
+	}
+
 	function viewQuotes() {
 		const f = state.fq
 		const WORK = [['field', 'Field'], ['fab', 'Fabrication'], ['mach', 'Machining'], ['mix', 'Fab and machining']]
 		if (!f.data) return [h('p', { class: 'cl-muted' }, 'Loading…')]
 		if (f.draft) {
 			const d = f.draft
+			d.photos = d.photos || []
 			const input = (key, label, ph, extra) => h('label', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, label),
 				h('input', Object.assign({ class: 'cl-input', value: d[key] || '', placeholder: ph || '', oninput: (e) => { d[key] = e.target.value } }, extra || {})))
 			return [
 				f.data.companies.length > 1 ? h('div', { class: 'cl-field' },
-					h('span', { class: 'cl-label' }, 'Company'),
+					h('span', { class: 'cl-label' }, 'What company?'),
 					h('div', { class: 'cl-chips' }, f.data.companies.map((c) => h('button', { class: 'cl-chip' + (String(d.companyId) === String(c.id) ? ' on' : ''), onclick: () => { d.companyId = c.id; render() } }, c.code)))) : null,
-				input('customer', 'Customer', 'e.g. the plant or contractor'),
-				input('description', 'What they want', 'e.g. new handrail on the line 4 platform'),
+				input('customer', 'Who is it for? (customer)', 'e.g. the plant or contractor'),
+				input('quoteContact', 'Contact person (optional)', 'Who asked for it'),
+				input('quoteContactPhone', 'Contact’s phone (optional)', '', { type: 'tel', inputmode: 'tel' }),
+				input('description', 'Short description', 'e.g. new handrail on the line 4 platform'),
 				h('div', { class: 'cl-field' },
-					h('span', { class: 'cl-label' }, 'Type of work'),
-					h('div', { class: 'cl-chips' }, WORK.map(([k, l]) => h('button', { class: 'cl-chip' + (d.workType === k ? ' on' : ''), onclick: () => { d.workType = k; render() } }, l)))),
-				input('sitePlace', 'Job site town', 'Leave empty for shop work'),
-				input('siteState', 'State', 'e.g. VA', { maxlength: 2, style: 'width:80px' }),
-				h('label', { class: 'cl-field' },
-					h('span', { class: 'cl-label' }, 'Notes for the estimator'),
-					h('textarea', { class: 'cl-input', rows: 3, oninput: (e) => { d.notes = e.target.value } }, d.notes || '')),
-				h('p', { class: 'cl-muted' }, 'You get the quote number and a chat with the office. Put photos and measurements in the chat or its Pictures folder.'),
+					h('span', { class: 'cl-label' }, 'Photos'),
+					h('div', {}, photoPicker((list) => { d.photos = d.photos.concat(list).slice(0, 20); render() }),
+						d.photos.length ? h('span', { class: 'cl-muted' }, ` ${d.photos.length} picked `) : null,
+						d.photos.length ? h('button', { class: 'cl-chip', onclick: () => { d.photos = []; render() } }, 'Clear') : null)),
+				h('details', {},
+					h('summary', { class: 'cl-muted' }, 'More (optional): type of work, site, notes'),
+					h('div', { class: 'cl-field' },
+						h('span', { class: 'cl-label' }, 'Type of work'),
+						h('div', { class: 'cl-chips' }, WORK.map(([k, l]) => h('button', { class: 'cl-chip' + (d.workType === k ? ' on' : ''), onclick: () => { d.workType = k; render() } }, l)))),
+					input('sitePlace', 'Job site town', 'Leave empty for shop work'),
+					input('siteState', 'State', 'e.g. VA', { maxlength: 2, style: 'width:80px' }),
+					h('label', { class: 'cl-field' },
+						h('span', { class: 'cl-label' }, 'Notes for the estimator'),
+						h('textarea', { class: 'cl-input', rows: 3, oninput: (e) => { d.notes = e.target.value } }, d.notes || ''))),
+				h('p', { class: 'cl-muted' }, 'You get the quote number and a chat with the office; what you typed and the photos go into that chat.'),
+				f.progress ? h('div', { class: 'cl-note info', role: 'status' }, f.progress) : null,
 				f.errors.length ? h('div', { class: 'cl-note warn', role: 'alert' }, f.errors.map((e) => h('div', {}, e))) : null,
 				h('button', {
 					class: 'cl-save', disabled: f.saving,
 					onclick: async () => {
 						f.errors = []
-						if (!(d.customer || '').trim() || !(d.description || '').trim()) { f.errors = ['Enter the customer and what they want.']; render(); return }
 						if (f.data.companies.length > 1 && !d.companyId) { f.errors = ['Pick the company.']; render(); return }
+						if (!(d.customer || '').trim() || !(d.description || '').trim()) { f.errors = ['Enter who it’s for and a short description.']; render(); return }
 						f.saving = true; render()
-						const r = await api('POST', '/field-quotes', { data: d })
+						const { photos, ...data } = d
+						const r = await api('POST', '/field-quotes', { data })
+						if (!r.ok) { f.saving = false; f.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
+						const q = r.data.quote
+						let msg = `Quote ${q.number} started.` + (r.data.notes && r.data.notes.length ? ' ' + r.data.notes.join(' ') : '')
+						if (photos.length) {
+							const p = await sendQuotePhotos(q.id, photos)
+							msg += p.ok ? ` ${p.added} photo${p.added === 1 ? '' : 's'} added to the chat.` : ' Photos: ' + p.errors.join(' ') + ' Use “Add photos” on the quote to try again.'
+						}
 						f.saving = false
-						if (!r.ok) { f.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
 						f.draft = null
-						f.flash = `Quote ${r.data.quote.number} started.` + (r.data.notes && r.data.notes.length ? ' ' + r.data.notes.join(' ') : '')
+						f.flash = msg
 						await loadQuotes()
 						render()
 					},
@@ -739,16 +784,28 @@
 			]
 		}
 		const STATUS = { open: 'Open', won: 'Won', lost: 'Lost' }
+		const addTo = async (q, list) => {
+			if (!list.length) return
+			f.flash = ''; f.errors = []
+			const p = await sendQuotePhotos(q.id, list)
+			f.flash = p.ok ? `${p.added} photo${p.added === 1 ? '' : 's'} added to ${q.number}’s chat.` + (p.errors.length ? ' ' + p.errors.join(' ') : '') : ''
+			f.errors = p.ok ? [] : p.errors
+			render()
+		}
 		return [
 			f.flash ? h('div', { class: 'cl-note info', role: 'status' }, f.flash) : null,
-			h('button', { class: 'cl-save', onclick: () => { f.flash = ''; f.draft = { companyId: f.data.companies.length === 1 ? f.data.companies[0].id : null, workType: 'field' }; render() } }, '+ Start a quote'),
+			f.progress ? h('div', { class: 'cl-note info', role: 'status' }, f.progress) : null,
+			f.errors.length ? h('div', { class: 'cl-note warn', role: 'alert' }, f.errors.map((e) => h('div', {}, e))) : null,
+			h('button', { class: 'cl-save', onclick: () => { f.flash = ''; f.errors = []; f.draft = { companyId: f.data.companies.length === 1 ? f.data.companies[0].id : null, workType: 'field', photos: [] }; render() } }, '+ Start a quote'),
 			h('div', { class: 'cl-sec' }, 'Quotes you started'),
 			f.data.quotes.length === 0 ? h('p', { class: 'cl-muted' }, 'None yet.') : null,
 			h('div', { class: 'cl-list' }, f.data.quotes.map((q) => h('div', { class: 'cl-row' },
 				h('span', {},
 					h('div', {}, h('strong', {}, q.number), ' ', h('span', { class: 'cl-muted' }, [q.companyCode, STATUS[q.status] || q.status, q.wonJobNumber ? 'job ' + q.wonJobNumber : null].filter(Boolean).join(' · '))),
-					h('div', { class: 'cl-muted' }, [q.customer, q.description].filter(Boolean).join(' · '))),
-				q.talkToken ? h('a', { class: 'cl-link', href: OC.generateUrl('/call/' + q.talkToken) }, 'Chat') : null))),
+					h('div', { class: 'cl-muted' }, [q.customer, q.quoteContact, q.description].filter(Boolean).join(' · '))),
+				h('span', { style: 'display:flex;gap:6px;align-items:center' },
+					q.status === 'open' ? photoPicker((list) => addTo(q, list)) : null,
+					q.talkToken ? h('a', { class: 'cl-link', href: OC.generateUrl('/call/' + q.talkToken) }, 'Chat') : null)))),
 		]
 	}
 
@@ -1073,7 +1130,7 @@
 			else if (state.tab === 'timeoff') kids.push(...viewTimeOff())
 			else kids.push(...(state.tab === 'week' ? viewWeek() : viewDay()))
 			const tabs = [['sheet', 'Timesheet'], ['receipts', 'Receipts'], ['timeoff', 'Time off']]
-				.concat(state.me.person.startQuotes ? [['quotes', 'Quotes']] : [])
+				.concat(state.me.person.startQuotes || state.me.person.isForeman ? [['quotes', 'Quotes']] : [])
 			kids.push(h('nav', { class: 'cl-tabs', style: `grid-template-columns:repeat(${tabs.length},minmax(0,1fr))`, 'aria-label': 'Sections' },
 				tabs.map(([k, l]) => h('button', {
 					class: (k === 'sheet' ? onSheet : state.tab === k) ? 'on' : '',

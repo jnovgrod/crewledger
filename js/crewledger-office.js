@@ -99,6 +99,8 @@
 		pur: { view: 'job', jobId: '', data: null, sel: [], rfq: null, pasting: false, paste: '', msg: '', err: '', pos: null, pf: { company: '', status: 'open', supplier: '', q: '' }, suppliers: null, sq: '', imp: { file: null, companyIds: [], overwrite: false, result: null }, po: null, recv: {} },
 	}
 	const isOffice = () => state.data && state.data.role !== 'followup'
+	// Office staff (0.7.1): jobs, quotes, purchasing, receipts, reports without pay, QuickBooks; no time or people.
+	const isStaff = () => !!state.data && state.data.role === 'staff'
 	const today = () => {
 		const d = new Date()
 		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -199,6 +201,7 @@
 					: ['number', 'Job number', 'text', next ? `Leave empty for the next number: ${next}. Type one only for an odd case.` : 'Leave empty for the next number.'],
 				rep ? ['salesRep', `Sales rep’s job (number ${rep} + his job number)`, 'check'] : null,
 				['customer', 'Customer', 'text'],
+				['customerPo', 'Customer PO #', 'text', 'Leave empty if there’s no PO yet: the job shows “no PO yet” on the Jobs list until it’s typed in.'],
 				['description', 'Description', 'text', 'Part number, scope or building'],
 				['workType', 'Type of work', 'select', [['', '—']].concat(Object.entries(WORK_LABEL)), 'Decides the crew folder and Deck board'],
 				['jobCode', 'Job code', 'text', 'Type of work code from the company’s list, e.g. PM or SS'],
@@ -212,6 +215,8 @@
 		quote: () => [
 			['companyId', 'Company', 'select', companyOptions()],
 			['customer', 'Customer', 'text'],
+			['quoteContact', 'Contact at the customer', 'text', 'Who we talk to about this quote'],
+			['quoteContactPhone', 'Contact’s phone', 'text'],
 			['jobCode', 'Job code', 'text', 'Type of work code, e.g. PM or SS; it goes on the job when the quote is won'],
 			['siteCounty', 'Site county or city', 'text', 'From the company’s locality list'],
 			['description', 'Description or part', 'text', 'Part number, scope or building'],
@@ -247,7 +252,8 @@
 			['quoteFollowup', 'Quote follow-up: sees their company’s quotes, sets follow-up, marks won or lost (can’t add or edit quotes)', 'check'],
 			['multiCompany', 'Paid by both companies: each company pays for its own hours, and their job picker shows both companies’ jobs and overhead (vacation and holiday stay with the main company)', 'check'],
 			['multiCompanyFrom', 'Both companies pay from', 'date', 'Before this date the main company pays for all their hours. Leave empty for “now”.'],
-			['startQuotes', 'Can start quotes and quote chats from the phone (sees no prices or estimates)', 'check'],
+			['officeStaff', 'Office staff: jobs, quotes, purchasing, receipts, QuickBooks and reports without pay on this office page; never time, approvals, payroll or people', 'check'],
+			['startQuotes', 'Can start quotes and quote chats from the phone (sees no prices or estimates). Foremen can always.', 'check'],
 			['active', 'Active', 'check'],
 		],
 		company: () => [
@@ -292,6 +298,8 @@
 	const TIPS = {
 		all: {
 			// jobs and quotes
+			'Customer PO #': 'The customer’s purchase order number for this job. Asked for when a job is made; leave it empty if there’s no PO yet and the Jobs list shows “no PO yet” until it’s typed in.',
+			'Customer PO': 'The customer’s PO number. “no PO yet” marks open jobs still waiting for one.',
 			'Job code': 'The company’s type-of-work code, e.g. PM or SS (Companies › Job codes). With the site’s state and county it makes the full reference used for reports and searching; it isn’t added to the job number.',
 			'Site county or city': 'The county (or independent city) where the job is. It decides the locality number in the full reference and the locality on the Hours by state and locality report. Use the name as it’s written in the company’s locality list.',
 			'Job site town': 'The town where the crew works on site. Leave it empty for shop-only work; the crew then picks the shop as where they worked.',
@@ -461,13 +469,16 @@
 		},
 		quotes: {
 			'Follow up': 'The date to chase the customer about this quote. Quotes due for follow-up are flagged.',
+			'Contact at the customer': 'The person who asked for the quote. Quotes started on the phone fill it in and post it in the quote chat.',
 		},
 		load: {
 			'Back up': 'Downloads everything as one file for your own backup. Nothing changes. Do it before loading a setup file.',
 			'Overwrite what’s already in CrewLedger with the file (only if you mean to undo changes made since)': 'Normally a setup file only adds new rows and fills empty fields. With this ticked, the file’s values replace what’s in CrewLedger, including anything typed since. Download all data first.',
 			'Load a setup file': 'Adds companies, people, jobs and quotes from a setup file. Anything already in CrewLedger is kept, and what the file would change is listed. Tick Overwrite only to let the file win over what’s been typed here.',
 		},
-		approve: {},
+		approve: {
+			'Crew sheets': 'A foreman’s sheet for one day is approved or sent back whole, with every line and everyone on it. A sheet with a flagged line is left out of “Approve all without flags”.',
+		},
 	}
 
 	async function load() {
@@ -477,6 +488,7 @@
 		} else {
 			state.data = r.data
 			if (!isOffice()) state.tab = 'quotes'
+			else if (isStaff() && !['quotes', 'jobs', 'receipts', 'purchasing', 'reports', 'qbo'].includes(state.tab)) state.tab = 'jobs'
 		}
 		render()
 		if (state.data && isOffice() && state.tab === 'approve' && !A().review) apprInit()
@@ -564,7 +576,9 @@
 			render()
 			return
 		}
-		const row = newQuote ? r.data.row : r.data
+		const row = newQuote ? r.data.row : { ...r.data }
+		const saveNotes = (!newQuote && row.saveNotes) || []
+		delete row.saveNotes
 		const list = { job: 'jobs', quote: 'jobs', person: 'people', company: 'companies' }[kind]
 		const i = state.data[list].findIndex((x) => x.id === row.id)
 		if (i >= 0) state.data[list][i] = row
@@ -581,6 +595,14 @@
 		}
 		if (kind === 'company') refreshNext()
 		state.flash = 'Saved ' + (row.number || row.displayName || row.code)
+		if (saveNotes.length) {
+			// Keep the panel open so what the save changed elsewhere is read.
+			state.draft = { ...row }
+			state.notes = saveNotes
+			render()
+			setTimeout(() => { state.flash = ''; render() }, 2500)
+			return
+		}
 		state.editing = null
 		render()
 		setTimeout(() => { state.flash = ''; render() }, 2500)
@@ -639,9 +661,54 @@
 		return r.ok
 	}
 
+	// Crew sheets are approved, sent back and un-approved as one (0.7.1).
+	function sheetsBlock(rv, closed) {
+		const a = A()
+		if (!rv.sheets || !rv.sheets.length) return null
+		const btns = (sh) => {
+			if (closed) return null
+			const id = sh.entryIds[0]
+			const key = 'sheet' + sh.sheetId
+			if (a.backId === key) {
+				return h('div', { class: 'clo-sendback' },
+					h('textarea', { id: 'clo-backnote', rows: 2, placeholder: 'What needs fixing? The foreman sees this on the sheet.', oninput: (ev) => { a.backNote = ev.target.value } }, a.backNote),
+					h('div', { class: 'clo-actions' },
+						h('button', { class: 'primary', disabled: a.busy, onclick: () => {
+							if (!a.backNote.trim()) { a.err = 'Say what needs fixing before sending it back.'; render(); return }
+							apprDo('/approvals/send-back', { id, note: a.backNote }, 'Crew sheet sent back')
+						} }, 'Send the sheet back'),
+						h('button', { onclick: () => { a.backId = null; a.backNote = ''; render() } }, 'Cancel')))
+			}
+			const out = []
+			if (sh.status === 'submitted') out.push(h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/approve', { ids: [id] }, (d) => d.skipped && d.skipped.length ? d.skipped.join(' ') : 'Crew sheet approved') }, 'Approve sheet'))
+			if (sh.status === 'approved') out.push(h('button', { disabled: a.busy, onclick: () => apprDo('/approvals/unapprove', { id }, 'Crew sheet un-approved') }, 'Un-approve sheet'))
+			if (sh.status !== 'sent_back') out.push(h('button', { onclick: () => { a.backId = key; a.backNote = ''; render(); const t = document.getElementById('clo-backnote'); if (t) t.focus() } }, 'Send sheet back'))
+			return h('div', { class: 'clo-btns' }, out)
+		}
+		return h('section', { class: 'clo-card' },
+			h('div', { class: 'clo-card-head' }, h('h3', {}, 'Crew sheets'), h('span', { class: 'clo-hint' }, 'Each sheet is approved or sent back as a whole; its lines also show under each person.')),
+			h('table', { class: 'clo-table clo-entries' },
+				h('thead', {}, h('tr', {}, ['Date', 'Foreman', 'Jobs', 'Crew', 'Hours', 'Status', ''].map((c) => h('th', {}, c)))),
+				h('tbody', {}, rv.sheets.map((sh) => h('tr', { class: sh.flags.length ? 'flag' : '' },
+					h('td', {}, fmtDate(sh.date)),
+					h('td', {}, h('strong', {}, sh.foreman || '?')),
+					h('td', {}, sh.jobs.join(', ')),
+					h('td', {}, sh.people.join(', ')),
+					h('td', {}, fmtH(sh.hours)),
+					h('td', {}, h('span', { class: 'clo-st ' + sh.status }, STATUS[sh.status] || sh.status), sh.flags.map((f) => h('div', { class: 'clo-flag' }, f)),
+						sh.reviewNote && sh.status === 'sent_back' ? h('div', { class: 'clo-hint' }, 'You: ' + sh.reviewNote) : null),
+					h('td', {}, btns(sh)))))))
+	}
+
 	function entryActions(e, closed) {
 		const a = A()
 		if (closed) return null
+		if (e.crew) {
+			// Crew sheet lines are handled on the sheet; a line held on a closed job can still reopen it.
+			return e.status === 'pending_reopen' && e.job
+				? h('div', { class: 'clo-btns' }, h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/reopen-job', { jobId: e.job.id }, (d) => `Reopened ${e.job.number}; ${d.released} held entries released`) }, 'Reopen job ' + e.job.number))
+				: h('span', { class: 'clo-hint' }, 'On the crew sheet above')
+		}
 		if (a.backId === e.id) {
 			return h('div', { class: 'clo-sendback' },
 				h('textarea', { id: 'clo-backnote', rows: 2, placeholder: 'What needs fixing? The person sees this on their phone.', oninput: (ev) => { a.backNote = ev.target.value } }, a.backNote),
@@ -819,7 +886,9 @@
 			a.msg ? h('span', { class: 'clo-flash', role: 'status' }, a.msg) : null)
 		if (!rv) return [toolbar, a.err ? h('div', { class: 'clo-err' }, a.err) : h('p', {}, 'Loading…')]
 
-		const clean = rv.people.flatMap((r) => r.entries).filter((e) => e.status === 'submitted' && e.flags.length === 0)
+		// A crew sheet with any flagged line is left for a look, whole.
+		const flaggedSheets = new Set((rv.sheets || []).filter((sh) => sh.flags.length || sh.status !== 'submitted').map((sh) => sh.sheetId))
+		const clean = rv.people.flatMap((r) => r.entries).filter((e) => e.status === 'submitted' && e.flags.length === 0 && !(e.crew && flaggedSheets.has(e.crew.sheetId)))
 		const remaining = rv.counts.submitted + rv.counts.sentBack + rv.counts.pending
 		const people = [...rv.people].sort((x, y) => {
 			const fx = (x.flags.length || x.entries.some((e) => e.flags.length)) ? 0 : 1
@@ -854,7 +923,7 @@
 					: h('button', { disabled: a.busy || remaining > 0, title: remaining > 0 ? 'Approve or resolve every entry first' : '', onclick: () => { a.confirm = 'close'; render() } }, 'Close pay period'),
 				remaining > 0 ? h('span', { class: 'clo-hint' }, `${remaining} left to approve or resolve before closing`) : null)
 		}
-		return [toolbar, closeBar, signoffBar(rv, closed), a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null, people.map((r) => personCard(r, closed))]
+		return [toolbar, closeBar, signoffBar(rv, closed), a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null, sheetsBlock(rv, closed), people.map((r) => personCard(r, closed))]
 	}
 
 	// --- views -----------------------------------------------------------------
@@ -1050,8 +1119,11 @@
 						if (sales) {
 							salesNumber = window.prompt(`${d.number} is a sales rep’s quote. His job number (e.g. 1234 or 26-1234):`, d.salesRef || '')
 							if (salesNumber === null || !salesNumber.trim()) return
-						} else if (!window.confirm(`Mark ${d.number} won and make the job?`)) return
-						quoteAction('/office-quote-won', { jobId: d.id, salesNumber }, (r) => 'Won: job ' + r.job.number)
+						}
+						// The customer's PO # is part of making the job (0.7.1); empty = no PO yet.
+						const customerPo = window.prompt(`Mark ${d.number} won and make the job.\n\nCustomer PO # (leave empty if there’s no PO yet):`, d.customerPo || '')
+						if (customerPo === null) return
+						quoteAction('/office-quote-won', { jobId: d.id, salesNumber, customerPo }, (r) => 'Won: job ' + r.job.number + (r.job.customerPo ? '' : ' (no PO yet)'))
 					} }, state.saving ? 'Working…' : 'Won'),
 					d.status !== 'lost' ? h('button', { disabled: state.saving, onclick: () => quoteAction('/office-quote-lost', { jobId: d.id }, () => d.number + ' marked lost') }, 'Lost') : null))
 		}
@@ -1825,6 +1897,7 @@
 				['Type', (j) => KIND_LABEL[j.kind] || j.kind],
 				['Quote', (j) => (jobById(j.quoteId) || {}).number || ''],
 				['Customer', (j) => j.customer || ''],
+				['Customer PO', (j) => j.customerPo || (j.kind === 'job' && j.status === 'open' ? h('span', { class: 'clo-warn' }, 'no PO yet') : '')],
 				['Code', (j) => j.jobCode || ''],
 				['Description', (j) => j.description || ''],
 				['Site', (j) => [j.sitePlace, j.siteState].filter(Boolean).join(', ')],
@@ -2684,6 +2757,8 @@
 		const views = [['profit', 'Job profit'], ...(seer ? [['labor', 'Labor by job and person']] : []), ['utilization', 'Overhead and utilization'], ...(seer ? [['comp', 'Workers’ comp']] : []), ['purchasing', 'Open POs and spend'],
 			['winrate', 'Quote win rate'], ['pipeline', 'Quote pipeline'], ['overtime', 'Overtime'], ['locality', 'Hours by state and locality'], ['cross', 'Cross-company'], ['pto', 'PTO'],
 			...(seer && T.meta.qbo ? [['month', 'Company month (QuickBooks)'], ['commission', 'Sales rep commission']] : [])]
+			.filter(([k]) => !T.meta.staffOnly || (T.meta.staffReports || []).includes(k))
+		if (!views.some(([k]) => k === T.view)) T.view = views[0][0]
 		const oneCo = T.view === 'month' || T.view === 'commission'
 		if (oneCo && T.company === 'all' && T.meta.companies.length) T.company = String(T.meta.companies[0].id)
 		const go = (k) => { T.view = k; if ((k === 'month' || k === 'commission') && T.company === 'all' && T.meta.companies.length) T.company = String(T.meta.companies[0].id); T.data = null; T.err = ''; T.msg = null; rpLoad() }
@@ -2717,7 +2792,7 @@
 				T.msg.note ? h('div', {}, T.msg.note) : null) : null,
 			T.data && T.data.notes && T.data.notes.length ? h('div', { class: 'clo-hint' }, T.data.notes.map((n) => h('p', { style: 'margin:2px 0' }, n))) : null,
 			body,
-			rpFolders(),
+			T.meta.staffOnly ? null : rpFolders(),
 		]
 	}
 
@@ -3235,7 +3310,9 @@
 		const active = document.activeElement
 		const focusKey = active && root.contains(active) ? (active.id || active.getAttribute('aria-label')) : null
 		const caret = focusKey && active.selectionStart !== undefined ? active.selectionStart : null
-		const tabs = !state.data || isOffice()
+		const tabs = isStaff()
+			? [['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['reports', 'Reports'], ['qbo', 'QuickBooks']]
+			: !state.data || isOffice()
 			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['reports', 'Reports'], ['people', 'People'], ['pto', 'PTO']]
 				.concat(state.data && (state.data.seesRates || state.data.ratesNobodyYet) ? [['rates', 'Pay rates']] : [])
 				.concat(state.data && state.data.seesRates ? [['labor', 'Labor cost']] : [])

@@ -88,6 +88,10 @@ use OCP\AppFramework\Db\Entity;
  * @method void setQuoteDate(?string $quoteDate)
  * @method ?string getQuoteValue()
  * @method void setQuoteValue(?string $quoteValue)
+ * @method ?string getQuoteContactPhone()
+ * @method void setQuoteContactPhone(?string $quoteContactPhone)
+ * @method ?string getQuoteContact()
+ * @method void setQuoteContact(?string $quoteContact)
  * @method ?float getQuoteEstValue()
  * @method void setQuoteEstValue(?float $quoteEstValue)
  * @method ?int getQuoteEstMtime()
@@ -151,6 +155,8 @@ class Job extends Entity implements JsonSerializable {
 	protected $budgetNote = null;
 	protected $quoteDate = null;
 	protected $quoteValue = null;
+	protected $quoteContactPhone = null;
+	protected $quoteContact = null;
 	protected $quoteEstValue = null;
 	protected $quoteEstMtime = null;
 	public function __construct() {
@@ -167,6 +173,8 @@ class Job extends Entity implements JsonSerializable {
 		$this->addType('closedAt', 'string');
 		$this->addType('budgetNote', 'string');
 		$this->addType('quoteDate', 'string');
+		$this->addType('quoteContact', 'string');
+		$this->addType('quoteContactPhone', 'string');
 		$this->addType('quoteValue', 'string');
 		$this->addType('quoteEstValue', 'float');
 		$this->addType('quoteEstMtime', 'integer');
@@ -268,6 +276,8 @@ class Job extends Entity implements JsonSerializable {
 			'closedAt' => $this->closedAt,
 			'quoteDate' => $this->quoteDate,
 			'quoteValue' => $this->quoteValue,
+			'quoteContactPhone' => $this->quoteContactPhone,
+			'quoteContact' => $this->quoteContact,
 			'quoteEstValue' => $this->quoteEstValue,
 			'budgetNote' => $this->budgetNote,
 		];

@@ -40,7 +40,7 @@ class SetupService {
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
 			'companyId' => 'i', 'role' => 's', 'isForeman' => 'b', 'payType' => 's', 'onPayroll' => 'b',
-			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b', 'multiCompany' => 'b', 'multiCompanyFrom' => 's', 'startQuotes' => 'b', 'pwClass' => 's',
+			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b', 'multiCompany' => 'b', 'multiCompanyFrom' => 's', 'startQuotes' => 'b', 'officeStaff' => 'b', 'pwClass' => 's',
 			'expectedHours' => 's', 'supervisor' => 'b', 'compShop' => 's', 'compField' => 's', 'siteShare' => 's',
 		],
 		'job' => [
@@ -50,7 +50,7 @@ class SetupService {
 			'folderPath' => 's', 'crewFolders' => 's', 'jobCode' => 's', 'siteCounty' => 's',
 			'pwDetermination' => 's', 'pwDeterminationDate' => 's', 'pwContract' => 's', 'pwPrime' => 's', 'pwOtRule' => 's',
 			'customerPo' => 's', 'partNumber' => 's', 'partRev' => 's', 'qty' => 's', 'unitPrice' => 's', 'shipDate' => 's', 'partialShipment' => 's', 'whereNote' => 's', 'dueNote' => 's',
-			'quoteDate' => 's', 'quoteValue' => 's',
+			'quoteDate' => 's', 'quoteValue' => 's', 'quoteContact' => 's', 'quoteContactPhone' => 's',
 		],
 	];
 
@@ -62,7 +62,7 @@ class SetupService {
 			'poAddress' => 1000, 'poLogo' => 512, 'poTerms' => 20000, 'poTaxExempt' => 1000, 'purchasingFolder' => 255, 'holidayHours' => 8, 'paidHours' => 8],
 		'person' => ['multiCompanyFrom' => 10, 'uid' => 64, 'email' => 255, 'firstName' => 64, 'lastName' => 64, 'displayName' => 128, 'tag' => 16, 'role' => 64, 'payType' => 32, 'entryMode' => 8, 'pwClass' => 64, 'expectedHours' => 8, 'compShop' => 16, 'compField' => 16, 'siteShare' => 6],
 		'job' => ['number' => 32, 'kind' => 16, 'status' => 16, 'customer' => 128, 'description' => 255, 'sitePlace' => 128, 'siteState' => 2, 'salesRef' => 32, 'notes' => 2000, 'dueDate' => 10, 'workType' => 16, 'followupDate' => 10, 'followupNotes' => 4000, 'folderPath' => 1000, 'crewFolders' => 4000, 'jobCode' => 8, 'siteCounty' => 64, 'pwDetermination' => 64, 'pwDeterminationDate' => 10, 'pwContract' => 64, 'pwPrime' => 128, 'pwOtRule' => 16,
-			'customerPo' => 64, 'partNumber' => 255, 'partRev' => 16, 'qty' => 16, 'unitPrice' => 16, 'shipDate' => 10, 'partialShipment' => 500, 'whereNote' => 255, 'dueNote' => 64, 'quoteDate' => 10, 'quoteValue' => 16],
+			'customerPo' => 64, 'partNumber' => 255, 'partRev' => 16, 'qty' => 16, 'unitPrice' => 16, 'shipDate' => 10, 'partialShipment' => 500, 'whereNote' => 255, 'dueNote' => 64, 'quoteDate' => 10, 'quoteValue' => 16, 'quoteContact' => 128, 'quoteContactPhone' => 32],
 	];
 
 	private const ENUMS = [
@@ -87,6 +87,8 @@ class SetupService {
 		private DeckService $deck,
 		private IRootFolder $root,
 		private SupplierService $suppliers,
+		private \OCA\CrewLedger\Db\EntryMapper $entries,
+		private \OCA\CrewLedger\Db\PeriodMapper $periods,
 	) {
 	}
 
@@ -116,9 +118,26 @@ class SetupService {
 		return $p !== null && $p->getQuoteFollowup() ? (int)$p->getCompanyId() : null;
 	}
 
-	/** Office page: approvers and admins see everything; the follow-up role sees the Quotes tab only. */
+	/**
+	 * Office staff (0.7.1): jobs, quotes, purchasing, receipts, reports without pay and the
+	 * QuickBooks tab; never time, approvals, payroll, people, PTO, pay rates or labor cost.
+	 */
+	public function isOfficeStaff(?string $uid): bool {
+		if ($uid === null) {
+			return false;
+		}
+		$p = $this->people->findOneWhere(['uid' => $uid, 'active' => true]);
+		return $p !== null && (bool)$p->getOfficeStaff();
+	}
+
+	/** Jobs, quotes, purchasing, receipts and QuickBooks: approvers, admins and office staff. */
+	public function canOffice(?string $uid): bool {
+		return $this->canManage($uid) || $this->isOfficeStaff($uid);
+	}
+
+	/** Office page: approvers and admins see everything; office staff their tabs; the follow-up role the Quotes tab only. */
 	public function canOpenOffice(?string $uid): bool {
-		return $this->canManage($uid) || $this->followUpCompany($uid) !== null;
+		return $this->canOffice($uid) || $this->followUpCompany($uid) !== null;
 	}
 
 	/** @return list<array{id: int, displayName: ?string, companyId: ?int, active: ?bool}> names only, for pickers */
@@ -234,6 +253,13 @@ class SetupService {
 		if ($e instanceof Job && $before !== null) {
 			// Closing a job archives its Deck card; reopening it brings the card back.
 			$notes = $this->deck->jobStatusChanged($e, $before['status'] ?? null);
+			if (($before['status'] ?? null) !== 'closed' && ($until = EntryRules::closeGraceUntil($e)) !== null && in_array($e->getKind(), ['job', 'standing'], true)) {
+				$notes[] = 'Hours not in yet can still go on ' . $e->getNumber() . ' as usual until ' . $until . '; after that they wait until it’s reopened.';
+			}
+			// A corrected site follows into the hours worked there (0.7.1).
+			if ((($before['sitePlace'] ?? null) !== $e->getSitePlace() || ($before['siteState'] ?? null) !== $e->getSiteState()) && ($e->getSiteState() ?? '') !== '') {
+				$notes = array_merge($notes, $this->siteChanged($e, $before, $byUid));
+			}
 		}
 		if (!$this->talk->available()) {
 			return $notes;
@@ -265,6 +291,52 @@ class SetupService {
 		return $notes;
 	}
 
+	/**
+	 * The job's site town or state was corrected: every hour recorded as worked at the job site
+	 * takes the new place and state, in closed pay periods too (decided 12-19: "change them, and
+	 * list them"); hours in closed periods are listed, since their payroll sheet went out with the
+	 * old place. Shop hours aren't touched. Logged per job.
+	 *
+	 * @param array<string, mixed> $before
+	 * @return list<string> notes for the office
+	 */
+	private function siteChanged(Job $job, array $before, string $byUid): array {
+		$changed = 0;
+		$closed = [];
+		$closedCache = [];
+		foreach ($this->entries->findWhere(['job_id' => (int)$job->getId(), 'location' => 'site'], 'work_date') as $en) {
+			if ($en->getLocPlace() === $job->getSitePlace() && $en->getLocState() === $job->getSiteState()) {
+				continue;
+			}
+			$old = trim(($en->getLocPlace() ?? '') . ', ' . ($en->getLocState() ?? ''), ' ,');
+			$en->setLocPlace($job->getSitePlace());
+			$en->setLocState($job->getSiteState());
+			$en->setUpdatedAt($this->time->getTime());
+			$this->entries->update($en);
+			$changed++;
+			$person = $this->people->getById((int)$en->getPersonId());
+			$payer = $person !== null ? $this->companies->getById(EntryRules::payCompanyId($person, $job, (string)$en->getWorkDate())) : null;
+			if ($payer !== null) {
+				$start = EntryRules::companyPeriodStart((string)$en->getWorkDate(), $payer);
+				$key = $payer->getId() . '|' . $start;
+				$closedCache[$key] ??= ($this->periods->findOneWhere(['company_id' => $payer->getId(), 'start_date' => $start])?->getStatus() === 'closed');
+				if ($closedCache[$key]) {
+					$closed[$payer->getCode() . ' pay period from ' . $start][] = ($person?->getDisplayName() ?? '?') . ' ' . $en->getWorkDate() . ' ' . (float)$en->getHours() . ' h (was ' . ($old ?: 'blank') . ')';
+				}
+			}
+		}
+		if ($changed === 0) {
+			return [];
+		}
+		$this->log('job_site', (int)$job->getId(), 'entries', $byUid, ['from' => [$before['sitePlace'] ?? null, $before['siteState'] ?? null],
+			'to' => [$job->getSitePlace(), $job->getSiteState()], 'entries' => $changed, 'closedPeriods' => $closed]);
+		$notes = [$changed . ' site hour' . ($changed === 1 ? '' : 's') . ' on ' . $job->getNumber() . ' now show the new site (' . trim(($job->getSitePlace() ?? '') . ', ' . ($job->getSiteState() ?? ''), ' ,') . ').'];
+		foreach ($closed as $period => $lines) {
+			$notes[] = 'Already closed — ' . $period . ', its payroll sheet went out with the old place: ' . implode('; ', $lines) . '.';
+		}
+		return $notes;
+	}
+
 	private function defaults(string $kind, Entity $e): void {
 		if ($e instanceof Person) {
 			$e->setEntryMode('self');
@@ -274,6 +346,7 @@ class SetupService {
 			$e->setCanBeCrew(false);
 			$e->setIsApprover(false);
 			$e->setQuoteFollowup(false);
+			$e->setOfficeStaff(false);
 		} elseif ($e instanceof Job) {
 			$e->setKind('job');
 			$e->setStatus('open');

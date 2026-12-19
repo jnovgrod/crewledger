@@ -61,6 +61,9 @@ class OfficeApiController extends OCSController {
 	#[ApiRoute(verb: 'GET', url: '/api/v1/office/setup')]
 	public function setup(): DataResponse {
 		if (!$this->setup->canManage($this->userId)) {
+			if ($this->setup->isOfficeStaff($this->userId)) {
+				return new DataResponse($this->staffView());
+			}
 			$co = $this->setup->followUpCompany($this->userId);
 			if ($co === null) {
 				return $this->denied();
@@ -104,13 +107,35 @@ class OfficeApiController extends OCSController {
 	private function forFollowUp(Job $j): array {
 		$keep = ['id', 'companyId', 'number', 'kind', 'status', 'customer', 'description', 'sitePlace', 'siteState', 'salesRef', 'salesRep',
 			'wonJobId', 'quoteId', 'folderPath', 'crewFolders', 'dueDate', 'estimatorId', 'workType', 'createdAt', 'followupDate',
-			'followupNotes', 'wonSteps', 'wonAt', 'talkToken', 'soldValue'];
+			'followupNotes', 'wonSteps', 'wonAt', 'talkToken', 'soldValue', 'customerPo', 'quoteContact', 'quoteContactPhone'];
 		return array_intersect_key($j->jsonSerialize(), array_flip($keep));
 	}
 
-	/** Approver/admin, or the follow-up role for this job's company. */
+	/**
+	 * What office staff see (0.7.1): companies, jobs and quotes; people by name only (for pickers);
+	 * no people's settings, pay or time.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function staffView(): array {
+		$all = $this->setup->all();
+		$keep = ['id', 'displayName', 'firstName', 'lastName', 'companyId', 'active', 'isForeman', 'role'];
+		$all['people'] = array_map(fn ($p) => array_intersect_key($p, array_flip($keep)), $all['people']);
+		return $all + [
+			'role' => 'staff',
+			'accounts' => [],
+			'talk' => $this->talk->available(),
+			'deck' => $this->deck->available(),
+			'quoteNext' => $this->quoteNext(),
+			'jobNext' => $this->jobNext(),
+			'seesRates' => false,
+			'ratesNobodyYet' => false,
+		];
+	}
+
+	/** Approver/admin/office staff, or the follow-up role for this job's company. */
 	private function canFollowUp(Job $j): bool {
-		return $this->setup->canManage($this->userId)
+		return $this->setup->canOffice($this->userId)
 			|| ($this->setup->followUpCompany($this->userId) !== null && $this->setup->followUpCompany($this->userId) === $j->getCompanyId());
 	}
 
@@ -146,7 +171,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office/{kind}')]
 	public function save(string $kind, array $data): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!($kind === 'job' ? $this->setup->canOffice($this->userId) : $this->setup->canManage($this->userId))) {
 			return $this->denied();
 		}
 		if ($kind === 'job' && ($data['status'] ?? null) === 'won') {
@@ -165,7 +190,8 @@ class OfficeApiController extends OCSController {
 				$this->deck->ensureCard($j, (string)$this->userId);
 			}
 		}
-		return new DataResponse($r['row']);
+		// Notes from the save (a corrected site updating hours, the closing week, Deck) go back with the row.
+		return new DataResponse($r['row'] + ['saveNotes' => array_values($r['notes'] ?? [])]);
 	}
 
 	/**
@@ -219,7 +245,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-job-chat')]
 	public function jobChat(int $jobId, string $mode = 'create', string $token = ''): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return $this->denied();
 		}
 		/** @var ?Job $job */
@@ -252,7 +278,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-job-chat-by-number')]
 	public function jobChatByNumber(string $company, string $number): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return $this->denied();
 		}
 		$c = $this->companies->findOneWhere(['code' => strtoupper(trim($company))]);
@@ -321,7 +347,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote')]
 	public function addQuote(array $data): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return $this->denied();
 		}
 		$r = $this->quotes->create($data, (string)$this->userId);
@@ -344,7 +370,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote-folder')]
 	public function quoteFolder(int $jobId): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return $this->denied();
 		}
 		/** @var ?Job $job */
@@ -409,7 +435,7 @@ class OfficeApiController extends OCSController {
 	 */
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote-won')]
-	public function markWon(int $jobId, ?string $salesNumber = null): DataResponse {
+	public function markWon(int $jobId, ?string $salesNumber = null, ?string $customerPo = null): DataResponse {
 		$q = $this->quoteFor($jobId);
 		if ($q === null) {
 			return new DataResponse(['message' => 'Unknown quote.'], Http::STATUS_NOT_FOUND);
@@ -417,7 +443,7 @@ class OfficeApiController extends OCSController {
 		if (!$this->canFollowUp($q)) {
 			return $this->denied();
 		}
-		$r = $this->won->markWon($q, (string)$this->userId, 'quotes tab', $salesNumber);
+		$r = $this->won->markWon($q, (string)$this->userId, 'quotes tab', $salesNumber, $customerPo);
 		if ($r['job'] === null) {
 			return new DataResponse(['errors' => $r['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
@@ -439,7 +465,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-new-job')]
 	public function newJob(array $data): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return $this->denied();
 		}
 		$r = $this->won->newJob($data, (string)$this->userId);
@@ -477,7 +503,7 @@ class OfficeApiController extends OCSController {
 		if ($q === null) {
 			return new DataResponse(['message' => 'Unknown quote.'], Http::STATUS_NOT_FOUND);
 		}
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return $this->denied();
 		}
 		$r = $this->talk->ensureQuoteRoom($q, (string)$this->userId, (string)$this->userId);
@@ -532,7 +558,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-deck-cards')]
 	public function deckCards(int $companyId): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return $this->denied();
 		}
 		$made = 0;

@@ -47,7 +47,7 @@ class PurchasingFileController extends Controller {
 	#[NoCSRFRequired]
 	#[FrontpageRoute(verb: 'GET', url: '/po/{id}/pdf')]
 	public function poPdf(int $id, int $n = -1): Response {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return new DataDisplayResponse('Office only.', Http::STATUS_FORBIDDEN);
 		}
 		$po = $this->purchasing->getPo($id);
@@ -58,7 +58,7 @@ class PurchasingFileController extends Controller {
 	#[NoCSRFRequired]
 	#[FrontpageRoute(verb: 'GET', url: '/rfq/{id}')]
 	public function rfq(int $id): Response {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return new DataDisplayResponse('Office only.', Http::STATUS_FORBIDDEN);
 		}
 		$r = $this->purchasing->getRfq($id);
@@ -75,7 +75,7 @@ class PurchasingFileController extends Controller {
 		}
 		$p = $this->entries->personForUser($this->userId);
 		$mine = $d->getCreatedBy() === $this->userId || ($p !== null && $d->getPersonId() === $p->getId());
-		if (!$mine && !$this->setup->canManage($this->userId)) {
+		if (!$mine && !$this->setup->canOffice($this->userId)) {
 			return new DataDisplayResponse('Not found', Http::STATUS_NOT_FOUND);
 		}
 		$files = json_decode((string)$d->getFiles(), true);

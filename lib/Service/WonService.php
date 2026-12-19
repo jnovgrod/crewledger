@@ -59,10 +59,14 @@ class WonService {
 	 *
 	 * @return array{job: ?Job, errors: list<string>}
 	 */
-	public function markWon(Job $quote, string $uid, string $via, ?string $salesNumber = null): array {
+	public function markWon(Job $quote, string $uid, string $via, ?string $salesNumber = null, ?string $customerPo = null): array {
+		$po = self::cleanPo($customerPo);
+		if ($po === false) {
+			return ['job' => null, 'errors' => ['The customer PO # is up to 64 characters.']];
+		}
 		// The database may be briefly locked by someone else winning a quote at the same moment.
 		for ($try = 1; ; $try++) {
-			$r = $this->markWonOnce($quote, $uid, $via, $salesNumber);
+			$r = $this->markWonOnce($quote, $uid, $via, $salesNumber, $po);
 			if (!($r['retry'] ?? false) || $try >= 5) {
 				unset($r['retry']);
 				return $r;
@@ -72,7 +76,7 @@ class WonService {
 	}
 
 	/** @return array{job: ?Job, errors: list<string>, retry?: bool} */
-	private function markWonOnce(Job $quote, string $uid, string $via, ?string $salesNumber): array {
+	private function markWonOnce(Job $quote, string $uid, string $via, ?string $salesNumber, ?string $customerPo = null): array {
 		if ($quote->getKind() !== 'quote') {
 			return ['job' => null, 'errors' => ['That isn’t a quote.']];
 		}
@@ -131,6 +135,8 @@ class WonService {
 			$job->setWonBy($uid);
 			$job->setDeckCardId($quote->getDeckCardId());
 			$job->setSoldValue($quote->getSoldValue());
+			// The customer's PO # (0.7.1): asked for at Won; may be left for later.
+			$job->setCustomerPo($customerPo ?? $quote->getCustomerPo());
 			$job = $this->jobs->insert($job);
 
 			$quote->setStatus('won');
@@ -186,6 +192,10 @@ class WonService {
 			return ['job' => null, 'errors' => ['Job site state: two letters, e.g. MD.']];
 		}
 		$work = in_array($d['workType'] ?? '', ['fab', 'mach', 'mix', 'field'], true) ? (string)$d['workType'] : null;
+		$po = self::cleanPo(isset($d['customerPo']) ? (string)$d['customerPo'] : null);
+		if ($po === false) {
+			return ['job' => null, 'errors' => ['The customer PO # is up to 64 characters.']];
+		}
 		$typed = trim((string)($d['number'] ?? ''));
 		$salesRep = !empty($d['salesRep']) && trim((string)$c->getSalesRefPrefix()) !== '';
 		$number = null;
@@ -220,6 +230,7 @@ class WonService {
 			$job->setSiteState($state ?: null);
 			$job->setSiteCounty(trim((string)($d['siteCounty'] ?? '')) ?: null);
 			$job->setJobCode($code ?: null);
+			$job->setCustomerPo($po);
 			$job->setPrevailing(!empty($d['prevailing']));
 			$job->setSalesRep($salesRep);
 			$job->setSalesRef($salesRep ? substr((string)$number, strlen(strtoupper(trim((string)$c->getSalesRefPrefix())))) : null);
@@ -238,6 +249,15 @@ class WonService {
 			return ['job' => null, 'errors' => ['The job wasn’t added: ' . $e->getMessage()]];
 		}
 		return ['job' => $job, 'errors' => []];
+	}
+
+	/** A typed customer PO #: null when empty, false when too long. */
+	public static function cleanPo(?string $po): string|null|false {
+		$po = trim((string)EntryRules::cleanText($po, 1000));
+		if ($po === '') {
+			return null;
+		}
+		return mb_strlen($po) > 64 ? false : $po;
 	}
 
 	private static function isLock(\Throwable $e): bool {

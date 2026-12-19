@@ -43,6 +43,9 @@ class ReportApiController extends OCSController {
 		'commission' => [true, 'payroll', 'Sales rep commission'],
 	];
 
+	/** 0.7.1: the reports office staff may run (no one's time, no pay). Job profit shows them no labor. */
+	public const STAFF = ['profit', 'winrate', 'pipeline', 'purchasing'];
+
 	public function __construct(
 		IRequest $request,
 		private SetupService $setup,
@@ -84,7 +87,7 @@ class ReportApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/office-reports')]
 	public function meta(int $year = 0): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return $this->denied();
 		}
 		$year = $year > 2000 ? $year : (int)$this->time->getDateTime()->format('Y');
@@ -104,6 +107,8 @@ class ReportApiController extends OCSController {
 			'commissionPct' => $seer ? array_column(array_map(fn ($c) => [$c['id'], $this->qboReports->commissionPct($c['id'])], $cos), 1, 0) : [],
 			'periods' => $periods,
 			'year' => $year,
+			'staffOnly' => !$this->setup->canManage($this->userId),
+			'staffReports' => self::STAFF,
 		]);
 	}
 
@@ -117,13 +122,16 @@ class ReportApiController extends OCSController {
 
 	/** @return array<string, mixed>|DataResponse */
 	private function build(string $report, string $company, string $from, string $to, string $which): array|DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return $this->denied();
+		}
+		if (!$this->setup->canManage($this->userId) && !in_array($report, self::STAFF, true)) {
+			return $this->denied('Office staff see the quote, PO and job profit reports; this one shows people’s time.');
 		}
 		if (!isset(self::REPORTS[$report])) {
 			return new DataResponse(['message' => 'Unknown report.'], Http::STATUS_NOT_FOUND);
 		}
-		$seer = $this->rates->canSee($this->userId);
+		$seer = $this->rates->canSee($this->userId) && $this->setup->canManage($this->userId);
 		if (self::REPORTS[$report][0] && !$seer) {
 			return $this->denied('Only people ticked “Sees pay rates” can see this report: it shows wages or labor cost.');
 		}
@@ -254,7 +262,7 @@ class ReportApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-job-budget')]
 	public function budget(int $jobId, ?string $soldValue = null, ?string $budgetHours = null, ?string $targetMargin = null, ?string $note = null): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canOffice($this->userId)) {
 			return $this->denied();
 		}
 		$r = $this->reports->saveBudget($jobId, ['soldValue' => $soldValue, 'budgetHours' => $budgetHours, 'targetMargin' => $targetMargin, 'note' => $note], (string)$this->userId);

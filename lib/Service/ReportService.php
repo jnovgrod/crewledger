@@ -568,7 +568,7 @@ class ReportService {
 		return [
 			'rows' => $rows,
 			'totals' => $this->profitTotals($rows, $withLabor),
-			'overtime' => $this->otRows(array_values(array_filter($weeksForJobs, fn ($w) => array_intersect_key($w['jobs'], $picked) !== [])), $withLabor),
+			'overtime' => !$withLabor ? [] : $this->otRows(array_values(array_filter($weeksForJobs, fn ($w) => array_intersect_key($w['jobs'], $picked) !== [])), $withLabor),
 			'notes' => $notes,
 			'withLabor' => $withLabor,
 		];
