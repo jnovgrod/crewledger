@@ -211,4 +211,27 @@ class TimeApiController extends OCSController {
 		}
 		return new DataResponse($this->pto->forPhone($person, $this->entries->today()));
 	}
+
+	/** Changes the office made to this person's hours (0.7.4): not seen yet, and the last 30 days. */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/my-office-changes')]
+	public function myOfficeChanges(): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		return new DataResponse(\OCP\Server::get(\OCA\CrewLedger\Service\OfficeCorrectionService::class)->forPerson($person));
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/my-office-changes/{id}/seen')]
+	public function officeChangeSeen(int $id): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		return \OCP\Server::get(\OCA\CrewLedger\Service\OfficeCorrectionService::class)->seen($person, $id)
+			? new DataResponse([])
+			: new DataResponse(['message' => 'That isn’t yours.'], Http::STATUS_NOT_FOUND);
+	}
 }

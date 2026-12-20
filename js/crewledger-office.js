@@ -742,14 +742,84 @@
 					h('td', {}, btns(sh)))))))
 	}
 
-	function entryActions(e, closed) {
+	// --- Office corrections (0.7.4): add, change or remove anyone's hours, with a reason -------------
+	function correctionForm(person) {
+		const a = A()
+		const c = a.corr
+		const d = c.d
+		const set = (k) => (ev) => { d[k] = ev.target.value; render() }
+		if (c.mode === 'remove') {
+			return h('div', { class: 'clo-sendback' },
+				h('textarea', { id: 'clo-corr-reason', rows: 2, placeholder: 'Why are these hours being removed? The person sees this on their phone.', oninput: (ev) => { d.reason = ev.target.value } }, d.reason || ''),
+				h('div', { class: 'clo-actions' },
+					h('button', { class: 'primary', disabled: a.busy, onclick: () => corrSave(`/office-hours/${c.entryId}/remove`, { reason: d.reason || '' }, 'Removed') }, 'Remove these hours'),
+					h('button', { onclick: () => { a.corr = null; render() } }, 'Cancel')))
+		}
+		const jobs = state.data.jobs.filter((j) => ['job', 'standing', 'overhead', 'timeoff'].includes(j.kind)
+			&& (j.status === 'open' || j.id === Number(d.jobId))
+			&& (person.multiCompany || j.companyId === person.companyId))
+		const job = jobById(Number(d.jobId))
+		const needSite = d.location === 'site' && job && !job.siteState
+		return h('div', { class: 'clo-sendback clo-correct' },
+			h('div', { class: 'clo-hint' }, c.mode === 'add' ? `Add hours for ${person.displayName} (they count as approved by you)` : 'Change these hours (they count as approved by you)'),
+			h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center' },
+				h('input', { type: 'date', 'aria-label': 'Date', value: d.workDate || '', max: today(), onchange: set('workDate') }),
+				h('select', { 'aria-label': 'Job', style: 'max-width:340px', onchange: set('jobId') },
+					h('option', { value: '' }, 'Pick the job or code…'),
+					jobs.map((j) => h('option', { value: j.id, selected: Number(d.jobId) === j.id }, `${j.number} ${j.customer || j.description || ''}`.trim()))),
+				h('input', { type: 'number', step: '0.25', min: '0.25', max: '24', style: 'width:80px', 'aria-label': 'Hours', placeholder: 'Hours', value: d.hours ?? '', oninput: (ev) => { d.hours = ev.target.value } }),
+				h('select', { 'aria-label': 'Where', onchange: set('location') },
+					[['shop', 'Shop'], ['site', 'Job site']].map(([v, l]) => h('option', { value: v, selected: d.location === v }, l))),
+				needSite ? [h('input', { 'aria-label': 'Job site town', placeholder: 'Town', value: d.sitePlace || '', oninput: (ev) => { d.sitePlace = ev.target.value } }),
+					h('select', { 'aria-label': 'Job site state', onchange: set('siteState') }, stateOptions(d.siteState).map(([v, l]) => h('option', { value: v, selected: v === (d.siteState || '') }, l)))] : null),
+			h('input', { 'aria-label': 'Work done', placeholder: 'Work done', style: 'width:100%;margin-top:6px', value: d.note || '', oninput: (ev) => { d.note = ev.target.value } }),
+			h('textarea', { id: 'clo-corr-reason', rows: 2, style: 'margin-top:6px', placeholder: 'Why is the office ' + (c.mode === 'add' ? 'adding' : 'changing') + ' these hours? The person sees this on their phone.', oninput: (ev) => { d.reason = ev.target.value } }, d.reason || ''),
+			c.crew && c.mode === 'change' ? h('div', { class: 'clo-hint' }, 'This is a crew sheet line. Changing its date, job or where takes it off the crew sheet; hours and work done stay on it.') : null,
+			h('div', { class: 'clo-actions' },
+				h('button', { class: 'primary', disabled: a.busy, onclick: () => {
+					const entry = { workDate: d.workDate, jobId: Number(d.jobId) || 0, hours: Number(d.hours), note: d.note || '', location: d.location, reason: d.reason || '' }
+					if (needSite) { entry.sitePlace = d.sitePlace || ''; entry.siteState = d.siteState || '' }
+					corrSave(c.mode === 'add' ? '/office-hours' : `/office-hours/${c.entryId}`, c.mode === 'add' ? { personId: c.personId, entry } : { entry }, c.mode === 'add' ? 'Hours added' : 'Changed')
+				} }, c.mode === 'add' ? 'Add hours' : 'Save change'),
+				h('button', { onclick: () => { a.corr = null; render() } }, 'Cancel')))
+	}
+	async function corrSave(path, body, done) {
+		const a = A()
+		a.busy = true; a.err = ''; render()
+		const r = await api('POST', path, body)
+		a.busy = false
+		if (!r.ok) {
+			a.err = (r.data && (r.data.errors || []).join(' ')) || (r.data && r.data.message) || 'That didn’t work.'
+			render(); return
+		}
+		a.corr = null
+		a.msg = done
+		setTimeout(() => { a.msg = ''; render() }, 3000)
+		await apprLoad()
+	}
+	const corrStart = (mode, row, e) => {
+		const a = A()
+		a.corr = { mode, personId: row.person.id, entryId: e ? e.id : null, crew: !!(e && e.crew),
+			d: e ? { workDate: e.workDate, jobId: e.jobId, hours: e.hours, note: e.note, location: e.location, reason: '' }
+				: { workDate: '', jobId: '', hours: '', note: '', location: 'shop', reason: '' } }
+		render()
+		setTimeout(() => { const t = document.getElementById('clo-corr-reason'); if (t && mode === 'remove') t.focus() }, 0)
+	}
+	const changeNote = (c) => {
+		const what = { add: 'Added', change: 'Changed', remove: 'Removed' }[c.action] || 'Changed'
+		return `${what} by ${c.changedByName || c.changedBy}: ${c.reason}` + (c.seenAt ? ' · seen' : ' · not seen yet')
+	}
+
+	function entryActions(e, closed, row) {
 		const a = A()
 		if (closed) return null
+		if (a.corr && a.corr.entryId === e.id) return correctionForm(row.person)
+		const fix = row ? [h('button', { onclick: () => corrStart('change', row, e) }, 'Change'), h('button', { onclick: () => corrStart('remove', row, e) }, 'Remove')] : []
 		if (e.crew) {
 			// Crew sheet lines are handled on the sheet; a line held on a closed job can still reopen it.
 			return e.status === 'pending_reopen' && e.job
 				? h('div', { class: 'clo-btns' }, h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/reopen-job', { jobId: e.job.id }, (d) => `Reopened ${e.job.number}; ${d.released} held entries released`) }, 'Reopen job ' + e.job.number))
-				: h('span', { class: 'clo-hint' }, 'On the crew sheet above')
+				: h('div', { class: 'clo-btns' }, h('span', { class: 'clo-hint' }, 'On the crew sheet above'), fix)
 		}
 		if (a.backId === e.id) {
 			return h('div', { class: 'clo-sendback' },
@@ -768,7 +838,7 @@
 		}
 		if (e.status === 'approved') btns.push(h('button', { disabled: a.busy, onclick: () => apprDo('/approvals/unapprove', { id: e.id }, 'Un-approved') }, 'Un-approve'))
 		if (e.status !== 'sent_back') btns.push(h('button', { onclick: () => { a.backId = e.id; a.backNote = ''; render(); const t = document.getElementById('clo-backnote'); if (t) t.focus() } }, 'Send back'))
-		return h('div', { class: 'clo-btns' }, btns)
+		return h('div', { class: 'clo-btns' }, btns, fix)
 	}
 
 	const STATUS = { submitted: 'Waiting', approved: 'Approved', sent_back: 'Sent back', pending_reopen: 'Held: closed job' }
@@ -800,9 +870,15 @@
 							e.crew.equipment.length ? 'equipment: ' + e.crew.equipment.map((q) => `${q.name}${q.kind === 'rental' ? ' (rental)' : ''}${q.hours ? ' ' + q.hours + ' h' : ''}`).join(', ') : null,
 						].filter(Boolean).join(' · ')) : null,
 						e.crew && e.crew.extraNote ? h('div', { class: 'clo-hint' }, 'Note: ' + e.crew.extraNote) : null,
-						e.reviewNote && e.status === 'sent_back' ? h('div', { class: 'clo-hint' }, 'You: ' + e.reviewNote) : null),
+						e.reviewNote && e.status === 'sent_back' ? h('div', { class: 'clo-hint' }, 'You: ' + e.reviewNote) : null,
+						e.officeChange ? h('div', { class: 'clo-warn' }, changeNote(e.officeChange)) : null),
 					h('td', {}, h('span', { class: 'clo-st ' + e.status }, STATUS[e.status] || e.status), e.flags.map((f) => h('div', { class: 'clo-flag' }, f))),
-					h('td', {}, entryActions(e, closed)))))) : null)
+					h('td', {}, entryActions(e, closed, row)))))) : null,
+			(row.removed || []).length ? h('div', { class: 'clo-hint' }, h('strong', {}, 'Removed by the office: '),
+				row.removed.map((c) => `${fmtDate(c.workDate)} ${(c.before && c.before.job) || ''} ${fmtH((c.before && c.before.hours) || 0)} h (${changeNote(c)})`).join('; ')) : null,
+			!closed ? (A().corr && A().corr.mode === 'add' && A().corr.personId === row.person.id
+				? correctionForm(row.person)
+				: h('button', { style: 'margin-top:8px', onclick: () => corrStart('add', row, null) }, '+ Add hours for ' + row.person.displayName)) : null)
 	}
 
 	// --- Prevailing wage per job (0.4.6) -----------------------------------------------------
@@ -955,12 +1031,16 @@
 							h('button', { onclick: () => { a.confirm = null; render() } }, 'Cancel')))
 					: h('button', { onclick: () => { a.confirm = 'reopen'; a.reason = ''; render() } }, 'Reopen pay period…'))
 		} else {
+			// Closing before the last day of the period has to be confirmed (0.7.4).
+			const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+			const early = todayIso <= rv.end
+			const earlyDays = early ? Math.round((new Date(rv.end + 'T12:00') - new Date(todayIso + 'T12:00')) / 86400000) + 1 : 0
 			closeBar = h('div', { class: 'clo-closebar' },
 				h('button', { class: 'primary', disabled: a.busy || clean.length === 0, onclick: () => apprDo('/approvals/approve', { ids: clean.map((e) => e.id) }, (d) => `Approved ${d.approved}`) },
 					`Approve all without flags (${clean.length})`),
 				a.confirm === 'close'
-					? [h('span', {}, ' Close and make the payroll sheet? '),
-						h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/close', { companyId: a.companyId, start: a.start }, (d) => 'Closed. Sheet saved to ' + d.filePath + (d.note ? ' — ' + d.note : '')) }, 'Yes, close it'),
+					? [h('span', { class: early ? 'clo-warn' : '' }, early ? ` This pay period runs until ${fmtDay(rv.end)}, ${earlyDays === 1 ? 'today' : earlyDays + ' more days counting today'}. Close it anyway? ` : ' Close and make the payroll sheet? '),
+						h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/close', { companyId: a.companyId, start: a.start, early }, (d) => 'Closed. Sheet saved to ' + d.filePath + (d.note ? ' — ' + d.note : '')) }, early ? 'Yes, close it early' : 'Yes, close it'),
 						h('button', { onclick: () => { a.confirm = null; render() } }, 'Cancel')]
 					: h('button', { disabled: a.busy || remaining > 0, title: remaining > 0 ? 'Approve or resolve every entry first' : '', onclick: () => { a.confirm = 'close'; render() } }, 'Close pay period'),
 				remaining > 0 ? h('span', { class: 'clo-hint' }, `${remaining} left to approve or resolve before closing`) : null)

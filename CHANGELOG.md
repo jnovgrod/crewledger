@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.4 – 2026-12-20
+- **Office corrections:** on Approve time an approver can **add** hours for anyone, and **change** (date, job, hours, where, work done) or **remove** anyone's hours, crew-sheet lines included. A reason is required. Changed and added hours count as approved by the approver. Changing a crew-sheet line's date, job or where takes it off the crew sheet. Closed pay periods and closed jobs must be reopened first. Every change is logged with what it was before.
+- **The person sees it:** their phone shows each change (what it was, what it is now, why and who) with a **Seen** button; when they tap it is recorded. Payroll isn't held up waiting.
+- **Marked on payroll:** Approve time shows the change and whether it's been seen; the payroll sheet's Detail tab has an Office change column and lists hours removed by the office (not counted).
+- **Salaried people on the payroll sheet** show "Salary" with "–" for hours; their PTO, holiday and unpaid time off still show, and the hour totals are hourly people only.
+- **Closing a pay period early has to be confirmed:** before its last day is over, Close pay period says how many days are left and asks "Close it anyway?".
 ## 0.7.3 – 2026-12-19
 - **Invoiced (we have terms) on phone receipts:** suppliers on Purchasing › Suppliers get a **We have terms** tick (and the terms, e.g. Net 30) for each company that buys there. On the phone, a receipt on that company's job can then be marked **Invoiced (we have terms)**: pick the supplier from that company's terms list, photo the counter ticket or packing slip, and type the amount if it shows one. The office Receipts tab lists these as **invoice not in yet**; when the supplier's invoice comes, the office adds its number, due date and final amount to the same receipt, so the cost is counted once. Suppliers without terms (or not active) can't be picked; the phone shows names and terms only, never account numbers.
 - Backups and setup files carry each supplier's terms (`"terms": {"LT": "Net 30"}`).

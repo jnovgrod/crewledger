@@ -107,7 +107,35 @@
 	async function refreshMe() {
 		const r = await api('GET', '/me')
 		if (r.ok) state.me = r.data
+		await loadOfficeChanges()
 	}
+
+	// Changes the office made to this person's hours (0.7.4), with a Seen button.
+	async function loadOfficeChanges() {
+		const r = await api('GET', '/my-office-changes')
+		state.officeChanges = r.ok ? r.data : []
+	}
+	function describeChange(c) {
+		const s = (x) => x ? `${fmtDay(x.workDate)}, ${x.job || '?'}, ${x.hours} h, ${x.location === 'site' ? 'job site' : 'shop'}` : ''
+		if (c.action === 'add') return `Added: ${s(c.after)}`
+		if (c.action === 'remove') return `Removed: ${s(c.before)}`
+		return `Changed: ${s(c.before)} → ${s(c.after)}` + (c.after && c.after.offCrewSheet ? ' (off the crew sheet)' : '')
+	}
+	function officeChangesBanner() {
+		const list = (state.officeChanges || []).filter((c) => !c.seenAt)
+		if (!list.length) return null
+		return h('div', { class: 'cl-note warn', style: 'margin-bottom:10px' },
+			h('strong', {}, list.length === 1 ? 'The office changed your hours' : `The office changed your hours (${list.length})`),
+			list.map((c) => h('div', { style: 'margin-top:6px' },
+				h('div', {}, describeChange(c)),
+				h('div', { class: 'cl-muted' }, `Why: ${c.reason} (${c.changedByName || c.changedBy})`),
+				h('button', { class: 'cl-chip', style: 'margin-top:4px', onclick: async () => {
+					const r = await api('POST', `/my-office-changes/${c.id}/seen`)
+					if (r.ok) c.seenAt = Math.floor(Date.now() / 1000)
+					render()
+				} }, 'Seen'))))
+	}
+	const changeFor = (entryId) => (state.officeChanges || []).filter((c) => c.entryId === entryId && c.action !== 'remove').pop()
 
 	async function remove(id) {
 		const r = await api('DELETE', '/entries/' + id)
@@ -352,6 +380,7 @@
 		const c = C()
 		const sentBack = (state.me.crewSentBack || []).filter((d) => d !== state.date)
 		return [
+			officeChangesBanner(),
 			sentBack.length ? h('div', { class: 'cl-note warn', style: 'margin-bottom:10px' },
 				'The office sent back crew time on ',
 				sentBack.map((d, i) => [i ? ', ' : '', h('a', { class: 'cl-link', href: '#', onclick: async (ev) => { ev.preventDefault(); state.date = d; await loadCrew(); render() } }, fmtDay(d))]),
@@ -533,6 +562,7 @@
 		const sentBack = (state.me.sentBack || []).filter((d) => d !== state.date)
 		const canEnter = state.me.person.entryMode === 'self' || state.me.person.isForeman
 		return [
+			officeChangesBanner(),
 			sentBack.length ? h('div', { class: 'cl-note warn', style: 'margin-bottom:10px' },
 				'The office sent back time to fix on ',
 				sentBack.map((d, i) => [i ? ', ' : '', h('a', { class: 'cl-link', href: '#', onclick: async (ev) => { ev.preventDefault(); state.date = d; cancelEdit(); await loadDay(); render() } }, fmtDay(d))]),
@@ -598,7 +628,8 @@
 						h('div', {}, h('strong', {}, e.job ? e.job.number : '?'), ' ', h('span', { class: 'cl-muted' }, e.note)),
 						h('div', { class: 'cl-status ' + e.status }, statusText(e)),
 						e.crewDayId ? h('div', { class: 'cl-muted' }, 'From a foreman’s crew sheet') : null,
-						e.status === 'sent_back' && e.reviewNote && !e.crewDayId ? h('div', { class: 'cl-review' }, 'Office: ' + e.reviewNote + ' · tap to fix') : null),
+						e.status === 'sent_back' && e.reviewNote && !e.crewDayId ? h('div', { class: 'cl-review' }, 'Office: ' + e.reviewNote + ' · tap to fix') : null,
+						changeFor(e.id) ? h('div', { class: 'cl-review' }, ({ add: 'Added', change: 'Changed' }[changeFor(e.id).action] || 'Changed') + ' by the office: ' + changeFor(e.id).reason) : null),
 					h('span', { style: 'display:flex;gap:8px;align-items:center' },
 						h('strong', {}, Number(e.hours).toFixed(1)),
 						can && h('button', { 'aria-label': 'Remove entry', onclick: () => remove(e.id) }, '✕')))
@@ -1171,6 +1202,7 @@
 		}
 		state.me = r.data
 		state.date = r.data.today
+		await loadOfficeChanges()
 		if (r.data.person.isForeman && r.data.person.entryMode === 'crew') {
 			state.tab = 'crew'
 			await loadCrew()

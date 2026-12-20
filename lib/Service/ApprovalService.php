@@ -48,6 +48,7 @@ class ApprovalService {
 		private PwService $pw,
 		private PayRateService $rates,
 		private ReportSheets $sheets,
+		private OfficeCorrectionService $corrections,
 	) {
 	}
 
@@ -146,6 +147,9 @@ class ApprovalService {
 			}
 		}
 
+		// Office corrections (0.7.4): marked on the entry; removed ones listed under the person.
+		$changed = $this->corrections->latestFor(array_map(fn (Entry $e) => (int)$e->getId(), $entries));
+		$removed = $this->corrections->removedFor(array_map(fn ($p) => (int)$p->getId(), $people), $start, $end);
 		$rows = [];
 		foreach ($people as $p) {
 			$hasTime = (bool)array_filter($entries, fn (Entry $e) => $e->getPersonId() === $p->getId());
@@ -167,6 +171,7 @@ class ApprovalService {
 					$row['flags'][] = 'Your own time';
 				}
 				$row['crew'] = $e->getCrewDayId() !== null ? ($crewInfo[$e->getCrewDayId()] ?? null) : null;
+				$row['officeChange'] = $changed[(int)$e->getId()] ?? null;
 				if ($e->getCrewDayId() !== null && count($sheetsPerDay[$key] ?? []) > 1) {
 					$row['flags'][] = 'On ' . count($sheetsPerDay[$key]) . ' crew sheets this day';
 				}
@@ -185,6 +190,7 @@ class ApprovalService {
 				'entries' => $list,
 				'totals' => $pay,
 				'flags' => $personFlags,
+				'removed' => array_values(array_filter($removed, fn ($r) => $r['personId'] === (int)$p->getId())),
 			];
 		}
 		// Crew sheets in this period, each approved or sent back as one (0.7.1).
@@ -496,7 +502,7 @@ class ApprovalService {
 	/**
 	 * @return array{errors: list<string>, filePath: ?string}
 	 */
-	public function close(Company $c, string $start, string $uid): array {
+	public function close(Company $c, string $start, string $uid, bool $early = false): array {
 		if (!EntryRules::isPeriodStart($start, $c)) {
 			return ['errors' => ['That isn’t the first day of one of this company’s pay periods.'], 'filePath' => null];
 		}
@@ -509,6 +515,12 @@ class ApprovalService {
 			return ['errors' => ["$open entries still need approval before this period can close."], 'filePath' => null];
 		}
 		$end = $review['end'];
+		// Closing before the period's last day is over has to be confirmed (decided 2026-12-20, 0.7.4).
+		$today = $this->entryService->today();
+		if (!$early && $today <= $end) {
+			$days = (int)(new \DateTimeImmutable($today))->diff(new \DateTimeImmutable($end))->format('%a') + 1;
+			return ['errors' => ["This pay period runs until {$end}, " . ($days === 1 ? 'today' : "{$days} more days counting today") . '. Close it anyway?'], 'filePath' => null, 'early' => true];
+		}
 		// Company codes are limited to letters, numbers, - and _ on save; strip anything else here too.
 		$code = (string)preg_replace('/[^A-Za-z0-9_-]/', '', (string)$c->getCode()) ?: 'company';
 		$name = "{$code} payroll {$start} to {$end}.ods";
@@ -632,7 +644,9 @@ class ApprovalService {
 		$title = "{$c->getName()} payroll · {$review['start']} to {$review['end']}";
 		$pay = [[$b($title)], [], array_map($b, ['Name', 'Pay type', 'Regular', 'Overtime', 'PTO', 'Holiday', 'Total', 'Unpaid time off'])];
 		$state = [[$b($title)], [], array_map($b, ['Name', 'State', 'Shop hours', 'Site hours', 'Total'])];
-		$detail = [array_map($b, ['Name', 'Date', 'Job', 'Customer', 'Hours', 'Where', 'Town', 'State', 'Work done', 'Approved by'])];
+		$detail = [array_map($b, ['Name', 'Date', 'Job', 'Customer', 'Hours', 'Where', 'Town', 'State', 'Work done', 'Approved by', 'Office change'])];
+		$removedRows = [];
+		$hasSalaried = false;
 		$sum = ['regular' => 0.0, 'overtime' => 0.0, 'vacation' => 0.0, 'holiday' => 0.0, 'total' => 0.0, 'unpaid' => 0.0];
 		foreach ($review['people'] as $row) {
 			$p = $row['person'];
@@ -640,28 +654,49 @@ class ApprovalService {
 				continue;
 			}
 			$t = $row['totals'];
-			$pay[] = [$p['displayName'], $p['payType'] ? ucfirst($p['payType']) : '', $t['regular'], $t['overtime'], $t['vacation'], $t['holiday'], $t['total'], $t['unpaid'] ?: ''];
-			foreach ($sum as $k => $v) {
-				$sum[$k] += $t[$k];
+			if (($p['payType'] ?? '') === 'salary') {
+				// Salaried: paid their salary, so no hours (decided 2026-12-20, 0.7.4); time off still shows.
+				$hasSalaried = true;
+				$pay[] = [$p['displayName'], 'Salary', '–', '–', $t['vacation'] ?: '–', $t['holiday'] ?: '–', '–', $t['unpaid'] ?: ''];
+				foreach (['vacation', 'holiday', 'unpaid'] as $k) {
+					$sum[$k] += $t[$k];
+				}
+			} else {
+				$pay[] = [$p['displayName'], $p['payType'] ? ucfirst($p['payType']) : '', $t['regular'], $t['overtime'], $t['vacation'], $t['holiday'], $t['total'], $t['unpaid'] ?: ''];
+				foreach ($sum as $k => $v) {
+					$sum[$k] += $t[$k];
+				}
 			}
 			foreach ($t['byState'] as $st => $h) {
 				$state[] = [$p['displayName'], $st, $h['shop'], $h['site'], $h['shop'] + $h['site']];
 			}
 			foreach ($row['entries'] as $e) {
 				$detail[] = [$p['displayName'], $e['workDate'], trim(($e['job']['number'] ?? '') . (($e['quoteNumber'] ?? null) && ($e['job']['kind'] ?? '') === 'overhead' ? ' · ' . $e['quoteNumber'] : '')), $e['job']['customer'] ?? '', (float)$e['hours'],
-					$e['location'], $e['locPlace'], $e['locState'], $e['note'], $e['reviewedBy']];
+					$e['location'], $e['locPlace'], $e['locState'], $e['note'], $e['reviewedBy'],
+					($e['officeChange'] ?? null) ? self::changeText($e['officeChange']) : ''];
 			}
+			foreach ($row['removed'] ?? [] as $r) {
+				$removedRows[] = [$p['displayName'], $r['workDate'], $r['before']['job'] ?? '', '', (float)($r['before']['hours'] ?? 0), $r['before']['location'] ?? '', '', '', $r['before']['note'] ?? '', '', self::changeText($r)];
+			}
+		}
+		if ($removedRows !== []) {
+			$detail[] = [];
+			$detail[] = [$b('Removed by the office (not counted)')];
+			$detail = array_merge($detail, $removedRows);
 		}
 		$pay[] = [$b('Total'), '', $b($sum['regular']), $b($sum['overtime']), $b($sum['vacation']), $b($sum['holiday']), $b($sum['total']), $sum['unpaid'] ? $b($sum['unpaid']) : ''];
 		$pay[] = [];
 		$pay[] = ['Overtime is hours worked over 40 in a Monday–Sunday week. PTO (vacation or sick), holiday and unpaid time off are not counted toward overtime.'];
 		$pay[] = ['Total is paid hours. Unpaid time off is listed for the record and not included in Total.'];
+		if ($hasSalaried) {
+			$pay[] = ['Salaried people are paid their salary: no hours are shown, and the hour totals are hourly people only. Their PTO, holiday and unpaid time off still show.'];
+		}
 		$state[] = [];
 		$state[] = ['Hours worked by the state where the work was done (PTO, holiday and unpaid time off not included), for workers’ comp and withholding.'];
 		$w = new OdsWriter();
 		$w->addSheet('Payroll', $pay, ['5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '3.5cm']);
 		$w->addSheet('By state', $state, ['5cm', '2cm', '3cm', '3cm', '3cm']);
-		$w->addSheet('Detail', $detail, ['4.5cm', '2.5cm', '2.5cm', '4.5cm', '2cm', '2cm', '3cm', '1.5cm', '9cm', '2.5cm']);
+		$w->addSheet('Detail', $detail, ['4.5cm', '2.5cm', '2.5cm', '4.5cm', '2cm', '2cm', '3cm', '1.5cm', '9cm', '2.5cm', '9cm']);
 		if ($pwRows !== []) {
 			$pw = [[$b($title . ' · prevailing wage')], []];
 			if ($seesRates) {
@@ -685,6 +720,13 @@ class ApprovalService {
 			$w->addSheet('Prevailing wage', $pw, ['4.5cm', '2.5cm', '3.5cm', '2.5cm', '4cm', '4cm', '2.5cm', '2.5cm', '8cm']);
 		}
 		return $w;
+	}
+
+	/** @param array<string, mixed> $c an office change */
+	private static function changeText(array $c): string {
+		$what = ['add' => 'Added', 'change' => 'Changed', 'remove' => 'Removed'][$c['action']] ?? 'Changed';
+		return $what . ' by ' . ($c['changedByName'] ?? $c['changedBy']) . ' ' . date('Y-m-d', (int)$c['changedAt']) . ': ' . $c['reason']
+			. ($c['seenAt'] ? ' (seen ' . date('Y-m-d', (int)$c['seenAt']) . ')' : ' (not seen yet)');
 	}
 
 	private function log(string $entity, int $id, string $action, ?string $reason, string $uid, ?string $data = null): void {

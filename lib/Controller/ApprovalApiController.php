@@ -29,6 +29,7 @@ class ApprovalApiController extends OCSController {
 		private CompanyMapper $companies,
 		private SignoffService $signoff,
 		private ?string $userId,
+		private \OCA\CrewLedger\Service\OfficeCorrectionService $corrections,
 	) {
 		parent::__construct(Application::APP_ID, $request);
 	}
@@ -104,12 +105,12 @@ class ApprovalApiController extends OCSController {
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/close')]
-	public function close(int $companyId, string $start): DataResponse {
+	public function close(int $companyId, string $start, bool $early = false): DataResponse {
 		$c = $this->guard($companyId);
 		if ($c instanceof DataResponse) {
 			return $c;
 		}
-		$r = $this->approvals->close($c, $start, (string)$this->userId);
+		$r = $this->approvals->close($c, $start, (string)$this->userId, $early);
 		return new DataResponse($r, $r['errors'] ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
 	}
 
@@ -146,5 +147,42 @@ class ApprovalApiController extends OCSController {
 		}
 		$errors = $this->signoff->unmark($this->approvals->periodRow($c, $start), (string)$this->userId);
 		return new DataResponse(['errors' => $errors], $errors ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
+	}
+
+	// Office corrections (0.7.4): approvers add, change or remove anyone's hours with a reason.
+
+	/** @param array<string, mixed> $entry workDate, jobId, hours, note, location, sitePlace, siteState, siteCounty, reason */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-hours')]
+	public function officeAdd(int $personId, array $entry = []): DataResponse {
+		$g = $this->guard();
+		if ($g instanceof DataResponse) {
+			return $g;
+		}
+		$r = $this->corrections->add($personId, (string)$this->userId, $entry);
+		return new DataResponse($r, $r['errors'] ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
+	}
+
+	/** @param array<string, mixed> $entry as for officeAdd; missing keys keep what's there */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-hours/{id}')]
+	public function officeChange(int $id, array $entry = []): DataResponse {
+		$g = $this->guard();
+		if ($g instanceof DataResponse) {
+			return $g;
+		}
+		$r = $this->corrections->change($id, (string)$this->userId, $entry);
+		return new DataResponse($r, $r['errors'] ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-hours/{id}/remove')]
+	public function officeRemove(int $id, string $reason = ''): DataResponse {
+		$g = $this->guard();
+		if ($g instanceof DataResponse) {
+			return $g;
+		}
+		$e = $this->corrections->remove($id, (string)$this->userId, $reason);
+		return new DataResponse(['errors' => $e], $e ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
 	}
 }
