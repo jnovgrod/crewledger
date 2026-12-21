@@ -453,6 +453,8 @@
 			'Redirect URI': 'Paste this into the Intuit app (Settings › Redirect URIs). QuickBooks sends people back here after they sign in; it must match exactly.',
 			'Launch URL': 'Intuit asks for it when the app gets production keys: where people start. It opens the CrewLedger office.',
 			'Disconnect URL': 'Intuit asks for it too: the page shown after someone disconnects CrewLedger from inside QuickBooks.',
+			'Connect/Reconnect URL': 'Intuit sends people here when a connection has to be made again: it opens this QuickBooks tab.',
+			'Host domain': 'Your Nextcloud server’s name, for Intuit’s App URLs (no https://).',
 			'Client secret': 'Kept encrypted and never shown again. Type a new one only to replace it.',
 			'Read QuickBooks from': 'Invoices, payments, bills and expenses dated from this day on are read. Changing it reads everything again.',
 			'Add new jobs to QuickBooks automatically': 'Open jobs made after this is turned on are added as sub-customers at the next hourly read. Jobs made before stay as they are; send those with the buttons below.',
@@ -482,6 +484,9 @@
 			'Crew sheets': 'A foreman’s sheet for one day is approved or sent back whole, with every line and everyone on it. A sheet with a flagged line is left out of “Approve all without flags”.',
 		},
 	}
+
+	// 0.7.5: office#quickbooks (Intuit's Connect/Reconnect URL) opens the QuickBooks tab
+	if (window.location.hash === '#quickbooks') state.tab = 'qbo'
 
 	async function load() {
 		const r = await api('GET', '/office/setup')
@@ -3240,8 +3245,9 @@
 			h('button', { onclick: () => { navigator.clipboard && navigator.clipboard.writeText(v); state.flash = 'Copied'; setTimeout(() => { state.flash = ''; render() }, 2000); render() } }, 'Copy')))
 		return h('details', { class: 'clo-chat', open: !d.hasKeys },
 			h('summary', { style: 'font-weight:bold' }, 'Intuit app keys', d.hasKeys ? h('span', { class: 'clo-hint' }, ` · saved (${d.env === 'sandbox' ? 'development keys, sandbox' : 'production keys'})`) : h('span', { class: 'clo-warn' }, ' · not set yet')),
-			h('p', { class: 'clo-hint' }, 'One Intuit developer app connects every company: each company’s QuickBooks admin signs in to it once. In the app at developer.intuit.com, add these addresses under Settings › Redirect URIs (and as the launch and disconnect URLs), then copy its client ID and secret here.'),
+			h('p', { class: 'clo-hint' }, 'One Intuit developer app connects every company: each company’s QuickBooks admin signs in to it once. In the app at developer.intuit.com: Settings › Redirect URIs takes the Redirect URI (on its Development tab, and on Production once Intuit has approved the app); Settings › App URLs takes the host domain, launch, disconnect and connect/reconnect URLs. Then copy the client ID and secret from Keys and credentials here.'),
 			copy('Redirect URI', d.redirectUri), copy('Launch URL', d.launchUrl), copy('Disconnect URL', d.disconnectUrl),
+			d.reconnectUrl ? copy('Connect/Reconnect URL', d.reconnectUrl) : null, d.hostDomain ? copy('Host domain', d.hostDomain) : null,
 			d.canConnect ? [
 				h('div', { class: 'clo-minirow' },
 					h('label', { class: 'clo-mini' }, 'Client ID', h('input', { value: K.clientId, autocomplete: 'off', oninput: (e) => { K.clientId = e.target.value.trim() } })),

@@ -352,6 +352,22 @@ class QboService {
 		}
 	}
 
+	/**
+	 * A company is being connected to a different QuickBooks file (0.7.5): its links (jobs, customers,
+	 * suppliers) and what was read from the old file point at the old file's records, so they go.
+	 * Nothing in QuickBooks or in CrewLedger's own jobs, customers or suppliers changes.
+	 *
+	 * @return array{links: int, names: int, transactions: int}
+	 */
+	public function forgetFile(int $cid): array {
+		$out = [];
+		foreach (['links' => 'cl_qbo_links', 'names' => 'cl_qbo_names', 'transactions' => 'cl_qbo_txns'] as $k => $table) {
+			$qb = $this->db->getQueryBuilder();
+			$out[$k] = $qb->delete($table)->where($qb->expr()->eq('company_id', $qb->createNamedParameter($cid)))->executeStatement();
+		}
+		return $out;
+	}
+
 	private function clearTxns(int $cid): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete('cl_qbo_txns')->where($qb->expr()->eq('company_id', $qb->createNamedParameter($cid)))->executeStatement();

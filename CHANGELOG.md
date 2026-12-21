@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.5 – 2026-12-20
+- **Connecting a company to a different QuickBooks file clears the old file's links:** when a company that was connected to one QuickBooks file (for example Intuit's sandbox company while testing) is connected to another (the real one), its job, customer and supplier links and the figures read from the old file are cleared, so nothing points at the wrong records. The connected page says so, and it's logged. Reconnecting the same file keeps everything. CrewLedger's own jobs, customers and suppliers aren't touched.
+- **QuickBooks tab** also shows the **Connect/Reconnect URL** (opens the office straight on the QuickBooks tab) and the **Host domain**, to paste into Intuit's App URLs.
 ## 0.7.4 – 2026-12-20
 - **Office corrections:** on Approve time an approver can **add** hours for anyone, and **change** (date, job, hours, where, work done) or **remove** anyone's hours, crew-sheet lines included. A reason is required. Changed and added hours count as approved by the approver. Changing a crew-sheet line's date, job or where takes it off the crew sheet. Closed pay periods and closed jobs must be reopened first. Every change is logged with what it was before.
 - **The person sees it:** their phone shows each change (what it was, what it is now, why and who) with a **Seen** button; when they tap it is recorded. Payroll isn't held up waiting.

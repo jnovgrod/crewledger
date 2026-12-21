@@ -99,11 +99,29 @@ class QboPageController extends Controller {
 			$c = $this->companies->getById($other);
 			return $this->page('Not connected', 'That QuickBooks company is already connected to ' . $c->getName() . '. Each company connects to its own QuickBooks file; sign in to the other file.');
 		}
+		// A different QuickBooks file than before (e.g. the sandbox, then the real one): the old file's
+		// links and read data would point at the wrong records, so they're cleared (0.7.5).
+		$prev = $this->client->fileOf($cid);
+		$new = $this->client->fileKey($realmId);
 		$r = $this->client->finishSignIn($cid, $code, $realmId, (string)$this->userId);
 		$co = $this->companies->getById($cid);
 		if (!$r['ok']) {
 			return $this->page('Not connected', $r['message']);
 		}
+		$cleared = '';
+		if ($prev !== null && $prev !== $new) {
+			$n = $this->qbo->forgetFile($cid);
+			$a = new Audit();
+			$a->setEntity('qbo_connect');
+			$a->setEntityId($cid);
+			$a->setAction('new_file');
+			$a->setUid($this->userId);
+			$a->setData(json_encode(['from' => $prev, 'to' => $new] + $n) ?: null);
+			$a->setCreatedAt($this->time->getTime());
+			$this->audit->insert($a);
+			$cleared = ' This is a different QuickBooks company than before, so the links and figures from the old one were cleared (' . $n['links'] . ' links).';
+		}
+		$this->client->rememberFile($cid, $new);
 		$a = new Audit();
 		$a->setEntity('qbo_connect');
 		$a->setEntityId($cid);
@@ -115,6 +133,7 @@ class QboPageController extends Controller {
 		$sync = $this->qbo->sync($cid, (string)$this->userId);
 		return $this->page('Connected', $co->getName() . ' is connected to the QuickBooks company “' . $r['message'] . '”. '
 			. ($sync['ok'] ? 'Its customers, vendors and transactions were read.' : 'Reading from it didn’t finish: ' . $sync['message'] . ' It will try again within the hour.')
+			. $cleared
 			. ' Check the names on the QuickBooks tab: if this is the wrong QuickBooks company, disconnect it there.');
 	}
 

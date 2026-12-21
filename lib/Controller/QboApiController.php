@@ -72,6 +72,9 @@ class QboApiController extends OCSController {
 			'redirectUri' => $this->client->redirectUri(),
 			'launchUrl' => $this->urls->linkToRouteAbsolute(Application::APP_ID . '.page.office'),
 			'disconnectUrl' => $this->urls->linkToRouteAbsolute(Application::APP_ID . '.qboPage.disconnected'),
+			// 0.7.5: opens the office straight on the QuickBooks tab (Intuit's Connect/Reconnect URL)
+			'reconnectUrl' => $this->urls->linkToRouteAbsolute(Application::APP_ID . '.page.office') . '#quickbooks',
+			'hostDomain' => (string)parse_url($this->urls->getAbsoluteURL('/'), PHP_URL_HOST),
 			'connectUrl' => $this->urls->linkToRoute(Application::APP_ID . '.qboPage.connect', ['companyId' => 0]),
 			'companies' => $this->qbo->status(),
 		]);

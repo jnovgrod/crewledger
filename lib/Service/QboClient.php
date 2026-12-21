@@ -183,6 +183,27 @@ class QboClient {
 		return ['ok' => true, 'message' => $name !== '' ? $name : 'Connected'];
 	}
 
+	/**
+	 * Which QuickBooks file (environment and company id) this company's links and read data were made
+	 * with (0.7.5). Remembered after a disconnect, so connecting a different file can clear them.
+	 */
+	public function fileOf(int $companyId): ?string {
+		$v = $this->config->getValueString(Application::APP_ID, 'qbo_file_' . $companyId, '');
+		if ($v !== '') {
+			return $v;
+		}
+		$c = $this->conn($companyId);
+		return $c === null ? null : ($c['env'] ?? 'production') . ':' . $c['realm_id'];
+	}
+
+	public function fileKey(string $realm): string {
+		return $this->env() . ':' . $realm;
+	}
+
+	public function rememberFile(int $companyId, string $key): void {
+		$this->config->setValueString(Application::APP_ID, 'qbo_file_' . $companyId, $key);
+	}
+
 	/** Forget a connection: tell Intuit to cancel the sign-in, then remove the tokens. */
 	public function disconnect(int $companyId): void {
 		$c = $this->conn($companyId);
