@@ -34,7 +34,12 @@
 	const sum = (list) => list.reduce((a, e) => a + Number(e.hours), 0)
 	// Another company's job shows its company code (people who work for both companies see both).
 	const otherCo = (j) => (j.companyCode && state.me && state.me.company && j.companyCode !== state.me.company.code ? j.companyCode : null)
-	const jobLabel = (j) => [otherCo(j), j.jobCode, j.customer, j.description].filter(Boolean).join(' · ')
+	// 0.8.0: people who work for both companies see the company on every job and code (an overhead number can be the same length in both).
+	const bothCos = () => !!(state.me && state.me.person && state.me.person.multiCompany)
+	const coTag = (j) => (j && j.companyCode && (bothCos() || otherCo(j)) ? j.companyCode : null)
+	const jobLabel = (j) => [coTag(j), j.jobCode, j.customer, j.description].filter(Boolean).join(' · ')
+	// The job as one short line: company (when it matters), number and what it is.
+	const jobLine = (j) => (j ? [coTag(j), j.number].filter(Boolean).join(' ') + (j.description ? ' · ' + j.description : '') : '?')
 	// The job number as crews write it. The job code, state and locality are kept on the job (and searchable) but not shown in the number.
 	const jobNum = (j) => j.number
 
@@ -395,7 +400,7 @@
 				? h('span', { class: 'cl-muted' }, 'No crew sheets for this day yet.')
 				: c.sheets.map((sh) => {
 					const back = sh.lines.flatMap((l) => l.members.filter((m) => m.status === 'sent_back').map((m) => m.displayName))
-					const nums = [...new Set(sh.lines.map((l) => (l.job ? jobNum(l.job) : '?')))]
+					const nums = [...new Set(sh.lines.map((l) => jobLine(l.job)))]
 					const total = sh.lines.reduce((a, l) => a + l.members.reduce((b, m) => b + Number(m.hours), 0), 0)
 					return h('button', { class: 'cl-row', style: 'width:100%;text-align:left;cursor:pointer', onclick: () => openSheet(sh) },
 						h('span', {},
@@ -625,7 +630,7 @@
 						'aria-label': can ? 'Change this entry' : null,
 						onclick: () => { if (can) startEdit(e) },
 					},
-						h('div', {}, h('strong', {}, e.job ? e.job.number : '?'), ' ', h('span', { class: 'cl-muted' }, e.note)),
+						h('div', {}, h('strong', {}, e.job ? [coTag(e.job), e.job.number].filter(Boolean).join(' ') : '?'), e.job && e.job.description ? h('span', {}, ' · ' + e.job.description) : null, h('div', { class: 'cl-muted' }, e.note)),
 						h('div', { class: 'cl-status ' + e.status }, statusText(e)),
 						e.crewDayId ? h('div', { class: 'cl-muted' }, 'From a foreman’s crew sheet') : null,
 						e.status === 'sent_back' && e.reviewNote && !e.crewDayId ? h('div', { class: 'cl-review' }, 'Office: ' + e.reviewNote + ' · tap to fix') : null,
@@ -661,7 +666,7 @@
 					class: 'cl-row', style: 'width:100%;text-align:left;cursor:pointer', disabled: future,
 					onclick: async () => { state.date = d; state.tab = 'day'; await loadDay(); render() },
 				},
-				h('span', {}, h('div', {}, h('strong', {}, fmtDay(d))), h('div', { class: 'cl-muted' }, future ? '' : (list.length ? [...new Set(list.map((e) => e.job ? e.job.number : '?'))].join(' · ') : 'No time'))),
+				h('span', {}, h('div', {}, h('strong', {}, fmtDay(d))), h('div', { class: 'cl-muted' }, future ? '' : (list.length ? [...new Set(list.map((e) => jobLine(e.job)))].join(' · ') : 'No time'))),
 				h('strong', {}, future ? '' : (list.length ? sum(list).toFixed(1) : '—')))
 			})),
 		]
@@ -670,7 +675,7 @@
 	function viewPicker() {
 		const s = state.sections
 		const row = (j) => h('button', { class: 'cl-pick', onclick: () => pick(j) },
-			h('span', {}, h('div', { class: 'cl-jobnum' }, jobNum(j)), h('div', { class: 'cl-muted' }, jobLabel(j))),
+			h('span', {}, h('div', { class: 'cl-jobnum' }, (coTag(j) ? coTag(j) + ' ' : '') + jobNum(j)), h('div', { class: 'cl-muted' }, [j.jobCode, j.customer, j.description].filter(Boolean).join(' · '))),
 			h('span', { class: 'cl-muted' }, j.closingUntil ? 'Closing ' + fmtShort(j.closingUntil) : j.status === 'closed' ? 'Closed' : (j.kind === 'quote' ? 'Quote' : '')))
 		const sec = (title, list, cls) => list && list.length ? [h('div', { class: 'cl-sec' + (cls ? ' ' + cls : '') }, title), ...list.map(row)] : []
 		let timer = null
@@ -701,7 +706,7 @@
 			h('div', { class: 'cl-sheet-body' },
 				s === null ? h('p', { class: 'cl-muted' }, 'Loading…') : [
 					s.pinned && s.pinned.length ? h('div', { class: 'cl-pinned' }, s.pinned.map((j) =>
-						h('button', { class: 'cl-pick', onclick: () => pick(j) }, h('div', { class: 'cl-jobnum' }, (otherCo(j) ? otherCo(j) + ' ' : '') + jobNum(j)), h('div', { class: 'cl-muted' }, j.description || '')))) : null,
+						h('button', { class: 'cl-pick', onclick: () => pick(j) }, h('div', { class: 'cl-jobnum' }, (coTag(j) ? coTag(j) + ' ' : '') + jobNum(j)), h('div', { class: 'cl-muted' }, j.description || '')))) : null,
 					sec('My recent', s.recent),
 					sec('Active jobs', s.active),
 					sec('Other overhead', s.overhead),

@@ -156,7 +156,38 @@ class QboApiController extends OCSController {
 		} catch (\Throwable) {
 			return self::reply(['errors' => ['Job not found.']]);
 		}
-		return self::reply($this->qbo->pushJob($j, (string)$this->userId));
+		// 0.8.0: the estimate goes with the job (when there's something to put on it)
+		$r = $this->qbo->pushJob($j, (string)$this->userId);
+		if ($r['errors'] === []) {
+			$e = $this->qbo->estimateBody($j);
+			$r['estimate'] = $e['errors'] === [] ? $this->qbo->pushEstimate($j, (string)$this->userId) : ['errors' => $e['errors'], 'skipped' => true];
+		}
+		return self::reply($r);
+	}
+
+	/** 0.8.0: send the job's estimate, or update it while it's still Pending in QuickBooks. */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-qbo-push-estimate')]
+	public function pushEstimate(int $jobId): DataResponse {
+		if (!$this->office()) {
+			return self::denied();
+		}
+		try {
+			$j = $this->jobs->getById($jobId);
+		} catch (\Throwable) {
+			return self::reply(['errors' => ['Job not found.']]);
+		}
+		return self::reply($this->qbo->pushEstimate($j, (string)$this->userId));
+	}
+
+	/** @param array<string, string|null> $items type of work → QuickBooks item id */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-qbo-estimate-items')]
+	public function estimateItems(int $companyId, array $items = []): DataResponse {
+		if (!$this->seer()) {
+			return self::denied('Only people who see pay rates can change QuickBooks settings.');
+		}
+		return self::reply(['errors' => $this->qbo->setEstimateItems($companyId, $items, (string)$this->userId)]);
 	}
 
 	/** Send every open job of a company that isn't in QuickBooks yet. */
@@ -216,7 +247,10 @@ class QboApiController extends OCSController {
 			}
 		}
 		return new DataResponse(['connected' => $conn !== null, 'lastSync' => isset($conn['last_sync']) ? (int)$conn['last_sync'] : null,
-			'linked' => $f !== null, 'qboName' => $name, 'figures' => $f, 'sendAs' => QboService::jobName($j)]);
+			'linked' => $f !== null, 'qboName' => $name, 'figures' => $f, 'sendAs' => QboService::jobName($j),
+			// 0.8.0: its estimate (read live from QuickBooks), or what one would say
+			'estimate' => $conn !== null ? $this->qbo->estimateOf($j) : null,
+			'estimateReady' => $this->qbo->estimateBody($j)['errors']]);
 	}
 
 	private function log(string $entity, int $id, string $action, array $data): void {

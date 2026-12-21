@@ -126,7 +126,8 @@ class CrewService {
 	private function serialize(CrewDay $d): array {
 		$row = $d->jsonSerialize();
 		$row['equipment'] = json_decode((string)$d->getEquipment(), true) ?: [];
-		$row['job'] = ($j = $this->jobs->getById($d->getJobId())) !== null ? array_diff_key($j->jsonSerialize(), EntryService::OFFICE_ONLY) : null;
+		$row['job'] = ($j = $this->jobs->getById($d->getJobId())) !== null ? array_diff_key($j->jsonSerialize(), EntryService::OFFICE_ONLY)
+			+ ['companyCode' => $this->entryService->company((int)$j->getCompanyId())?->getCode()] : null;
 		$row['members'] = [];
 		foreach ($this->entries->findWhere(['crew_day_id' => $d->getId()], 'id') as $e) {
 			$p = $this->people->getById($e->getPersonId());

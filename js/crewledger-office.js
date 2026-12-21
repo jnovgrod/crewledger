@@ -171,10 +171,13 @@
 			const RP = { card: 'Company card', personal: 'Paid personally', invoice: 'Invoice to pay', company: 'Company check or cash' }
 			const job = jobById(Number(state.draft.jobId))
 			const co = job ? state.data.companies.find((c) => c.id === job.companyId) : null
-			const jobs = state.data.jobs.filter((j) => ['job', 'standing', 'overhead'].includes(j.kind) && (j.status === 'open' || j.id === Number(state.draft.jobId)))
-				.sort((a, b) => (a.companyId - b.companyId) || String(a.number).localeCompare(String(b.number)))
+			// 0.8.0: closed (invoiced) jobs too, after the open ones, for supplier invoices that come in late
+			const jobs = state.data.jobs.filter((j) => ['job', 'standing', 'overhead'].includes(j.kind))
+				.sort((a, b) => ((a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1)) || (a.companyId - b.companyId) || String(a.number).localeCompare(String(b.number), undefined, { numeric: true }))
+			const jobText = (j) => `${companyName(j.companyId)} ${j.number} ` + (j.kind === 'overhead' ? j.description || '' : [j.customer, j.description].filter(Boolean).join(' · ')) + (j.status === 'open' ? '' : ' (closed)')
 			return [
-				['jobId', 'Job or overhead code', 'select', [['', 'Pick one…']].concat(jobs.map((j) => [j.id, `${companyName(j.companyId)} ${j.number} ${j.kind === 'overhead' ? j.description || '' : j.customer || ''}`]))],
+				['jobId', 'Job or overhead code', 'select', [['', 'Pick one…']].concat(jobs.map((j) => [j.id, jobText(j)]))],
+				job && job.status !== 'open' ? ['_closedNote', '', 'note', 'This job is closed. The receipt still counts toward its cost (job profit includes it).'] : null,
 				['kind', 'Type', 'select', Object.entries(RK)],
 				['paidHow', 'How it was paid', 'select', Object.entries(RP)],
 				state.draft.paidHow === 'card' ? ['card', 'Card', 'text', co && co.cards ? 'This company’s cards: ' + co.cards : 'Last 4 digits or the card’s name'] : null,
@@ -457,6 +460,7 @@
 			'Host domain': 'Your Nextcloud server’s name, for Intuit’s App URLs (no https://).',
 			'Client secret': 'Kept encrypted and never shown again. Type a new one only to replace it.',
 			'Read QuickBooks from': 'Invoices, payments, bills and expenses dated from this day on are read. Changing it reads everything again.',
+			'Items for estimates': 'Each estimate line needs a QuickBooks product or service. Pick one per type of work (from the job); “Anything else” covers the rest. Jobs without a type of work use “Anything else”.',
 			'Add new jobs to QuickBooks automatically': 'Open jobs made after this is turned on are added as sub-customers at the next hourly read. Jobs made before stay as they are; send those with the buttons below.',
 			'In QuickBooks': 'The QuickBooks customer, sub-customer or vendor this is linked to. Invoiced, paid and costs per job come from what is linked.',
 			'Customer in CrewLedger': 'Customer names as typed on jobs. Names that differ only in case, punctuation or Inc/LLC count as the same.',
@@ -1058,6 +1062,7 @@
 		const v = state.draft[name]
 		const set = (val) => { state.draft[name] = val; if ((state.editing === 'newjob' && (name === 'companyId' || name === 'salesRep')) || name === 'prevailing') render() }
 		const id = 'clo-f-' + name
+		if (type === 'note') return h('p', { class: 'clo-hint' }, extra)
 		if (type === 'check') {
 			return h('label', { class: 'clo-check' },
 				h('input', { type: 'checkbox', checked: !!v, onchange: (e) => set(e.target.checked) }), ' ', label)
@@ -3181,7 +3186,7 @@
 		return h('div', { class: 'clo-chat' }, h('h4', {}, 'Sold value and budget'),
 			est.est_sell_total !== undefined || est.est_total_hours !== undefined
 				? h('p', { class: 'clo-hint' }, `From the estimate at Won: ${money(est.est_sell_total) || '—'}, ${est.est_total_hours ?? '—'} h. Change it here for change orders; the estimate’s figures are kept.`)
-				: h('p', { class: 'clo-hint' }, 'No estimate was read for this job. Type what it was sold for so the job profit report can show its margin.'),
+				: h('p', { class: 'clo-hint' }, 'No estimate sheet was read for this job. Type what it was sold for so the job profit report can show its margin.'),
 			h('div', { class: 'clo-minirow' }, inp('soldValue', 'Sold value ($)', 'e.g. 48100'), inp('budgetHours', 'Hour budget (h)', 'e.g. 320'), inp('targetMargin', 'Target margin (%)', 'e.g. 25')),
 			h('label', { class: 'clo-mini' }, 'Note (e.g. change order)', h('input', { value: B.note, style: 'width:100%', oninput: (e) => { B.note = e.target.value } })),
 			B.err ? h('div', { class: 'clo-err', role: 'alert' }, B.err) : null,
@@ -3259,6 +3264,8 @@
 			] : h('p', { class: 'clo-hint' }, 'Only people ticked “Sees pay rates” can change the keys or connect a company.'))
 	}
 
+	const QB_WORK = { fab: 'Fabrication', mach: 'Machining', mix: 'Fab and machining', field: 'Field', default: 'Anything else' }
+
 	function qbCompany(c) {
 		const T = QB()
 		const d = T.data
@@ -3279,6 +3286,12 @@
 					h('label', { style: 'display:flex;gap:8px;align-items:center;align-self:flex-end;margin-bottom:10px' },
 						h('input', { type: 'checkbox', style: 'margin:0', checked: c.autoJobs, onchange: (e) => qbPost('/office-qbo-settings', { companyId: c.companyId, autoJobs: e.target.checked }, e.target.checked ? 'New jobs will be added within the hour' : 'New jobs are no longer added on their own') }),
 						'Add new jobs to QuickBooks automatically')) : null,
+				d.canConnect ? h('details', { class: 'clo-chat', open: !Object.keys(c.estimateItems || {}).length },
+					h('summary', {}, 'Items for estimates', Object.keys(c.estimateItems || {}).length ? null : h('span', { class: 'clo-warn' }, ' · not picked yet')),
+					h('p', { class: 'clo-hint' }, 'The product or service each estimate line uses, by the job’s type of work. Picked from your QuickBooks products and services (read with everything else).'),
+					c.items && c.items.length ? h('div', { class: 'clo-minirow' }, Object.entries(QB_WORK).map(([k, label]) =>
+						h('label', { class: 'clo-mini' }, label, h('select', { 'aria-label': 'Item for ' + label, onchange: (e) => qbPost('/office-qbo-estimate-items', { companyId: c.companyId, items: { ...(c.estimateItems || {}), [k]: e.target.value } }, 'Saved') },
+							[h('option', { value: '' }, k === 'default' ? '—' : 'Same as “Anything else”')].concat(c.items.map((i) => h('option', { value: i.id, selected: (c.estimateItems || {})[k] === i.id }, i.name))))))) : h('p', { class: 'clo-hint' }, 'No products or services read yet: press Read from QuickBooks now.')) : null,
 			] : [
 				h('p', { class: 'clo-hint' }, 'Not connected.'),
 				d.canConnect ? h('button', { class: 'primary', disabled: !d.hasKeys, onclick: () => { window.location.href = d.connectUrl.replace(/0$/, String(c.companyId)) } }, d.hasKeys ? 'Connect to QuickBooks' : 'Save the keys first') : null,
@@ -3356,6 +3369,28 @@
 	}
 
 	// QuickBooks on the job panel: invoiced, paid, open balance and job costs, or a button to add the job.
+	// 0.8.0: the job's estimate in QuickBooks (status read live), Send or Update while it's Pending
+	function estimateRow(x, d, Q) {
+		const e = x.estimate
+		const send = async () => {
+			state.saving = true; render()
+			const r = await api('POST', '/office-qbo-push-estimate', { jobId: d.id })
+			state.saving = false
+			Q.data = null; Q.err = r.ok ? '' : errText(r)
+			if (r.ok) { state.flash = r.data.updated ? 'Estimate updated in QuickBooks' : 'Estimate sent to QuickBooks'; setTimeout(() => { state.flash = ''; render() }, 4000) }
+			render()
+		}
+		if (!e) {
+			return h('div', { class: 'clo-minirow' }, h('span', { class: 'clo-hint' }, x.estimateReady.length ? 'No estimate in QuickBooks: ' + x.estimateReady.join(' ') : 'No estimate in QuickBooks yet.'),
+				!x.estimateReady.length ? h('button', { disabled: state.saving, onclick: send }, 'Send estimate') : null)
+		}
+		const open = e.status === 'Pending'
+		return h('div', { class: 'clo-minirow' },
+			h('span', {}, 'Estimate ', h('strong', {}, e.number || e.qboId), ` · ${money(e.total)} · `, h('strong', { class: open ? '' : 'clo-hint' }, e.error ? 'couldn’t read it: ' + e.error : e.status), h('span', { class: 'clo-hint' }, ' · sent ' + ago(e.sentAt))),
+			open && !e.error ? h('button', { disabled: state.saving || x.estimateReady.length > 0, title: x.estimateReady.join(' '), onclick: send }, 'Update estimate') : null,
+			!open && !e.error ? h('span', { class: 'clo-hint' }, 'It’s past Pending in QuickBooks, so CrewLedger leaves it alone.') : null)
+	}
+
 	function jobQboSection() {
 		const d = state.draft
 		const Q = state.jobQbo && state.jobQbo.id === d.id ? state.jobQbo : (state.jobQbo = { id: d.id, data: null, err: '' })
@@ -3377,14 +3412,20 @@
 					h('label', { class: 'clo-mini' }, 'Job costs in QuickBooks', h('strong', {}, money(f.costs)))),
 				f.invoices.length ? table([['Invoice', (i) => i.doc || '—'], ['Date', (i) => fmtDay(i.date)], ['Amount', (i) => money(i.amount)], ['Open', (i) => (i.balance ? money(i.balance) : 'paid')]],
 					f.invoices.map((i, n) => ({ ...i, id: 'i' + n })), () => {}) : h('p', { class: 'clo-hint' }, 'No invoices on this job in QuickBooks yet.'),
+				estimateRow(x, d, Q),
 			] : [
-				h('p', { class: 'clo-hint' }, 'Not in QuickBooks yet. Sending adds “' + x.sendAs + '” under its customer (and the customer, if QuickBooks doesn’t have it).'),
+				h('p', { class: 'clo-hint' }, 'Not in QuickBooks yet. Sending adds “' + x.sendAs + '” under its customer (and the customer, if QuickBooks doesn’t have it)'
+					+ (x.estimateReady.length ? ', without an estimate: ' + x.estimateReady.join(' ') : ', with its estimate (turn it into invoices in QuickBooks).')),
 				h('button', { disabled: state.saving, onclick: async () => {
 					state.saving = true; render()
 					const r = await api('POST', '/office-qbo-push-job', { jobId: d.id })
 					state.saving = false
 					Q.data = null; Q.err = r.ok ? '' : errText(r)
-					if (r.ok) { state.flash = 'Added to QuickBooks'; setTimeout(() => { state.flash = ''; render() }, 4000) }
+					if (r.ok) {
+						const e = r.data.estimate
+						state.flash = 'Added to QuickBooks' + (e && !e.errors.length ? ' with its estimate' : e ? ' (no estimate: ' + e.errors.join(' ') + ')' : '')
+						setTimeout(() => { state.flash = ''; render() }, 6000)
+					}
 					render()
 				} }, 'Send to QuickBooks'),
 			])

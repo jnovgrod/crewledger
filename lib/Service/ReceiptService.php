@@ -224,6 +224,10 @@ class ReceiptService {
 		$job = isset($d['jobId']) ? $this->jobs->getById((int)$d['jobId']) : ($r->getJobId() ? $this->jobs->getById((int)$r->getJobId()) : null);
 		if ($job === null || in_array($job->getKind(), ['quote', 'timeoff'], true)) {
 			$errors[] = 'Pick the job or overhead code it was for.';
+		} elseif (!$office && $job->getStatus() !== 'open' && isset($d['jobId']) && (int)$d['jobId'] !== (int)$r->getJobId()
+			&& !EntryRules::inCloseGrace($job, date('Y-m-d', $this->time->getTime()))) {
+			// 0.8.0: receipts on closed jobs are the office's (late supplier invoices); the phone keeps to open jobs
+			$errors[] = 'Job ' . $job->getNumber() . ' is closed. The office adds receipts on closed jobs.';
 		} else {
 			$r->setJobId((int)$job->getId());
 			$r->setCompanyId((int)$job->getCompanyId());
@@ -507,7 +511,8 @@ class ReceiptService {
 		$person = $r->getPersonId() !== null ? ($people[(int)$r->getPersonId()] ?? $this->people->getById((int)$r->getPersonId())) : null;
 		return $r->jsonSerialize() + [
 			'jobNumber' => $job?->getNumber(),
-			'jobLabel' => $job ? trim($job->getNumber() . ' ' . ($job->getKind() === 'overhead' ? $job->getDescription() : $job->getCustomer())) : null,
+			// 0.8.0: the description too, so standing jobs of one customer can be told apart
+			'jobLabel' => $job ? trim($job->getNumber() . ' ' . ($job->getKind() === 'overhead' ? $job->getDescription() : trim($job->getCustomer() . ($job->getDescription() ? ' · ' . $job->getDescription() : '')))) : null,
 			'personName' => $person?->getDisplayName(),
 			'poNumber' => $r->getPoId() ? $this->pos->getById((int)$r->getPoId())?->getNumber() : null,
 			'open' => in_array($r->getPaidHow(), ['personal', 'invoice'], true) && $r->getSettledAt() === null,

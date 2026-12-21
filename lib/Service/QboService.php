@@ -185,8 +185,9 @@ class QboService {
 				$qb->insert('cl_qbo_names')->values([
 					'company_id' => $qb->createNamedParameter($cid), 'kind' => $qb->createNamedParameter($kind),
 					'qbo_id' => $qb->createNamedParameter((string)$c['Id']),
-					'name' => $qb->createNamedParameter(mb_substr((string)($c['DisplayName'] ?? ''), 0, 500)),
-					'full_name' => $qb->createNamedParameter(mb_substr((string)($c['FullyQualifiedName'] ?? $c['DisplayName'] ?? ''), 0, 1000)),
+					// products and services (0.8.0) have a Name, not a DisplayName
+					'name' => $qb->createNamedParameter(mb_substr((string)($c['DisplayName'] ?? $c['Name'] ?? ''), 0, 500)),
+					'full_name' => $qb->createNamedParameter(mb_substr((string)($c['FullyQualifiedName'] ?? $c['DisplayName'] ?? $c['Name'] ?? ''), 0, 1000)),
 					'parent_qbo_id' => $qb->createNamedParameter(isset($c['ParentRef']['value']) ? (string)$c['ParentRef']['value'] : null),
 					'is_job' => $qb->createNamedParameter(!empty($c['Job']), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL),
 					'is_project' => $qb->createNamedParameter(!empty($c['IsProject']), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL),
@@ -407,7 +408,8 @@ class QboService {
 	private function doSync(int $cid, array $conn, string $uid): array {
 		$counts = [];
 		$started = gmdate('Y-m-d\TH:i:s\Z', $this->time->getTime() - 60);
-		foreach (['customer' => 'Customer', 'vendor' => 'Vendor'] as $kind => $entity) {
+		// 0.8.0: products/services too, for the estimate lines' items
+		foreach (['customer' => 'Customer', 'vendor' => 'Vendor', 'item' => 'Item'] as $kind => $entity) {
 			$r = $this->client->queryAll($cid, $entity, 'Active IN (true, false)');
 			if (!$r['ok']) {
 				return ['ok' => false, 'message' => $r['message'], 'counts' => $counts];
@@ -457,6 +459,10 @@ class QboService {
 				if ($j->getStatus() === 'open' && !isset($jobLinks[(string)$j->getId()]) && (int)$j->getCreatedAt() >= $this->autoJobsSince($cid)) {
 					$p = $this->pushJob($j, 'auto');
 					$sent += $p['errors'] === [] ? 1 : 0;
+					// 0.8.0: new jobs sent automatically take their estimate too, when there's one to make
+					if ($p['errors'] === [] && $this->estimateBody($j)['errors'] === []) {
+						$this->pushEstimate($j, 'auto');
+					}
 				}
 			}
 			$counts['jobsAdded'] = $sent;
@@ -522,6 +528,158 @@ class QboService {
 		$this->setLink($cid, 'job', (string)$j->getId(), (string)$c['Id'], 'created', $uid);
 		$this->log('qbo_push', $cid, 'job', $uid, ['job' => $j->getNumber(), 'qbo' => (string)$c['Id'], 'name' => $name]);
 		return ['errors' => [], 'qboId' => (string)$c['Id'], 'name' => $name, 'customerAdded' => $out['customerAdded']];
+	}
+
+	// ---- Estimates (0.8.0, decided 2026-12-20) -------------------------------------------------
+	// A job's estimate goes to QuickBooks with the job ("Send to QuickBooks"), from what CrewLedger has
+	// from the S/O log: one line per job (part number and rev, qty × unit price), or the sold value as
+	// one line. The line's product/service is picked per type of work on the QuickBooks tab. While the
+	// estimate is still Pending in QuickBooks, "Update estimate" changes it; once it's accepted, closed
+	// or invoiced, CrewLedger leaves it alone. QuickBooks turns it into invoices; those are read back.
+
+	public const WORK_TYPES = ['fab' => 'Fabrication', 'mach' => 'Machining', 'mix' => 'Fab and machining', 'field' => 'Field', 'default' => 'Anything else'];
+
+	/** @return array<string, string> type of work → QuickBooks item id */
+	public function estimateItems(int $cid): array {
+		$v = json_decode($this->config->getValueString(Application::APP_ID, 'qbo_items_' . $cid, ''), true);
+		return is_array($v) ? array_filter(array_map('strval', array_intersect_key($v, self::WORK_TYPES))) : [];
+	}
+
+	/**
+	 * @param array<string, string|null> $items type of work → item id ('' or null = none)
+	 * @return list<string> errors
+	 */
+	public function setEstimateItems(int $cid, array $items, string $uid): array {
+		$known = array_column(array_filter($this->names($cid, 'item'), fn ($i) => $i['active']), 'name', 'qbo_id');
+		$out = [];
+		foreach (self::WORK_TYPES as $k => $label) {
+			$id = (string)($items[$k] ?? '');
+			if ($id === '') {
+				continue;
+			}
+			if (!isset($known[$id])) {
+				return ["The item picked for {$label} isn’t an active product or service in QuickBooks. Read from QuickBooks and pick again."];
+			}
+			$out[$k] = $id;
+		}
+		$this->config->setValueString(Application::APP_ID, 'qbo_items_' . $cid, json_encode($out) ?: '{}');
+		$this->log('qbo_settings', $cid, 'estimate_items', $uid, $out);
+		return [];
+	}
+
+	/**
+	 * What the estimate would say for a job, or why it can't be made.
+	 *
+	 * @return array{errors: list<string>, body: array<string, mixed>, total: float}
+	 */
+	public function estimateBody(Job $j): array {
+		$cid = (int)$j->getCompanyId();
+		$items = $this->estimateItems($cid);
+		$item = $items[(string)$j->getWorkType()] ?? $items['default'] ?? null;
+		$errors = [];
+		if ($item === null) {
+			$errors[] = 'Pick the QuickBooks items for estimates on the QuickBooks tab (type of work: ' . (self::WORK_TYPES[(string)$j->getWorkType()] ?? 'not set') . ').';
+		}
+		$qty = (float)($j->getQty() ?? 0);
+		$price = (float)($j->getUnitPrice() ?? 0);
+		$part = trim((string)$j->getPartNumber() . ($j->getPartRev() ? ' Rev ' . $j->getPartRev() : ''));
+		$desc = trim($part . ($part !== '' && $j->getDescription() ? ' — ' : '') . ($part === '' || $j->getDescription() !== $j->getPartNumber() ? (string)$j->getDescription() : ''));
+		if ($qty > 0 && $price > 0) {
+			$line = ['qty' => $qty, 'price' => round($price, 4), 'amount' => round($qty * $price, 2)];
+		} elseif ((float)$j->getSoldValue() > 0) {
+			$line = ['qty' => 1.0, 'price' => round((float)$j->getSoldValue(), 2), 'amount' => round((float)$j->getSoldValue(), 2)];
+		} else {
+			$errors[] = 'The job has no quantity and unit price, and no sold value, so there’s nothing to put on the estimate.';
+			$line = ['qty' => 0, 'price' => 0, 'amount' => 0];
+		}
+		$memo = array_filter([
+			$j->getCustomerPo() ? 'Customer PO ' . $j->getCustomerPo() : null,
+			$j->getDueDate() ? 'Due ' . $j->getDueDate() : ($j->getDueNote() ? $j->getDueNote() : null),
+			$j->getPartialShipment() ? 'Partial shipments' : null,
+		]);
+		$body = [
+			'CustomerRef' => ['value' => null],
+			'DocNumber' => mb_substr((string)$j->getNumber(), 0, 21),
+			'TxnDate' => date('Y-m-d', $this->time->getTime()),
+			'Line' => [[
+				'DetailType' => 'SalesItemLineDetail',
+				'Description' => mb_substr($desc !== '' ? $desc : (string)$j->getNumber(), 0, 4000),
+				'Amount' => $line['amount'],
+				'SalesItemLineDetail' => ['ItemRef' => ['value' => $item], 'Qty' => $line['qty'], 'UnitPrice' => $line['price']],
+			]],
+			'CustomerMemo' => ['value' => mb_substr(implode(' · ', $memo), 0, 1000)],
+			'PrivateNote' => mb_substr('From CrewLedger job ' . $j->getNumber(), 0, 4000),
+		];
+		if ($memo === []) {
+			unset($body['CustomerMemo']);
+		}
+		return ['errors' => $errors, 'body' => $body, 'total' => $line['amount']];
+	}
+
+	/**
+	 * Send the job's estimate, or update it while it's still Pending in QuickBooks.
+	 *
+	 * @return array{errors: list<string>, qboId: ?string, status: ?string, updated: bool}
+	 */
+	public function pushEstimate(Job $j, string $uid): array {
+		$cid = (int)$j->getCompanyId();
+		$out = ['errors' => [], 'qboId' => null, 'status' => null, 'updated' => false];
+		$jobLink = $this->links($cid, 'job')[(string)$j->getId()] ?? null;
+		if ($jobLink === null) {
+			return ['errors' => ['Send the job to QuickBooks first.']] + $out;
+		}
+		$e = $this->estimateBody($j);
+		if ($e['errors'] !== []) {
+			return ['errors' => $e['errors']] + $out;
+		}
+		$body = $e['body'];
+		$body['CustomerRef']['value'] = (string)$jobLink['qbo_id'];
+		$est = $this->links($cid, 'estimate')[(string)$j->getId()] ?? null;
+		if ($est !== null) {
+			$cur = $this->client->get($cid, 'estimate/' . $est['qbo_id']);
+			if (!$cur['ok']) {
+				return ['errors' => ['Reading the estimate from QuickBooks failed: ' . $cur['message']]] + $out;
+			}
+			$q = $cur['data']['Estimate'] ?? [];
+			$status = (string)($q['TxnStatus'] ?? 'Pending');
+			$invoiced = array_filter($q['LinkedTxn'] ?? [], fn ($l) => ($l['TxnType'] ?? '') === 'Invoice') !== [];
+			if ($status !== 'Pending' || $invoiced) {
+				return ['errors' => ['The estimate is ' . ($invoiced ? 'already invoiced' : strtolower($status)) . ' in QuickBooks, so CrewLedger leaves it alone. Change it in QuickBooks if needed.'], 'qboId' => (string)$est['qbo_id'], 'status' => $invoiced ? 'Invoiced' : $status] + $out;
+			}
+			$body = ['Id' => (string)$q['Id'], 'SyncToken' => (string)$q['SyncToken'], 'sparse' => true] + $body;
+			unset($body['TxnDate']);
+		}
+		$r = $this->client->post($cid, 'estimate', $body);
+		if (!$r['ok']) {
+			return ['errors' => [($est ? 'Updating' : 'Sending') . ' the estimate failed: ' . $r['message']]] + $out;
+		}
+		$q = $r['data']['Estimate'];
+		if ($est === null) {
+			$this->setLink($cid, 'estimate', (string)$j->getId(), (string)$q['Id'], 'created', $uid);
+		}
+		$this->log('qbo_push', $cid, $est ? 'estimate_update' : 'estimate', $uid, ['job' => $j->getNumber(), 'qbo' => (string)$q['Id'], 'total' => $e['total']]);
+		return ['errors' => [], 'qboId' => (string)$q['Id'], 'status' => (string)($q['TxnStatus'] ?? 'Pending'), 'updated' => $est !== null];
+	}
+
+	/**
+	 * The estimate's state in QuickBooks, read live for the job panel.
+	 *
+	 * @return ?array{qboId: string, number: ?string, total: float, status: string, sentAt: int, error: ?string}
+	 */
+	public function estimateOf(Job $j): ?array {
+		$cid = (int)$j->getCompanyId();
+		$est = $this->links($cid, 'estimate')[(string)$j->getId()] ?? null;
+		if ($est === null) {
+			return null;
+		}
+		$out = ['qboId' => (string)$est['qbo_id'], 'number' => null, 'total' => 0.0, 'status' => '?', 'sentAt' => (int)$est['linked_at'], 'error' => null];
+		$r = $this->client->conn($cid) === null ? ['ok' => false, 'message' => 'not connected'] : $this->client->get($cid, 'estimate/' . $est['qbo_id']);
+		if (!$r['ok']) {
+			return ['error' => $r['message']] + $out;
+		}
+		$q = $r['data']['Estimate'] ?? [];
+		$invoiced = array_filter($q['LinkedTxn'] ?? [], fn ($l) => ($l['TxnType'] ?? '') === 'Invoice') !== [];
+		return ['number' => $q['DocNumber'] ?? null, 'total' => (float)($q['TotalAmt'] ?? 0), 'status' => $invoiced ? 'Invoiced' : (string)($q['TxnStatus'] ?? 'Pending')] + $out;
 	}
 
 	/**
@@ -712,6 +870,10 @@ class QboService {
 				'readFrom' => $this->readFrom($cid), 'autoJobs' => $this->autoJobsSince($cid) > 0,
 				'openJobs' => count(array_filter($jobs, fn (Job $j) => $j->getStatus() === 'open')),
 				'openJobsLinked' => count(array_filter($jobs, fn (Job $j) => $j->getStatus() === 'open' && isset($jobLinks[(string)$j->getId()]))),
+				// 0.8.0: products/services read from QuickBooks, and the one picked per type of work
+				'items' => array_values(array_map(fn ($i) => ['id' => (string)$i['qbo_id'], 'name' => $i['full_name'] ?: $i['name']],
+					array_filter($this->names($cid, 'item'), fn ($i) => $i['active']))),
+				'estimateItems' => $this->estimateItems($cid),
 			];
 		}
 		return $out;

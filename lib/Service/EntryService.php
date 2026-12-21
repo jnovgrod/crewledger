@@ -269,6 +269,8 @@ class EntryService {
 			}
 			if (is_array($row['job'])) {
 				$row['job'] = array_diff_key($row['job'], self::OFFICE_ONLY);
+				// 0.8.0: the company code, so the phone can tell one company's codes from the other's
+				$row['job']['companyCode'] = $this->company((int)$row['job']['companyId'])?->getCode();
 			}
 			$out[] = $row;
 		}
