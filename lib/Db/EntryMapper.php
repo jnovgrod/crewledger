@@ -36,12 +36,14 @@ class EntryMapper extends QBMapper {
 	 *
 	 * @return list<int>
 	 */
-	public function recentJobIds(int $personId, string $since, int $limit = 8): array {
+	public function recentJobIds(int $personId, string $since, int $limit = 8, ?string $until = null): array {
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('job_id')->selectAlias($qb->func()->max('work_date'), 'last_date')
 			->from($this->getTableName())
 			->where($qb->expr()->eq('person_id', $qb->createNamedParameter($personId, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->gte('work_date', $qb->createNamedParameter($since)))
+			// time off booked ahead (0.8.1) isn't recent work
+			->andWhere($qb->expr()->lte('work_date', $qb->createNamedParameter($until ?? '9999-12-31')))
 			->groupBy('job_id')
 			->orderBy('last_date', 'DESC')
 			->setMaxResults($limit);

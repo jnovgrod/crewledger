@@ -53,6 +53,7 @@ class TimeApiController extends OCSController {
 			'company' => $this->entries->company($person->getCompanyId())?->jsonSerialize(),
 			'shops' => $this->entries->shops(),
 			'today' => $today,
+			'timeOffUntil' => EntryRules::timeOffUntil($today),
 			'weekStart' => EntryRules::weekStart($today),
 			'canManage' => $this->setup->canManage($this->userId),
 			'sentBack' => $this->entries->sentBackDates($person),
@@ -178,7 +179,11 @@ class TimeApiController extends OCSController {
 		if ($person === null) {
 			return $this->notSetUp();
 		}
-		return new DataResponse($this->timeOff->overview($person));
+		$o = $this->timeOff->overview($person);
+		// 0.8.1: hours entered from each request
+		$hours = \OCP\Server::get(\OCA\CrewLedger\Service\TimeOffHours::class)->totals(array_map(fn ($r) => (int)$r['id'], $o['mine']));
+		$o['mine'] = array_map(fn ($r) => $r + ['hours' => $hours[(int)$r['id']] ?? 0.0], $o['mine']);
+		return new DataResponse($o);
 	}
 
 	/** Ask for time off: posted in the company's time-off chat. */
@@ -195,10 +200,28 @@ class TimeApiController extends OCSController {
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/timeoff-cancel')]
-	public function cancelTimeOff(int $id): DataResponse {
+	public function cancelTimeOff(int $id, bool $removeHours = false): DataResponse {
 		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
 		$errors = $this->timeOff->cancel($id, $person, (string)$this->userId, $this->setup->canManage($this->userId));
-		return new DataResponse(['errors' => $errors], $errors === [] ? Http::STATUS_OK : Http::STATUS_UNPROCESSABLE_ENTITY);
+		$hours = $errors === [] && $removeHours && $person !== null
+			? \OCP\Server::get(\OCA\CrewLedger\Service\TimeOffHours::class)->remove($person, $id, (string)$this->userId) : null;
+		return new DataResponse(['errors' => $errors, 'hours' => $hours], $errors === [] ? Http::STATUS_OK : Http::STATUS_UNPROCESSABLE_ENTITY);
+	}
+
+	/**
+	 * Enter the hours for a time-off request, as PTO or LWOP (0.8.1).
+	 *
+	 * @param list<string> $dates
+	 */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/timeoff-hours')]
+	public function timeOffHours(int $id, string $kind, float $hours, array $dates = []): DataResponse {
+		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
+		if ($person === null) {
+			return $this->notSetUp();
+		}
+		$r = \OCP\Server::get(\OCA\CrewLedger\Service\TimeOffHours::class)->enter($person, (string)$this->userId, $id, $kind, $hours, $dates);
+		return new DataResponse($r, $r['errors'] === [] ? Http::STATUS_CREATED : Http::STATUS_UNPROCESSABLE_ENTITY);
 	}
 
 	/** Your PTO this year (and next, once it has hours): given, used, left; unpaid time off. */

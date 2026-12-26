@@ -316,8 +316,29 @@ class QboClient {
 	 * @param array<string, mixed> $body
 	 * @return array{ok: bool, status: int, data: array<string, mixed>, message: string, tid: string}
 	 */
-	public function post(int $companyId, string $path, array $body): array {
-		return $this->call($companyId, 'POST', $path, [], $body);
+	public function post(int $companyId, string $path, array $body, ?string $requestId = null): array {
+		// Intuit answers a repeated requestid with the first answer, so a retry can't add a second record.
+		return $this->call($companyId, 'POST', $path, $requestId === null ? [] : ['requestid' => $requestId], $body);
+	}
+
+	/**
+	 * Attach a file to a QuickBooks record (0.8.1).
+	 *
+	 * @return array{ok: bool, status: int, data: array<string, mixed>, message: string, tid: string}
+	 */
+	public function upload(int $companyId, string $entity, string $qboId, string $name, string $mime, string $data): array {
+		$name = trim((string)preg_replace('/[^\p{L}\p{N} ._#-]+/u', '_', $name)) ?: 'receipt';
+		$meta = json_encode(['AttachableRef' => [['EntityRef' => ['type' => $entity, 'value' => $qboId]]], 'FileName' => $name, 'ContentType' => $mime], JSON_UNESCAPED_UNICODE);
+		$b = 'crewledger' . bin2hex(random_bytes(12));
+		$raw = "--{$b}\r\nContent-Disposition: form-data; name=\"file_metadata_01\"; filename=\"attachment.json\"\r\nContent-Type: application/json; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n{$meta}\r\n"
+			. "--{$b}\r\nContent-Disposition: form-data; name=\"file_content_01\"; filename=\"{$name}\"\r\nContent-Type: {$mime}\r\nContent-Transfer-Encoding: binary\r\n\r\n{$data}\r\n--{$b}--\r\n";
+		$r = $this->call($companyId, 'POST', 'upload', [], null, ['multipart/form-data; boundary=' . $b, $raw]);
+		// Intuit can answer 200 with a fault inside
+		$fault = $r['data']['AttachableResponse'][0]['Fault'] ?? null;
+		if ($r['ok'] && ($fault !== null || !isset($r['data']['AttachableResponse'][0]['Attachable']['Id']))) {
+			return ['ok' => false, 'message' => self::errorText(400, ['Fault' => $fault ?? []])] + $r;
+		}
+		return $r;
 	}
 
 	/**
@@ -325,9 +346,10 @@ class QboClient {
 	 *
 	 * @param array<string, string> $params
 	 * @param array<string, mixed>|null $body
+	 * @param array{0: string, 1: string}|null $raw content type and body, for file uploads
 	 * @return array{ok: bool, status: int, data: array<string, mixed>, message: string, tid: string}
 	 */
-	private function call(int $companyId, string $method, string $path, array $params, ?array $body): array {
+	private function call(int $companyId, string $method, string $path, array $params, ?array $body, ?array $raw = null): array {
 		$c = $this->conn($companyId);
 		if ($c === null) {
 			return ['ok' => false, 'status' => 0, 'data' => [], 'message' => 'Not connected to QuickBooks.', 'tid' => ''];
@@ -344,6 +366,8 @@ class QboClient {
 			if ($body !== null) {
 				$o['headers']['Content-Type'] = 'application/json';
 				$o['body'] = json_encode($body);
+			} elseif ($raw !== null) {
+				[$o['headers']['Content-Type'], $o['body']] = $raw;
 			}
 			try {
 				$client = $this->http->newClient();

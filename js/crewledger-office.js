@@ -7,7 +7,7 @@
 (function () {
 	'use strict'
 
-	const { h: h0, api, prepareFile, uploadFile, stateOptions } = window.CrewLedger
+	const { h: h0, api, prepareFile, uploadFile, stateOptions, shownCode, spell } = window.CrewLedger
 
 	// Tips (0.6.0): labels, column and section headings that have a tip (TIPS, below) get a "?" right
 	// after their text. Hover, focus or tap it to read the tip; it opens in one floating box so a
@@ -191,6 +191,9 @@
 					.map((p) => [p.id, `${p.number} ${p.supplierName || ''}`])), 'Links the invoice to its purchase order (the job becomes the PO’s job), so it’s checked against what was ordered.'],
 				['personId', 'Who bought it / added it', 'select', [['', '—']].concat(state.data.people.map((p) => [p.id, p.displayName]))],
 				['note', 'Note', 'textarea'],
+				// 0.8.1: the QuickBooks account, when this invoice's isn't the usual one
+				state.draft.id && state.draft.paidHow === 'invoice' && state.rqbo && state.rqbo.id === state.draft.id && state.rqbo.data && state.rqbo.data.connected
+					? ['qboAccount', 'QuickBooks category', 'select', [['', 'The usual one' + (state.rqbo.data.account && state.rqbo.data.account.name && state.rqbo.data.account.from !== 'invoice' ? ': ' + state.rqbo.data.account.name : '')]].concat(state.rqbo.data.accounts.map((a) => [a.id, a.name + (a.type === 'Cost of Goods Sold' ? '' : ' · ' + a.type.toLowerCase())]))] : null,
 			].filter(Boolean)
 		},
 		newjob: () => {
@@ -379,7 +382,7 @@
 			'Adjusted': 'Hours added or taken off during the year, with a note why.',
 			'Used': 'All PTO hours dated this year, approved or not.',
 			'Left': 'Given (hours for the year + carried over + adjusted) minus used. Going over is allowed.',
-			'Unpaid off': 'Time off without pay (the UNP code). It doesn’t come out of PTO.',
+			'LWOP': 'Time off without pay (the code is stored as UNP). It doesn’t come out of PTO.',
 			'Time off asked for': 'Requests made from the phone, from today on.',
 		},
 		rates: {
@@ -433,7 +436,7 @@
 			'No value': 'Quotes with no dollar figure: no typed value, no readable estimate total, and (if won) no sold value on the job.',
 			'Age': 'Days since the quote date.',
 			'Per hour': 'Contribution ÷ approved hours on the job.',
-			'Overtime': 'Approved hours over 40 in a Monday–Sunday week (PTO, holiday and unpaid left out).',
+			'Overtime': 'Approved hours over 40 in a Monday–Sunday week (PTO, holiday and LWOP left out).',
 			'Premium': 'Overtime hours × half the pay rate × (1 + the employer’s payroll taxes): the extra the overtime cost.',
 			'County or city': 'Where the hours were worked: the job site’s county (or town), or the shop’s town for shop hours.',
 			'Intercompany bill, at cost': 'What each company owes the other for the month: hours its people worked and receipts it paid on the other company’s jobs, at cost (no markup).',
@@ -446,7 +449,7 @@
 			'Cost of goods sold': 'From the QuickBooks profit and loss: job costs booked to cost of goods sold accounts.',
 			'Overhead': 'From the QuickBooks profit and loss: expenses and other expenses (everything below gross profit).',
 			'Job hours': 'CrewLedger hours on this company’s jobs and standing jobs, by anyone.',
-			'Paid hours': 'CrewLedger hours paid to this company’s people, PTO and holidays included, unpaid time left out.',
+			'Paid hours': 'CrewLedger hours paid to this company’s people, PTO and holidays included, LWOP left out.',
 			'Break-even / job hour': 'Overhead ÷ job hours: what each job hour has to bring in above its direct costs to cover overhead.',
 			'Gross / job hour': 'Gross profit ÷ job hours.',
 			'Sales rep commission (%)': 'Percent of the payments on the sales rep’s jobs. Leave empty to show the basis only.',
@@ -459,6 +462,9 @@
 			'Connect/Reconnect URL': 'Intuit sends people here when a connection has to be made again: it opens this QuickBooks tab.',
 			'Host domain': 'Your Nextcloud server’s name, for Intuit’s App URLs (no https://).',
 			'Client secret': 'Kept encrypted and never shown again. Type a new one only to replace it.',
+			'Accounts for bills and cards': 'The QuickBooks category a supplier invoice’s bill posts to, and which QuickBooks account each company card is. Materials for jobs usually go to a cost of goods sold account, shop and office supplies to an expense account.',
+			'Charges with no receipt': 'Charges on the company cards that QuickBooks has accepted, dated this month, with no CrewLedger receipt tied to them.',
+			'Card receipts with no charge': 'Company card receipts dated this month that aren’t tied to a QuickBooks charge. A match needs the same card, the exact amount and a charge dated from 1 day before to 5 days after the receipt.',
 			'Read QuickBooks from': 'Invoices, payments, bills and expenses dated from this day on are read. Changing it reads everything again.',
 			'Items for estimates': 'Each estimate line needs a QuickBooks product or service. Pick one per type of work (from the job); “Anything else” covers the rest. Jobs without a type of work use “Anything else”.',
 			'Add new jobs to QuickBooks automatically': 'Open jobs made after this is turned on are added as sub-customers at the next hourly read. Jobs made before stay as they are; send those with the buttons below.',
@@ -547,11 +553,13 @@
 				}
 			}
 			const body = { jobId: d.jobId ? Number(d.jobId) : null, kind: d.kind, paidHow: d.paidHow, card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, invoiceNumber: d.invoiceNumber, dueDate: d.dueDate, note: d.note, personId: d.personId === '' ? null : d.personId, poId: d.poId === '' || d.poId === undefined ? null : Number(d.poId) }
+			if (d.id && d.paidHow === 'invoice') body.qboAccount = d.qboAccount || ''
 			const r = d.id ? await api('POST', '/receipt-update', { id: d.id, data: body }) : await api('POST', '/receipts', { data: Object.assign(body, { uploads }) })
 			state.saving = false
 			if (!r.ok) { state.errors = (r.data && (r.data.errors || [r.data.message])) || ['Could not save.']; render(); return }
 			state.rfiles = []
 			state.draft = { ...r.data.receipt }
+			state.rqbo = null
 			state.notes = r.data.notes || []
 			state.flash = d.id ? 'Saved' : 'Added'
 			await loadReceipts()
@@ -677,7 +685,8 @@
 	function siteHoursBlock() {
 		const a = A()
 		const s = a.siteHours
-		if (!s || (!s.jobs.length && !s.badStates.length && !a.siteNotes)) return null
+		if (!s) return null
+		if (!s.jobs.length && !s.badStates.length && !a.siteNotes) return h('p', { class: 'clo-hint', id: 'clo-sites-ok' }, '✓ Site hours all match their jobs.')
 		const fixable = s.jobs.filter((j) => j.siteOk)
 		return h('div', { class: 'clo-sheets' },
 			h('h3', {}, 'Hours with an old job site'),
@@ -704,6 +713,8 @@
 				}
 				await apprLoad()
 			} }, `Fix all: give ${fixable.length === 1 ? 'this job’s' : 'these ' + fixable.length + ' jobs’'} hours the job’s site`) : null,
+			s.jobs.length > fixable.length ? h('p', { class: 'clo-hint', id: 'clo-nofix' }, (fixable.length ? 'Fix all leaves out ' : 'There’s no Fix all button yet because the job itself has to be corrected first: ')
+				+ s.jobs.filter((j) => !j.siteOk).map((j) => `${j.company} ${j.number}`).join(', ') + (fixable.length ? ': correct the job first.' : '.') + ' Its site state isn’t a US state. Open it on the Jobs tab and pick the state from the list; its hours follow.') : null,
 			s.badStates.length ? h('div', { class: 'clo-note' },
 				h('strong', {}, 'Jobs with a state that isn’t a US state: '),
 				s.badStates.map((j) => `${j.company} ${j.number} (${j.site})`).join('; '),
@@ -770,18 +781,18 @@
 		const job = jobById(Number(d.jobId))
 		const needSite = d.location === 'site' && job && !job.siteState
 		return h('div', { class: 'clo-sendback clo-correct' },
-			h('div', { class: 'clo-hint' }, c.mode === 'add' ? `Add hours for ${person.displayName} (they count as approved by you)` : 'Change these hours (they count as approved by you)'),
+			h('div', { class: 'clo-hint' }, c.mode === 'add' ? `Add hours for ${person.displayName} (they count as approved by you). PTO, LWOP and holiday can be for a day still to come: pick the code first.` : 'Change these hours (they count as approved by you)'),
 			h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center' },
-				h('input', { type: 'date', 'aria-label': 'Date', value: d.workDate || '', max: today(), onchange: set('workDate') }),
+				h('input', { type: 'date', 'aria-label': 'Date', value: d.workDate || '', max: job && job.kind === 'timeoff' ? `${new Date().getFullYear() + 1}-12-31` : today(), onchange: set('workDate') }),
 				h('select', { 'aria-label': 'Job', style: 'max-width:340px', onchange: set('jobId') },
 					h('option', { value: '' }, 'Pick the job or code…'),
-					jobs.map((j) => h('option', { value: j.id, selected: Number(d.jobId) === j.id }, `${j.number} ${j.customer || j.description || ''}`.trim()))),
+					jobs.map((j) => h('option', { value: j.id, selected: Number(d.jobId) === j.id }, `${shownCode(j.number)} ${j.customer || j.description || ''}`.trim()))),
 				h('input', { type: 'number', step: '0.25', min: '0.25', max: '24', style: 'width:80px', 'aria-label': 'Hours', placeholder: 'Hours', value: d.hours ?? '', oninput: (ev) => { d.hours = ev.target.value } }),
 				h('select', { 'aria-label': 'Where', onchange: set('location') },
 					[['shop', 'Shop'], ['site', 'Job site']].map(([v, l]) => h('option', { value: v, selected: d.location === v }, l))),
 				needSite ? [h('input', { 'aria-label': 'Job site town', placeholder: 'Town', value: d.sitePlace || '', oninput: (ev) => { d.sitePlace = ev.target.value } }),
 					h('select', { 'aria-label': 'Job site state', onchange: set('siteState') }, stateOptions(d.siteState).map(([v, l]) => h('option', { value: v, selected: v === (d.siteState || '') }, l)))] : null),
-			h('input', { 'aria-label': 'Work done', placeholder: 'Work done', style: 'width:100%;margin-top:6px', value: d.note || '', oninput: (ev) => { d.note = ev.target.value } }),
+			h('input', { 'aria-label': 'Work done', 'data-spell': 'on', placeholder: 'Work done', style: 'width:100%;margin-top:6px', value: d.note || '', oninput: (ev) => { d.note = ev.target.value } }),
 			h('textarea', { id: 'clo-corr-reason', rows: 2, style: 'margin-top:6px', placeholder: 'Why is the office ' + (c.mode === 'add' ? 'adding' : 'changing') + ' these hours? The person sees this on their phone.', oninput: (ev) => { d.reason = ev.target.value } }, d.reason || ''),
 			c.crew && c.mode === 'change' ? h('div', { class: 'clo-hint' }, 'This is a crew sheet line. Changing its date, job or where takes it off the crew sheet; hours and work done stay on it.') : null,
 			h('div', { class: 'clo-actions' },
@@ -817,6 +828,21 @@
 	const changeNote = (c) => {
 		const what = { add: 'Added', change: 'Changed', remove: 'Removed' }[c.action] || 'Changed'
 		return `${what} by ${c.changedByName || c.changedBy}: ${c.reason}` + (c.seenAt ? ' · seen' : ' · not seen yet')
+	}
+
+	// Time off already entered for days after this pay period (0.8.1): to look at and correct; it's
+	// approved with its own pay period.
+	function aheadBlock(rv) {
+		if (!rv.ahead || !rv.ahead.length) return null
+		return h('section', { class: 'clo-card' },
+			h('div', { class: 'clo-card-head' }, h('h3', {}, 'Time off ahead'), h('span', { class: 'clo-hint' }, 'Entered for later pay periods. It comes up for approval with its own pay period.')),
+			h('table', { class: 'clo-table clo-entries' },
+				h('thead', {}, h('tr', {}, ['Date', 'Person', 'Time off', 'Hours', 'Reason', 'Status', ''].map((c) => h('th', {}, c)))),
+				h('tbody', {}, rv.ahead.map((e) => h('tr', {},
+					h('td', {}, fmtDate(e.workDate)), h('td', {}, h('strong', {}, e.person.displayName)), h('td', {}, e.job ? shownCode(e.job.number) : '?'), h('td', {}, fmtH(e.hours)), h('td', {}, e.note),
+					h('td', {}, h('span', { class: 'clo-st ' + e.status }, e.status === 'submitted' ? 'Entered' : STATUS[e.status] || e.status)),
+					h('td', {}, A().corr && A().corr.entryId === e.id ? correctionForm(e.person) : h('div', { class: 'clo-btns' },
+						h('button', { onclick: () => corrStart('change', e, e) }, 'Change'), h('button', { onclick: () => corrStart('remove', e, e) }, 'Remove'))))))))
 	}
 
 	function entryActions(e, closed, row) {
@@ -861,14 +887,14 @@
 				h('h3', {}, p.displayName),
 				h('span', { class: 'clo-hint' }, p.payType === 'salary' ? 'Salary' : ''),
 				h('div', { class: 'clo-totals' },
-					[['Regular', t.regular], ['OT', t.overtime], ['PTO', t.vacation], ['HOL', t.holiday], ['Total', t.total]].concat(t.unpaid ? [['Unpaid off', t.unpaid]] : []).map(([l, v]) =>
+					[['Regular', t.regular], ['OT', t.overtime], ['PTO', t.vacation], ['HOL', t.holiday], ['Total', t.total]].concat(t.unpaid ? [['LWOP', t.unpaid]] : []).map(([l, v]) =>
 						h('span', { class: l === 'OT' && v > 0 ? 'ot' : '' }, h('small', {}, l), ' ', h('strong', {}, fmtH(v)))))),
 			row.flags.map((f) => h('div', { class: 'clo-flag' }, f)),
 			row.entries.length ? h('table', { class: 'clo-table clo-entries' },
 				h('thead', {}, h('tr', {}, ['Date', 'Job', 'Hours', 'Where', 'Work done', 'Status', ''].map((c) => h('th', {}, c)))),
 				h('tbody', {}, row.entries.map((e) => h('tr', { class: e.flags.length ? 'flag' : '' },
 					h('td', {}, fmtDate(e.workDate)),
-					h('td', {}, h('strong', {}, e.job ? e.job.number : '?'), e.quoteNumber && e.job && e.job.kind === 'overhead' ? h('span', {}, ' · ', e.quoteNumber) : null, h('div', { class: 'clo-hint' }, e.job ? [e.job.customer, e.job.description].filter(Boolean).join(' · ') : '')),
+					h('td', {}, h('strong', {}, e.job ? shownCode(e.job.number) : '?'), e.quoteNumber && e.job && e.job.kind === 'overhead' ? h('span', {}, ' · ', e.quoteNumber) : null, h('div', { class: 'clo-hint' }, e.job ? [e.job.customer, e.job.description].filter(Boolean).join(' · ') : '')),
 					h('td', {}, fmtH(e.hours)),
 					h('td', {}, (e.location === 'site' ? 'Site' : 'Shop') + (e.locState ? ` · ${e.locPlace || ''}, ${e.locState}` : '')),
 					h('td', {}, e.note,
@@ -1048,16 +1074,20 @@
 				h('button', { class: 'primary', disabled: a.busy || clean.length === 0, onclick: () => apprDo('/approvals/approve', { ids: clean.map((e) => e.id) }, (d) => `Approved ${d.approved}`) },
 					`Approve all without flags (${clean.length})`),
 				a.confirm === 'close'
-					? [h('span', { class: early ? 'clo-warn' : '' }, early ? ` This pay period runs until ${fmtDay(rv.end)}, ${earlyDays === 1 ? 'today' : earlyDays + ' more days counting today'}. Close it anyway? ` : ' Close and make the payroll sheet? '),
+					? [h('span', { class: early ? 'clo-warn' : '' }, early ? ` This pay period runs until ${fmtDay(rv.end)}, ${earlyDays === 1 ? 'today' : earlyDays + ' more days counting today'}. ${(rv.toCome || []).length ? 'Time off still to come will be on this payroll sheet: ' + rv.toCome.join('; ') + '. ' : ''}Close it anyway? ` : ' Close and make the payroll sheet? '),
 						h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/close', { companyId: a.companyId, start: a.start, early }, (d) => 'Closed. Sheet saved to ' + d.filePath + (d.note ? ' — ' + d.note : '')) }, early ? 'Yes, close it early' : 'Yes, close it'),
 						h('button', { onclick: () => { a.confirm = null; render() } }, 'Cancel')]
 					: h('button', { disabled: a.busy || remaining > 0, title: remaining > 0 ? 'Approve or resolve every entry first' : '', onclick: () => { a.confirm = 'close'; render() } }, 'Close pay period'),
 				remaining > 0 ? h('span', { class: 'clo-hint' }, `${remaining} left to approve or resolve before closing`) : null)
 		}
-		return [toolbar, siteHoursBlock(), closeBar, signoffBar(rv, closed), a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null, sheetsBlock(rv, closed), people.map((r) => personCard(r, closed))]
+		return [toolbar, siteHoursBlock(), closeBar, signoffBar(rv, closed), a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null, sheetsBlock(rv, closed), people.map((r) => personCard(r, closed)), aheadBlock(rv)]
 	}
 
 	// --- views -----------------------------------------------------------------
+	// Boxes for words get the spell check (0.8.1); names, addresses, paths, codes and lists don't.
+	const SPELL = ['notes', 'note', 'description', 'dueNote', 'whereNote', 'poTerms', 'poTaxNote', 'taxNote', 'followupNotes', 'reason']
+	const spellOf = (name) => (SPELL.includes(name) ? 'on' : 'off')
+
 	function field([name, label, type, extra]) {
 		const v = state.draft[name]
 		const set = (val) => { state.draft[name] = val; if ((state.editing === 'newjob' && (name === 'companyId' || name === 'salesRep')) || name === 'prevailing') render() }
@@ -1072,9 +1102,9 @@
 			input = h('select', { id, onchange: (e) => { set(e.target.value); render() } },
 				extra.map(([val, text]) => h('option', { value: String(val), selected: String(v ?? '') === String(val) }, text)))
 		} else if (type === 'textarea') {
-			input = h('textarea', { id, rows: 3, oninput: (e) => set(e.target.value) }, v || '')
+			input = h('textarea', { id, rows: 3, 'data-spell': spellOf(name), oninput: (e) => set(e.target.value) }, v || '')
 		} else {
-			input = h('input', { id, type: type === 'date' ? 'date' : 'text', value: v ?? '', oninput: (e) => set(e.target.value) })
+			input = h('input', { id, type: type === 'date' ? 'date' : 'text', 'data-spell': type === 'date' ? null : spellOf(name), value: v ?? '', oninput: (e) => set(e.target.value) })
 		}
 		return h('div', { class: 'clo-field' },
 			h('label', { for: id }, label), input,
@@ -1368,7 +1398,7 @@
 				['Adjusted', (r) => (r.adjust ? hrs(r.adjust) : '')],
 				['Used', (r) => [hrs(r.used), r.used > r.usedApproved ? h('div', { class: 'clo-hint' }, r.usedApproved ? `${hrs(r.used - r.usedApproved)} not approved yet` : 'not approved yet') : null]],
 				['Left', (r) => (r.hasLines ? (r.over ? h('span', { class: 'clo-warn' }, hrs(r.left)) : hrs(r.left)) : '')],
-				['Unpaid off', (r) => (r.unpaid ? hrs(r.unpaid) : '')],
+				['LWOP', (r) => (r.unpaid ? hrs(r.unpaid) : '')],
 				['Time off asked for', (r) => r.ahead.join(', ')],
 			], rows.map((r) => ({ ...r, id: r.personId })), ptoOpen, state.editing === 'pto' && T.sel ? T.sel.personId : null),
 		]
@@ -1394,7 +1424,7 @@
 			h('h3', {}, `PTO ${T.year} · ${S.displayName}`),
 			!b ? h('p', {}, 'Loading…') : [
 				h('div', { class: 'clo-totals', style: 'margin-bottom:8px' },
-					[['Given', b.given], ['Used', b.used], [b.over ? 'Over by' : 'Left', Math.abs(b.left)], ['Unpaid off', b.unpaid]].map(([l, v]) =>
+					[['Given', b.given], ['Used', b.used], [b.over ? 'Over by' : 'Left', Math.abs(b.left)], ['LWOP', b.unpaid]].map(([l, v]) =>
 						h('span', { class: l === 'Over by' ? 'ot' : '' }, h('small', {}, l), ' ', h('strong', {}, fmtH(v))))),
 				b.lines.length === 0 ? h('p', { class: 'clo-hint' }, 'No hours entered for this year yet.') : null,
 				b.lines.length ? h('table', { class: 'clo-table clo-entries' },
@@ -1422,7 +1452,7 @@
 					h('input', { id: 'clo-pto-hours', inputmode: 'decimal', value: A.hours, oninput: (e) => { A.hours = e.target.value } }),
 					h('span', { class: 'clo-hint' }, 'e.g. 80 for two 40-hour weeks. Quarter hours.')),
 				h('div', { class: 'clo-field' }, h('label', { for: 'clo-pto-note' }, 'Note'),
-					h('input', { id: 'clo-pto-note', value: A.note, oninput: (e) => { A.note = e.target.value } })),
+					h('input', { id: 'clo-pto-note', 'data-spell': 'on', value: A.note, oninput: (e) => { A.note = e.target.value } })),
 			],
 			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
 			h('div', { class: 'clo-actions' },
@@ -2025,7 +2055,7 @@
 				h('button', { class: 'primary', onclick: () => edit('newjob') }, '+ New job')),
 			table([
 				['Co', (j) => companyName(j.companyId)],
-				['Number', (j) => h('strong', {}, j.number)],
+				['Number', (j) => h('strong', {}, shownCode(j.number))],
 				['Type', (j) => KIND_LABEL[j.kind] || j.kind],
 				['Quote', (j) => (jobById(j.quoteId) || {}).number || ''],
 				['Customer', (j) => j.customer || ''],
@@ -2045,6 +2075,7 @@
 	const money2 = (v) => (v === null || v === undefined || v === '' ? '' : '$' + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 	const rStatus = (x) => x.paidHow === 'personal' ? (x.settledAt ? 'Paid back ' + fmtDay(x.settledAt) : 'To pay back')
 		: x.paidHow === 'invoice' ? (x.settledAt ? 'Paid ' + fmtDay(x.settledAt) : x.invoiceToCome ? 'Invoice not in yet (add its number)' : 'Unpaid' + (x.dueDate ? ', due ' + fmtDay(x.dueDate) : '')) : ''
+	const rQbo = (x) => (x.qbo.state === 'deleted' ? 'Deleted in QuickBooks' : x.qbo.state !== 'ok' ? '' : x.qbo.kind === 'bill' ? 'Bill in QuickBooks' : 'Matched in QuickBooks')
 	const rQuery = () => {
 		const f = state.rf
 		const p = new URLSearchParams()
@@ -2091,10 +2122,79 @@
 				['Amount', (x) => money2(x.amount)],
 				['Paid how', (x) => RPAID[x.paidHow] + (x.card ? ' ' + x.card : '')],
 				['Who', (x) => x.personName || ''],
-				['Status', (x) => h('span', { class: x.open ? 'clo-warn' : '' }, rStatus(x))],
+				['Status', (x) => [h('span', { class: x.open ? 'clo-warn' : '' }, rStatus(x)), x.qbo ? h('div', { class: x.qbo.state === 'ok' ? 'clo-hint' : 'clo-warn' }, rQbo(x)) : null]],
 				['File', (x) => x.files.map((fl, i) => h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/receipt/${x.id}/${i}`), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, x.files.length > 1 ? `p${i + 1} ` : 'Open'))],
 			], rows, (x) => edit('receipt', x), state.editing === 'receipt' && state.draft.id),
 		]
+	}
+
+	// 0.8.1: a receipt and QuickBooks: a supplier invoice becomes a bill, a card receipt goes with its charge.
+	const rqLoad = async (id) => {
+		const Q = state.rqbo
+		const r = await api('GET', '/office-qbo-receipt?id=' + id)
+		if (state.rqbo !== Q) return
+		Q.loading = false
+		Q.data = r.ok ? r.data : { connected: false }
+		render()
+	}
+	const expenseTable = (rows, btn) => table([
+		['Date', (x) => fmtDay(x.date)], ['Payee', (x) => x.party || h('span', { class: 'clo-hint' }, 'no payee')], ['Amount', (x) => money2(x.total)],
+		['Paid from', (x) => x.account || ''], ['Category', (x) => x.categories.join(', ')], ['Job in QuickBooks', (x) => x.jobs.join(', ')], ['', btn],
+	], rows, () => {})
+	function receiptQbo() {
+		const d = state.draft
+		if (!['invoice', 'card'].includes(d.paidHow)) return null
+		if (!state.rqbo || state.rqbo.id !== d.id) { state.rqbo = { id: d.id, data: null, loading: true, err: '', msg: '' }; rqLoad(d.id) }
+		const Q = state.rqbo
+		const x = Q.data
+		if (!x || !x.connected) return null
+		const act = async (action, qboId, sure) => {
+			if (sure && !window.confirm(sure)) return
+			state.saving = true; Q.err = ''; Q.msg = ''; render()
+			const r = await api('POST', '/office-qbo-receipt', { id: d.id, action, qboId })
+			state.saving = false
+			Q.err = r.ok ? '' : errText(r)
+			Q.msg = ((r.data && r.data.notes) || []).join(' ')
+			Q.asked = !r.ok && r.data && r.data.expenses && r.data.expenses.length > 0
+			await loadReceipts()
+			const now = (state.rrows || []).find((y) => y.id === d.id)
+			if (now) Object.assign(state.draft, { settledAt: now.settledAt, qbo: now.qbo, open: now.open })
+			await rqLoad(d.id)
+		}
+		const b = (label, action, o = {}) => h('button', { class: o.primary ? 'primary' : '', disabled: state.saving, onclick: () => act(action, o.id, o.sure) }, label)
+		const doc = x.doc
+		const live = doc && doc.state === 'ok'
+		const bill = d.paidHow === 'invoice'
+		const head = [h('h4', {}, 'QuickBooks'), Q.err ? h('div', { class: 'clo-err', role: 'alert' }, Q.err) : null, Q.msg ? h('div', { class: 'clo-note', role: 'status' }, Q.msg) : null]
+		if (live) {
+			const paid = doc.kind === 'bill' ? (doc.balance === 0 ? 'Paid in QuickBooks.' : doc.balance !== null && Math.abs(doc.balance - Number(d.amount)) > 0.004 ? `Partly paid: ${money2(doc.balance)} still open.` : 'Not paid yet.') : ''
+			return h('div', { class: 'clo-chat' }, head,
+				h('p', {}, doc.kind === 'bill' ? (doc.how === 'found' ? 'Linked to the bill QuickBooks already had. ' : 'Sent to QuickBooks as a bill. ') + paid : (doc.how === 'auto' ? 'Matched to its QuickBooks charge on its own.' : 'Matched to its QuickBooks charge.'),
+					h('span', { class: 'clo-hint' }, ` ${ago(doc.at)}`)),
+				doc.kind === 'bill' && doc.balance !== 0 ? h('p', { class: 'clo-hint' }, 'When the payment shows in the bank feed, match it to this bill in QuickBooks. Adding it as a new expense counts the cost twice.') : null,
+				doc.missingFiles && doc.how !== 'found' ? h('p', { class: 'clo-warn' }, doc.note || 'Not every file is attached yet.') : null,
+				h('div', { class: 'clo-actions' },
+					doc.kind === 'bill' && doc.how !== 'found' && doc.balance !== 0 ? b('Update the bill', 'update') : null,
+					doc.missingFiles && doc.how !== 'found' ? b('Attach the files again', 'attach') : null,
+					doc.kind === 'charge' || doc.how === 'found' ? b('Unlink', 'unlink', { sure: 'Unlink it here? QuickBooks keeps the job and photo that were put there.' }) : null))
+		}
+		const deleted = doc && doc.state === 'deleted'
+		if (bill) {
+			return h('div', { class: 'clo-chat' }, head,
+				deleted ? h('p', { class: 'clo-warn' }, doc.note) : null,
+				x.ready.length ? h('p', { class: 'clo-hint' }, 'Not in QuickBooks. ' + x.ready.join(' '))
+					: h('p', { class: 'clo-hint' }, 'Not in QuickBooks yet. It goes as a bill to ', h('strong', {}, x.account.name), ({ invoice: ' (picked on this invoice)', supplier: ' (this supplier’s usual category)', overhead: ' (overhead)', job: ' (jobs)' })[x.account.from] + ', with its files attached.'),
+				x.expenses.length ? [
+					h('p', { class: 'clo-warn' }, 'QuickBooks already has ' + (x.expenses.length === 1 ? 'an expense' : 'expenses') + ' for this amount. If that is this invoice’s payment, link it: the job and the file go on it and the invoice shows paid. Sending a bill too would count the cost twice.'),
+					expenseTable(x.expenses, (e) => b('This paid it', 'link', { id: e.id }))] : null,
+				h('div', { class: 'clo-actions' }, x.ready.length ? null
+					: deleted ? b('Send again', 'again', { sure: 'Its bill was deleted in QuickBooks. Send a new one?' })
+						: x.expenses.length ? b('Send the bill anyway', 'anyway', { sure: 'Send the bill although QuickBooks has an expense for the same amount?' }) : b('Send to QuickBooks', 'send', { primary: true })))
+		}
+		const why = { amount: 'Add the amount to match it to its charge.', card: 'Pick this card’s QuickBooks account on the QuickBooks tab › Bills and card charges.', none: 'No charge fits yet. It may still be waiting in the bank feed’s For review list.',
+			one: 'One charge fits.', several: 'More than one charge or receipt fits. Pick the right one:', otherjob: 'The charge that fits already has another job on it in QuickBooks:' }[x.why]
+		return h('div', { class: 'clo-chat' }, head, doc && doc.note ? h('p', { class: 'clo-warn' }, doc.note) : null, h('p', { class: 'clo-hint' }, why),
+			x.charges.length ? expenseTable(x.charges, (c) => b('This one', 'link', { id: c.id })) : null)
 	}
 
 	function receiptSection() {
@@ -2120,7 +2220,8 @@
 			h('p', {}, d.files.map((fl, i) => h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/receipt/${d.id}/${i}`), target: '_blank', rel: 'noopener' }, fl.name + ' ↗ ')),
 				d.files[0] ? h('span', { class: 'clo-hint' }, ' Filed at ' + d.files[0].path.replace(/\/[^/]*$/, '')) : null),
 			d.ocrPending ? h('p', { class: 'clo-hint' }, 'The server is still reading the picture.') : null,
-			owedKind ? h('div', {},
+			receiptQbo(),
+			owedKind && !(d.paidHow === 'invoice' && d.qbo && d.qbo.state === 'ok') ? h('div', {},
 				h('h4', {}, d.paidHow === 'personal' ? 'Paying back ' + (d.personName || '') : 'Paying the supplier'),
 				h('p', {}, d.settledAt ? (d.paidHow === 'personal' ? 'Paid back ' : 'Paid ') + fmtDay(d.settledAt) : 'Not yet.'),
 				h('div', { class: 'clo-actions' },
@@ -2232,7 +2333,7 @@
 				h('button', { class: 'primary', onclick: () => purNewPo([{ description: '', qty: '', unit: 'ea', price: '' }], null, null) }, '+ New PO')),
 			T.pasting ? h('div', { class: 'clo-field' },
 				h('label', { for: 'clo-pur-paste' }, 'Paste lines: shape, size, grade, length, qty, unit, weight, parts, note (columns copied from a spreadsheet, or commas)'),
-				h('textarea', { id: 'clo-pur-paste', rows: 5, oninput: (e) => { T.paste = e.target.value } }, T.paste || ''),
+				h('textarea', { id: 'clo-pur-paste', 'data-spell': 'off', rows: 5, oninput: (e) => { T.paste = e.target.value } }, T.paste || ''),
 				h('div', { class: 'clo-actions' }, h('button', {
 					class: 'primary', disabled: state.saving,
 					onclick: async () => {
@@ -2272,7 +2373,7 @@
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-ship' }, 'Ship to'),
 				h('select', { id: 'clo-rfq-ship', onchange: (e) => { R.shipTo = e.target.value; R.shipAddress = R.shipTo === 'site' ? d.siteAddress : R.shipTo === 'shop' ? d.shopAddress : ''; render() } },
 					Object.entries(SHIP).map(([k, l]) => h('option', { value: k, selected: R.shipTo === k }, l)))),
-			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-addr' }, 'Address'), h('textarea', { id: 'clo-rfq-addr', rows: 3, oninput: (e) => { R.shipAddress = e.target.value } }, R.shipAddress || '')),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-addr' }, 'Address'), h('textarea', { id: 'clo-rfq-addr', 'data-spell': 'off', rows: 3, oninput: (e) => { R.shipAddress = e.target.value } }, R.shipAddress || '')),
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-need' }, 'Needed by'), h('input', { id: 'clo-rfq-need', type: 'date', value: R.needBy, oninput: (e) => { R.needBy = e.target.value } })),
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-note' }, 'Note to the supplier'), h('textarea', { id: 'clo-rfq-note', rows: 2, oninput: (e) => { R.note = e.target.value } }, R.note || '')),
 			h('p', { class: 'clo-hint' }, 'CrewLedger makes an editable .odt for each supplier, filed with the job’s papers (office folder › Purchasing). Email it to them yourself.'),
@@ -2548,7 +2649,7 @@
 				h('select', { id: 'clo-po-ship', disabled: !open, onchange: (e) => { p.shipTo = e.target.value; const D = T.data; if (D && p.shipTo === 'shop') p.shipAddress = D.shopAddress; else if (D && p.shipTo === 'site') p.shipAddress = D.siteAddress; else if (p.shipTo === 'other') p.shipAddress = ''; render() } },
 					Object.entries(SHIP).map(([k, l]) => h('option', { value: k, selected: p.shipTo === k }, l)))),
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-po-addr' }, 'Ship-to address (printed on the PO)'),
-				h('textarea', { id: 'clo-po-addr', rows: 3, disabled: !open, oninput: (e) => { p.shipAddress = e.target.value } }, p.shipAddress || '')),
+				h('textarea', { id: 'clo-po-addr', 'data-spell': 'off', rows: 3, disabled: !open, oninput: (e) => { p.shipAddress = e.target.value } }, p.shipAddress || '')),
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-po-date' }, 'PO date'), inp(p, 'poDate', 'PO date', 'date', { id: 'clo-po-date' })),
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-po-need' }, 'Needed by'), inp(p, 'needBy', 'Needed by', 'date', { id: 'clo-po-need' })),
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-po-quote' }, 'Supplier’s quote number'), inp(p, 'supplierQuote', 'Supplier’s quote number', 'text', { id: 'clo-po-quote' })),
@@ -2594,7 +2695,7 @@
 						Number(l.left) > 0 ? h('button', { onclick: () => { R.qty = R.qty || {}; R.qty[l.id] = l.left; render() } }, 'All ' + qtyText(l.left)) : null))),
 				h('div', { class: 'clo-field' }, h('label', { for: 'clo-rcv-on' }, 'Received on'), h('input', { id: 'clo-rcv-on', type: 'date', value: R.on || today(), oninput: (e) => { R.on = e.target.value } })),
 				h('div', { class: 'clo-field' }, h('label', { for: 'clo-rcv-slip' }, 'Packing slip (optional)'), h('input', { id: 'clo-rcv-slip', type: 'file', accept: 'image/*,application/pdf', multiple: true, onchange: (e) => { R.files = Array.from(e.target.files) } })),
-				h('div', { class: 'clo-field' }, h('label', { for: 'clo-rcv-note' }, 'Note'), h('input', { id: 'clo-rcv-note', value: R.note || '', oninput: (e) => { R.note = e.target.value } })),
+				h('div', { class: 'clo-field' }, h('label', { for: 'clo-rcv-note' }, 'Note'), h('input', { id: 'clo-rcv-note', 'data-spell': 'on', value: R.note || '', oninput: (e) => { R.note = e.target.value } })),
 				h('button', {
 					disabled: state.saving,
 					onclick: async () => {
@@ -2767,7 +2868,18 @@
 				['Pay period', (c) => (Number(c.payPeriodDays) === 14 ? 'Every 2 weeks' : 'Weekly')],
 				['Period starts', (c) => c.payPeriodAnchor || h('span', { class: 'clo-warn' }, 'not set')],
 			], state.data.companies, (c) => edit('company', c), state.editing === 'company' && state.draft.id),
+			shopWords(),
 		]
+	}
+
+	// 0.8.1: words people told the spell checker are right, shared by everyone
+	function shopWords() {
+		if (!state.spellInfo) { spell.info().then((x) => { state.spellInfo = x; render() }); return null }
+		const list = state.spellInfo.words
+		return h('details', { class: 'clo-chat', style: 'margin-top:24px' },
+			h('summary', { style: 'font-weight:bold' }, `Shop words for the spell check (${list.length})`),
+			h('p', { class: 'clo-hint' }, 'Words someone marked “It’s a shop word”. Everyone’s spell check accepts them. Take off any that are really misspelled. Names of customers, suppliers, people and job site towns count on their own.'),
+			list.length ? h('div', { class: 'clo-btns', style: 'flex-wrap:wrap' }, list.map((w) => h('button', { title: w.by ? 'Added by ' + w.by : '', 'aria-label': 'Take off ' + w.word, onclick: async () => { if (window.confirm(`Take “${w.word}” off the list?`)) { await spell.remove(w.word); render() } } }, w.word + ' ✕'))) : h('p', { class: 'clo-hint' }, 'None yet.'))
 	}
 
 	async function downloadAll() {
@@ -3006,7 +3118,7 @@
 			['Person', (r) => (r.personId ? r.person : h('strong', {}, r.person))],
 			['Jobs', (r) => hTxt(r.job)], ['Standing', (r) => hTxt(r.standing)], ['Quoting', (r) => hTxt(r.quoting)], ['Other overhead', (r) => hTxt(r.overhead)],
 			['Utilization', (r) => h('strong', {}, pctTxt(r.utilization))],
-			['PTO / holiday / unpaid', (r) => [r.pto, r.holiday, r.unpaid].map(hTxt).join(' / ')],
+			['PTO / holiday / LWOP', (r) => [r.pto, r.holiday, r.unpaid].map(hTxt).join(' / ')],
 			['Not approved', (r) => (r.pending ? hTxt(r.pending) : '')],
 		]
 		return [table(cols, d.rows.concat(d.totals).map((r, i) => ({ ...r, id: 'u' + i })), () => {})]
@@ -3119,7 +3231,7 @@
 			h('h4', {}, 'By place'),
 			table([['State', (r) => r.state], ['County or city', (r) => r.locality], ['People', (r) => r.people], ['Hours', (r) => hTxt(r.hours)], ...(w ? [['Wages', (r) => usd(r.wages)]] : [])],
 				d.places.map((r, i) => ({ ...r, id: 'p' + i })), () => {}),
-			d.timeOff.length ? h('p', { class: 'clo-hint' }, 'PTO, holiday and unpaid (not worked in a place): ' + d.timeOff.map((o) => `${o.person} ${fmtH(o.hours)}`).join(' · ')) : null,
+			d.timeOff.length ? h('p', { class: 'clo-hint' }, 'PTO, holiday and LWOP (not worked in a place): ' + d.timeOff.map((o) => `${o.person} ${fmtH(o.hours)}`).join(' · ')) : null,
 		]
 	}
 
@@ -3149,7 +3261,7 @@
 		return [table([
 			['Name', (r) => [r.displayName, ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Hours for the year', (r) => hTxt(r.allowance)], ['Carried over', (r) => (r.carryover ? hTxt(r.carryover) : '')],
 			['Adjusted', (r) => (r.adjust ? hTxt(r.adjust) : '')], ['Used', (r) => hTxt(r.used)], ['Left', (r) => (r.over ? h('span', { class: 'clo-warn' }, hTxt(r.left)) : h('strong', {}, hTxt(r.left)))],
-			['Unpaid off', (r) => (r.unpaid ? hTxt(r.unpaid) : '')], ['Time off asked for', (r) => r.ahead.join(', ')],
+			['LWOP', (r) => (r.unpaid ? hTxt(r.unpaid) : '')], ['Time off asked for', (r) => r.ahead.join(', ')],
 		], d.rows.map((r) => ({ ...r, id: r.personId })), () => {})]
 	}
 
@@ -3188,7 +3300,7 @@
 				? h('p', { class: 'clo-hint' }, `From the estimate at Won: ${money(est.est_sell_total) || '—'}, ${est.est_total_hours ?? '—'} h. Change it here for change orders; the estimate’s figures are kept.`)
 				: h('p', { class: 'clo-hint' }, 'No estimate sheet was read for this job. Type what it was sold for so the job profit report can show its margin.'),
 			h('div', { class: 'clo-minirow' }, inp('soldValue', 'Sold value ($)', 'e.g. 48100'), inp('budgetHours', 'Hour budget (h)', 'e.g. 320'), inp('targetMargin', 'Target margin (%)', 'e.g. 25')),
-			h('label', { class: 'clo-mini' }, 'Note (e.g. change order)', h('input', { value: B.note, style: 'width:100%', oninput: (e) => { B.note = e.target.value } })),
+			h('label', { class: 'clo-mini' }, 'Note (e.g. change order)', h('input', { 'data-spell': 'on', value: B.note, style: 'width:100%', oninput: (e) => { B.note = e.target.value } })),
 			B.err ? h('div', { class: 'clo-err', role: 'alert' }, B.err) : null,
 			h('div', { class: 'clo-actions' }, h('button', { disabled: state.saving, onclick: async () => {
 				state.saving = true; render()
@@ -3207,7 +3319,7 @@
 	// --- QuickBooks (0.7.0, spec 07): connect each company to its QuickBooks Online file, read
 	// customers, vendors and transactions hourly, link names, and add jobs as sub-customers.
 	// Keys, connecting and settings only for people who see pay rates.
-	const QB = () => state.qbo || (state.qbo = { data: null, err: '', msg: '', co: null, match: null, keys: null, show: 'jobs', filter: '' })
+	const QB = () => state.qbo || (state.qbo = { data: null, err: '', msg: '', co: null, match: null, keys: null, show: 'jobs', filter: '', mon: null, month: '' })
 
 	async function qbLoad() {
 		const T = QB()
@@ -3217,7 +3329,7 @@
 		if (T.data && !T.keys) T.keys = { clientId: T.data.clientId || '', secret: '', env: T.data.env || 'production' }
 		if (T.data && T.co === null) { const c = T.data.companies.find((x) => x.connected) || T.data.companies[0]; T.co = c ? c.companyId : null }
 		render()
-		if (T.co !== null) qbMatch()
+		if (T.co !== null) { if (T.view === 'money') qbMonth(); else qbMatch() }
 	}
 	async function qbMatch() {
 		const T = QB()
@@ -3278,8 +3390,9 @@
 				h('p', { class: 'clo-hint' }, `Last read ${ago(c.lastSync)} · ${c.openJobsLinked} of ${c.openJobs} open jobs linked` + (until ? ` · sign-in good to ${until} (renewed by every read)` : '')),
 				c.lastError ? h('div', { class: 'clo-err', role: 'alert' }, c.lastError) : null,
 				h('div', { class: 'clo-actions' },
-					h('button', { disabled: state.saving, onclick: () => qbPost('/office-qbo-sync', { companyId: c.companyId }, (r) => `Read: ${r.counts.customers} customers and jobs, ${r.counts.vendors} vendors, ` + (r.counts.changesOnly ? `${r.counts.transactions} transactions changed since the last read` : `${r.counts.transactions} transactions`) + (r.counts.jobsAdded ? `; ${r.counts.jobsAdded} jobs added` : '')) }, state.saving ? 'Working…' : 'Read from QuickBooks now'),
-					h('button', { class: T.co === c.companyId ? 'primary' : '', onclick: () => { T.co = c.companyId; T.match = null; render(); qbMatch() } }, 'Names and jobs'),
+					h('button', { disabled: state.saving, onclick: () => qbPost('/office-qbo-sync', { companyId: c.companyId }, (r) => `Read: ${r.counts.customers} customers and jobs, ${r.counts.vendors} vendors, ` + (r.counts.changesOnly ? `${r.counts.transactions} transactions changed since the last read` : `${r.counts.transactions} transactions`) + (r.counts.jobsAdded ? `; ${r.counts.jobsAdded} jobs added` : '') + (r.counts.billsSent ? `; ${r.counts.billsSent} bills sent` : '') + (r.counts.billsPaid ? `; ${r.counts.billsPaid} invoices now paid` : '') + (r.counts.chargesMatched ? `; ${r.counts.chargesMatched} card receipts matched` : '')) }, state.saving ? 'Working…' : 'Read from QuickBooks now'),
+					h('button', { class: T.co === c.companyId && T.view !== 'money' ? 'primary' : '', onclick: () => { T.co = c.companyId; T.match = null; T.view = 'names'; render(); qbMatch() } }, 'Names and jobs'),
+					h('button', { class: T.co === c.companyId && T.view === 'money' ? 'primary' : '', onclick: () => { T.co = c.companyId; T.view = 'money'; T.mon = null; render(); qbMonth() } }, 'Bills and card charges'),
 					d.canConnect ? h('button', { disabled: state.saving, onclick: () => { if (window.confirm(`Disconnect ${c.name} from QuickBooks? What was read is kept; links stay. You can connect again any time.`)) qbPost('/office-qbo-disconnect', { companyId: c.companyId }, 'Disconnected') } }, 'Disconnect') : null),
 				d.canConnect ? h('div', { class: 'clo-minirow' },
 					h('label', { class: 'clo-mini' }, 'Read QuickBooks from', h('input', { type: 'date', value: c.readFrom, onchange: (e) => qbPost('/office-qbo-settings', { companyId: c.companyId, readFrom: e.target.value }, 'Saved: everything from that date is read again on the next read') })),
@@ -3296,6 +3409,90 @@
 				h('p', { class: 'clo-hint' }, 'Not connected.'),
 				d.canConnect ? h('button', { class: 'primary', disabled: !d.hasKeys, onclick: () => { window.location.href = d.connectUrl.replace(/0$/, String(c.companyId)) } }, d.hasKeys ? 'Connect to QuickBooks' : 'Save the keys first') : null,
 			])
+	}
+
+	// --- Bills and card charges (0.8.1): the month-end view and its settings
+	async function qbMonth() {
+		const T = QB()
+		const c = T.data && T.data.companies.find((x) => x.companyId === T.co)
+		if (!c || !c.connected) return
+		if (!T.month) T.month = today().slice(0, 7)
+		const r = await api('GET', `/office-qbo-month?companyId=${T.co}&month=${T.month}`)
+		T.mon = r.ok ? r.data : null
+		if (!r.ok) T.err = errText(r)
+		render()
+	}
+	function qbMoney() {
+		const T = QB()
+		const c = T.data.companies.find((x) => x.companyId === T.co)
+		if (!c || !c.connected) return null
+		const m = T.mon
+		if (!m) return h('p', {}, 'Loading…')
+		const seer = T.data.canConnect
+		const post = async (path, body, done) => { const r = await qbPost(path, body, done); await qbMonth(); return r }
+		const set = (settings) => post('/office-qbo-purchase-settings', { companyId: T.co, settings }, 'Saved')
+		const pick = (list, cur, label, on, blank) => h('select', { 'aria-label': label, disabled: !seer || state.saving, onchange: (e) => on(e.target.value) },
+			[h('option', { value: '' }, blank)].concat(list.map((a) => h('option', { value: a.id, selected: a.id === cur }, a.name + (a.type === 'Cost of Goods Sold' || a.type === 'Credit Card' ? '' : ' · ' + a.type.toLowerCase())))))
+		const act = (id, action, qboId) => post('/office-qbo-receipt', { id, action, qboId }, (r) => r.notes.join(' ') || 'Done')
+		const open = (x) => async () => {
+			state.rf = { ...state.rf, company: '', month: '', status: 'all', how: '', q: '' }
+			state.tab = 'receipts'
+			await loadReceipts()
+			const row = (state.rrows || []).find((y) => y.id === x.id)
+			if (row) edit('receipt', row)
+			render()
+		}
+		const S = m.settings
+		const noAcct = !S.job || !S.overhead
+		const sup = m.suppliers.filter((x) => x.account)
+		const settings = h('details', { class: 'clo-chat', open: noAcct || m.cards.some((x) => !x.account) || !!T.setOpen, ontoggle: (e) => { T.setOpen = e.target.open } },
+			h('summary', { style: 'font-weight:bold' }, 'Accounts for bills and cards', noAcct ? h('span', { class: 'clo-warn' }, ' · not picked yet') : null),
+			m.costAccounts.length ? null : h('p', { class: 'clo-warn' }, 'No accounts read yet: press Read from QuickBooks now.'),
+			h('div', { class: 'clo-minirow' },
+				h('label', { class: 'clo-mini' }, 'Invoices on jobs', pick(m.costAccounts, S.job, 'Account for jobs', (v) => set({ job: v }), 'Pick the category…')),
+				h('label', { class: 'clo-mini' }, 'Invoices on overhead', pick(m.costAccounts, S.overhead, 'Account for overhead', (v) => set({ overhead: v }), 'Pick the category…'))),
+			h('h4', {}, 'Suppliers with their own category'),
+			h('p', { class: 'clo-hint' }, 'For a supplier whose invoices usually go somewhere else, such as an outside machine shop. One invoice can still be changed on the receipt itself.'),
+			sup.map((x) => h('div', { class: 'clo-minirow' }, h('span', { style: 'min-width:180px' }, x.name), pick(m.costAccounts, x.account, 'Category for ' + x.name, (v) => set({ suppliers: { [x.id]: v } }), 'The usual one (remove)'))),
+			seer && m.suppliers.length > sup.length ? h('div', { class: 'clo-minirow' },
+				h('select', { 'aria-label': 'Supplier', onchange: (e) => { T.newSup = e.target.value; render() } }, [h('option', { value: '' }, 'Add a supplier…')].concat(m.suppliers.filter((x) => !x.account).map((x) => h('option', { value: x.id, selected: String(x.id) === T.newSup }, x.name)))),
+				T.newSup ? pick(m.costAccounts, '', 'Category', (v) => { const id = T.newSup; T.newSup = ''; return set({ suppliers: { [id]: v } }) }, 'Pick the category…') : null) : null,
+			h('h4', {}, 'Company cards'),
+			m.cards.length ? m.cards.map((x) => h('div', { class: 'clo-minirow' }, h('span', { style: 'min-width:180px' }, x.card), pick(m.cardAccounts, x.account, 'Account of card ' + x.card, (v) => set({ cards: { [x.card]: v } }), 'Pick the card’s account…')))
+				: h('p', { class: 'clo-hint' }, 'No cards yet. List them on the Companies tab.'),
+			h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', disabled: !seer, checked: S.autoBills, onchange: (e) => set({ autoBills: e.target.checked }) }), ' Send new supplier invoices to QuickBooks automatically, every hour'),
+			seer ? null : h('p', { class: 'clo-hint' }, 'Only people ticked “Sees pay rates” can change these.'))
+		const ready = m.bills.filter((x) => !x.errors.length && !x.expenses.length)
+		const why = { amount: 'No amount on the receipt', card: 'Pick the card’s account above', none: 'No charge fits. It may still be in For review', one: 'One charge fits; matched at the next read', several: 'More than one fits', otherjob: 'The charge has another job on it' }
+		const small = (label, on) => h('button', { disabled: state.saving, onclick: (e) => { e.stopPropagation(); on() } }, label)
+		return h('div', { style: 'margin-top:16px' },
+			h('h3', {}, `${c.code}: bills and card charges`),
+			h('div', { class: 'clo-toolbar' },
+				h('input', { type: 'month', 'aria-label': 'Month', value: T.month, onchange: (e) => { T.month = e.target.value; T.mon = null; render(); qbMonth() } }),
+				h('span', { class: 'clo-hint' }, `Charges with no receipt: ${m.chargesNoReceipt.length} · Receipts with no charge: ${m.receiptsNoCharge.length} · Matched: ${m.matched}`),
+				h('button', { style: 'margin-left:auto', disabled: state.saving, onclick: () => post('/office-qbo-month-save', { companyId: T.co, month: T.month }, (r) => 'Saved to ' + r.path + (r.note ? '. ' + r.note : '')) }, 'Save as .ods')),
+			settings,
+			m.look.length ? [h('h4', {}, 'Needs a look'), table([
+				['Date', (x) => fmtDay(x.docDate)], ['Vendor', (x) => x.vendor + (x.invoiceNumber ? ' #' + x.invoiceNumber : '')], ['Amount', (x) => money2(x.amount)], ['What', (x) => h('div', { style: 'white-space:normal;max-width:620px' }, x.text)],
+				['', (x) => (x.attach ? small('Attach again', () => act(x.id, 'attach')) : null)]], m.look, (x) => open(x)())] : null,
+			h('h4', {}, 'Supplier invoices not in QuickBooks'),
+			m.bills.length ? [
+				h('div', { class: 'clo-actions' }, h('button', { class: 'primary', disabled: state.saving || !ready.length, onclick: () => { if (window.confirm(`Send ${ready.length} supplier ${ready.length === 1 ? 'invoice' : 'invoices'} to QuickBooks as bills?`)) post('/office-qbo-send-bills', { companyId: T.co }, (r) => `Sent ${r.sent}` + (r.linked ? `, linked ${r.linked} QuickBooks already had` : '') + (r.failed.length ? '. Not sent: ' + r.failed.join('; ') : '')) } }, `Send all ready (${ready.length})`)),
+				table([
+					['Date', (x) => fmtDay(x.docDate)], ['Supplier', (x) => [h('strong', {}, x.vendor || '?'), x.invoiceNumber ? ' #' + x.invoiceNumber : '']], ['Job', (x) => x.jobLabel || ''], ['Amount', (x) => money2(x.amount)], ['Due', (x) => (x.dueDate ? fmtDay(x.dueDate) : '')],
+					['Category', (x) => x.account || h('span', { class: 'clo-warn' }, 'none')],
+					['', (x) => (x.errors.length ? h('div', { class: 'clo-warn', style: 'white-space:normal;max-width:420px' }, x.errors.join(' ')) : x.expenses.length ? h('span', { class: 'clo-warn' }, 'QuickBooks may already have its payment. Open it to decide.') : small('Send', () => act(x.id, 'send')))],
+				], m.bills, (x) => open(x)())] : h('p', { class: 'clo-hint' }, 'None. Every open supplier invoice is in QuickBooks.'),
+			h('h4', {}, 'Charges with no receipt'),
+			m.chargesNoReceipt.length ? table([
+				['Date', (x) => fmtDay(x.date)], ['Card', (x) => x.account || ''], ['Payee', (x) => x.party || ''], ['Amount', (x) => money2(x.total)], ['Category', (x) => x.categories.join(', ')], ['Job', (x) => x.jobs.join(', ')],
+				['Receipts that fit', (x) => x.fits.map((f) => h('div', {}, small(`${f.vendor || 'Receipt'} · ${f.jobLabel || ''} · ${fmtDay(f.docDate)}`, () => act(f.id, 'link', x.id))))],
+			], m.chargesNoReceipt, () => {}) : h('p', { class: 'clo-hint' }, m.cards.some((x) => x.account) ? 'None this month.' : 'Pick each card’s account above to see its charges.'),
+			h('h4', {}, 'Card receipts with no charge'),
+			m.receiptsNoCharge.length ? table([
+				['Date', (x) => fmtDay(x.docDate)], ['Card', (x) => x.card || ''], ['Vendor', (x) => x.vendor || ''], ['Amount', (x) => money2(x.amount)], ['Job', (x) => x.jobLabel || ''], ['Who', (x) => x.personName || ''],
+				['Why', (x) => [h('div', { class: 'clo-hint' }, x.note || (x.state === 'off' ? 'Unlinked by the office' : why[x.why]))].concat(x.charges.map((g) => h('div', {}, small(`This charge: ${fmtDay(g.date)} ${g.party}${g.jobs.length ? ' · ' + g.jobs.join(', ') : ''}`, () => act(x.id, 'link', g.id)))))],
+			], m.receiptsNoCharge, (x) => open(x)()) : h('p', { class: 'clo-hint' }, 'None this month.'))
 	}
 
 	function qbMatching() {
@@ -3337,7 +3534,7 @@
 			]
 		} else {
 			body = [
-				h('p', { class: 'clo-hint' }, 'Suppliers ticked for this company, linked to QuickBooks vendors by name. Bills are still entered and paid in QuickBooks as before.'),
+				h('p', { class: 'clo-hint' }, 'Suppliers ticked for this company, linked to QuickBooks vendors by name. Their invoices go to the vendor as bills (Bills and card charges); you pay them in QuickBooks.'),
 				table([
 					['Supplier', (x) => h('strong', {}, x.name)],
 					['In QuickBooks', (x) => [x.qboName ? x.qboName : h('span', { class: 'clo-warn' }, 'not linked'), how(x)]],
@@ -3359,12 +3556,12 @@
 		if (!T.data && !T.err) { qbLoad(); return [h('p', {}, 'Loading…')] }
 		if (!T.data) return [h('div', { class: 'clo-err', role: 'alert' }, T.err)]
 		return [
-			h('p', { class: 'clo-hint' }, 'CrewLedger reads QuickBooks every hour: customers, vendors, invoices, payments, bills and expenses. It only adds customers, jobs and vendors; it never changes or deletes anything in QuickBooks. Card charges still waiting in the bank feed’s “For review” list show up once they are accepted.'),
+			h('p', { class: 'clo-hint' }, 'CrewLedger reads QuickBooks every hour: customers, vendors, invoices, payments, bills and expenses. It adds customers, jobs, vendors, estimates and bills, and puts the job and the photo on card charges. It never deletes anything in QuickBooks. Card charges still waiting in the bank feed’s “For review” list show up once they are accepted.'),
 			T.err ? h('div', { class: 'clo-err', role: 'alert' }, T.err) : null,
 			T.msg ? h('div', { class: 'clo-note', role: 'status' }, T.msg) : null,
 			qbKeys(),
 			T.data.companies.map(qbCompany),
-			qbMatching(),
+			T.view === 'money' ? qbMoney() : qbMatching(),
 		]
 	}
 

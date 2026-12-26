@@ -49,6 +49,9 @@ class PickerService {
 				'closingUntil' => EntryRules::inCloseGrace($j, $today) ? EntryRules::closeGraceUntil($j) : null], $list));
 		$multi = (bool)$person->getMultiCompany();
 
+		if (strcasecmp($query, 'LWOP') === 0) {
+			$query = PtoService::UNPAID_CODE; // shown as LWOP since 0.8.1
+		}
 		if ($query !== '') {
 			$open = $this->jobs->search($query, ['open'], 60);
 			$closed = $this->jobs->search($query, ['closed'], 20);
@@ -99,7 +102,7 @@ class PickerService {
 			}
 		}
 		$since = (new \DateTimeImmutable($today))->modify('-14 days')->format('Y-m-d');
-		$recentIds = $this->entries->recentJobIds($person->getId(), $since);
+		$recentIds = $this->entries->recentJobIds($person->getId(), $since, 8, $today);
 		$recent = [];
 		foreach ($recentIds as $id) {
 			/** @var ?Job $j */

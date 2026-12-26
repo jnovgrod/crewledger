@@ -39,8 +39,10 @@ class EntryRules {
 		}
 		if (!self::isDate($workDate)) {
 			$errors[] = 'Date is not valid.';
-		} elseif ($workDate > $today) {
-			$errors[] = 'Time can’t be logged for a future day.';
+		} elseif ($workDate > $today && $job?->getKind() !== 'timeoff') {
+			$errors[] = $job === null ? 'Time can’t be logged for a future day.' : 'Time can’t be logged for a future day. Only time off (PTO, LWOP, holiday) can go in ahead.';
+		} elseif ($workDate > self::timeOffUntil($today)) {
+			$errors[] = 'Time off can go in through ' . self::timeOffUntil($today) . '.';
 		}
 		if ($hours <= 0 || $hours > self::MAX_HOURS_PER_ENTRY) {
 			$errors[] = 'Hours must be more than 0 and at most 24.';
@@ -74,6 +76,11 @@ class EntryRules {
 			$errors[] = 'That pay period is closed.';
 		}
 		return $errors;
+	}
+
+	/** The last day time off can be entered for ahead of time (0.8.1): the end of next year. */
+	public static function timeOffUntil(string $today): string {
+		return ((int)substr($today, 0, 4) + 1) . '-12-31';
 	}
 
 	/** Days after a job is closed during which time can still be added as usual (0.7.1: "a week buffer"). */

@@ -296,6 +296,10 @@ class ReceiptService {
 		if (array_key_exists('note', $d)) {
 			$r->setNote(mb_substr(trim((string)$d['note']), 0, 1000) ?: null);
 		}
+		// 0.8.1: the QuickBooks account for this invoice, when it isn't the usual one
+		if ($office && array_key_exists('qboAccount', $d)) {
+			$r->setQboAccount(mb_substr(trim((string)$d['qboAccount']), 0, 32) ?: null);
+		}
 		if ($office && array_key_exists('personId', $d)) {
 			$r->setPersonId($d['personId'] === null || $d['personId'] === '' ? null : (int)$d['personId']);
 		}
@@ -452,6 +456,15 @@ class ReceiptService {
 		$before = $r->jsonSerialize();
 		unset($d['uploads']);
 		$errors = $this->fill($r, $d, $office);
+		$doc = $this->qboDoc($id);
+		if ($errors === [] && QboPurchases::live($doc)) {
+			$isCharge = $doc['kind'] === 'charge';
+			if ((int)$r->getCompanyId() !== (int)$before['companyId'] || $r->getPaidHow() !== $before['paidHow']
+				|| ($isCharge && ((int)$r->getJobId() !== (int)$before['jobId'] || (float)$r->getAmount() !== (float)$before['amount']))) {
+				$errors[] = $isCharge ? 'It’s matched to a charge in QuickBooks. Unlink it there first (office › Receipts), then change the job, amount or how it was paid.'
+					: 'Its bill is in QuickBooks, so the company and how it was paid can’t change.';
+			}
+		}
 		if ($errors !== []) {
 			return ['receipt' => null, 'errors' => $errors];
 		}
@@ -473,6 +486,9 @@ class ReceiptService {
 		}
 		if (!in_array($r->getPaidHow(), ['personal', 'invoice'], true)) {
 			return ['receipt' => null, 'errors' => ['Only supplier invoices and personal purchases are marked paid.']];
+		}
+		if (QboPurchases::live($this->qboDoc($id)) && $r->getPaidHow() === 'invoice') {
+			return ['receipt' => null, 'errors' => ['It’s in QuickBooks, which keeps the payments. Pay it there; it shows paid here after the next read.']];
 		}
 		if ($date !== null && !EntryRules::isDate($date)) {
 			return ['receipt' => null, 'errors' => ['The paid date must be a date.']];
@@ -498,6 +514,9 @@ class ReceiptService {
 		if (!$this->canChange($r, $p, $uid, $office)) {
 			return ['The office has already paid this; ask them.'];
 		}
+		if (($doc = $this->qboDoc($id)) !== null && $doc['state'] === 'ok') {
+			return [$doc['kind'] === 'bill' ? 'Its bill is in QuickBooks. Delete the bill there first; it can be removed here after the next read.' : 'It’s matched to a charge in QuickBooks. The office unlinks it first.'];
+		}
 		$this->log($id, 'remove', $uid, ['receipt' => $r->jsonSerialize(), 'files' => $r->fileList()]);
 		$this->receipts->delete($r);
 		return [];
@@ -505,8 +524,13 @@ class ReceiptService {
 
 	// --- reading ---------------------------------------------------------------------------------
 
+	/** What the receipt is in QuickBooks (0.8.1). @return ?array<string, mixed> */
+	private function qboDoc(int $id): ?array {
+		return \OCP\Server::get(QboPurchases::class)->doc($id);
+	}
+
 	/** @return array<string, mixed> */
-	public function row(Receipt $r, ?array $jobs = null, ?array $people = null): array {
+	public function row(Receipt $r, ?array $jobs = null, ?array $people = null, ?array $docs = null): array {
 		$job = $jobs[(int)$r->getJobId()] ?? $this->jobs->getById((int)$r->getJobId());
 		$person = $r->getPersonId() !== null ? ($people[(int)$r->getPersonId()] ?? $this->people->getById((int)$r->getPersonId())) : null;
 		return $r->jsonSerialize() + [
@@ -519,6 +543,7 @@ class ReceiptService {
 			// 0.7.3: bought on terms, the supplier's invoice not entered yet (the office adds its number)
 			'invoiceToCome' => self::invoiceToCome($r),
 			'ocrPending' => $r->getOcrState() === 'pending',
+			'qbo' => QboPurchases::short($docs !== null ? ($docs[(int)$r->getId()] ?? null) : $this->qboDoc((int)$r->getId()), count($r->fileList())),
 		];
 	}
 
@@ -576,6 +601,7 @@ class ReceiptService {
 			$people[(int)$p->getId()] = $p;
 		}
 		$out = [];
+		$docs = \OCP\Server::get(QboPurchases::class)->docs();
 		foreach ($this->receipts->findWhere($where, 'doc_date') as $r) {
 			if ($month !== null && !str_starts_with((string)$r->getDocDate(), $month)) {
 				continue;
@@ -588,7 +614,7 @@ class ReceiptService {
 			}
 			$jid = (int)$r->getJobId();
 			$jobs[$jid] ??= $this->jobs->getById($jid);
-			$row = $this->row($r, $jobs, $people);
+			$row = $this->row($r, $jobs, $people, $docs);
 			if ($q !== '' && !str_contains(mb_strtolower(implode(' ', [$row['vendor'], $row['jobLabel'], $row['invoiceNumber'], $row['note'], $row['personName'], $row['card'], $row['poNumber']])), $q)) {
 				continue;
 			}

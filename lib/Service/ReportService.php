@@ -765,7 +765,7 @@ class ReportService {
 		$codes = array_keys($codes);
 		sort($codes);
 		return ['rows' => $out, 'totals' => $totals, 'codes' => $codes,
-			'notes' => ['Utilization = hours on jobs and standing jobs ÷ (those + overhead, quoting included). PTO, holiday and unpaid time are listed apart. Approved and not-yet-approved hours are both counted here.']];
+			'notes' => ['Utilization = hours on jobs and standing jobs ÷ (those + overhead, quoting included). PTO, holiday and LWOP are listed apart. Approved and not-yet-approved hours are both counted here.']];
 	}
 
 	// ---- 3. workers' comp --------------------------------------------------------------------
@@ -917,7 +917,7 @@ class ReportService {
 		if (array_filter($rows, fn ($r) => $r['class'] !== null && $r['rate'] === null) !== []) {
 			$notes[] = 'Some classes have no rate on those dates (Labor cost › Workers’ comp): no premium worked out for them.';
 		}
-		$notes[] = 'Wages are straight time; the overtime premium is listed apart and not included, as comp audits usually leave it out. PTO and holiday pay go to the class where the person worked more hours. Unpaid time off isn’t wages.';
+		$notes[] = 'Wages are straight time; the overtime premium is listed apart and not included, as comp audits usually leave it out. PTO and holiday pay go to the class where the person worked more hours. LWOP isn’t wages.';
 		$otRows = [];
 		foreach ($otTotal as $pid => $v) {
 			$otRows[] = ['person' => $people[$pid]->getDisplayName(), 'premium' => round($v, 2)];

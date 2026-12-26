@@ -226,7 +226,19 @@ class ApprovalService {
 		}, $sheets));
 		usort($sheets, fn ($a, $b) => [$a['date'], (string)$a['foreman']] <=> [$b['date'], (string)$b['foreman']]);
 		$period = $this->period($c, $start);
+		// Time off booked for days still to come (0.8.1): in this period, and after it.
+		$today = $this->entryService->today();
+		$toCome = [];
+		foreach ($rows as $r) {
+			foreach ($r['entries'] as $row) {
+				if ($row['workDate'] > $today && ($row['job']['kind'] ?? '') === 'timeoff') {
+					$toCome[] = ($r['person']['displayName'] ?? '?') . ' ' . $row['workDate'] . ' ' . PtoService::shown($row['job']['number']) . ' ' . (float)$row['hours'] . ' h';
+				}
+			}
+		}
 		return [
+			'toCome' => $toCome,
+			'ahead' => $this->ahead($c, max($end, $today)),
 			'sheets' => $sheets,
 			'company' => $c->jsonSerialize(),
 			'start' => $start,
@@ -242,6 +254,26 @@ class ApprovalService {
 				'pending' => count(array_filter($entries, fn (Entry $e) => $e->getStatus() === 'pending_reopen')),
 			],
 		];
+	}
+
+	/**
+	 * Time off already entered for days after a date (0.8.1), so the office can see and correct it before
+	 * its pay period comes up. It's approved with its pay period.
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	private function ahead(Company $c, string $after): array {
+		$people = [];
+		foreach ($this->people->findWhere(['company_id' => $c->getId()], 'last_name') as $p) {
+			$people[(int)$p->getId()] = $p;
+		}
+		$out = [];
+		foreach ($this->entries->findForPeople(array_keys($people), (new \DateTimeImmutable($after))->modify('+1 day')->format('Y-m-d'), EntryRules::timeOffUntil($this->entryService->today())) as $e) {
+			$job = $this->jobs->getById((int)$e->getJobId());
+			$out[] = $e->jsonSerialize() + ['job' => $job?->jsonSerialize(), 'person' => $people[(int)$e->getPersonId()]->jsonSerialize()];
+		}
+		usort($out, fn ($a, $b) => [$a['workDate'], $a['person']['displayName']] <=> [$b['workDate'], $b['person']['displayName']]);
+		return $out;
 	}
 
 	/** @return list<string> */
@@ -506,6 +538,10 @@ class ApprovalService {
 		if (!EntryRules::isPeriodStart($start, $c)) {
 			return ['errors' => ['That isn’t the first day of one of this company’s pay periods.'], 'filePath' => null];
 		}
+		if ($start > $this->entryService->today()) {
+			// time off can be entered ahead (0.8.1), but a pay period that hasn't started can't be closed
+			return ['errors' => ['That pay period hasn’t started yet.'], 'filePath' => null];
+		}
 		$review = $this->review($c, $start);
 		if ($review['status'] === 'closed') {
 			return ['errors' => ['This pay period is already closed.'], 'filePath' => null];
@@ -519,7 +555,7 @@ class ApprovalService {
 		$today = $this->entryService->today();
 		if (!$early && $today <= $end) {
 			$days = (int)(new \DateTimeImmutable($today))->diff(new \DateTimeImmutable($end))->format('%a') + 1;
-			return ['errors' => ["This pay period runs until {$end}, " . ($days === 1 ? 'today' : "{$days} more days counting today") . '. Close it anyway?'], 'filePath' => null, 'early' => true];
+			return ['errors' => ["This pay period runs until {$end}, " . ($days === 1 ? 'today' : "{$days} more days counting today") . '. ' . ($review['toCome'] !== [] ? 'Time off still to come will be on this payroll sheet: ' . implode('; ', $review['toCome']) . '. ' : '') . 'Close it anyway?'], 'filePath' => null, 'early' => true];
 		}
 		// Company codes are limited to letters, numbers, - and _ on save; strip anything else here too.
 		$code = (string)preg_replace('/[^A-Za-z0-9_-]/', '', (string)$c->getCode()) ?: 'company';
@@ -642,7 +678,7 @@ class ApprovalService {
 	public function sheet(Company $c, array $review, array $pwRows = [], bool $seesRates = false): OdsWriter {
 		$b = fn ($v) => ['v' => $v, 'b' => true];
 		$title = "{$c->getName()} payroll · {$review['start']} to {$review['end']}";
-		$pay = [[$b($title)], [], array_map($b, ['Name', 'Pay type', 'Regular', 'Overtime', 'PTO', 'Holiday', 'Total', 'Unpaid time off'])];
+		$pay = [[$b($title)], [], array_map($b, ['Name', 'Pay type', 'Regular', 'Overtime', 'PTO', 'Holiday', 'Total', 'LWOP (unpaid)'])];
 		$state = [[$b($title)], [], array_map($b, ['Name', 'State', 'Shop hours', 'Site hours', 'Total'])];
 		$detail = [array_map($b, ['Name', 'Date', 'Job', 'Customer', 'Hours', 'Where', 'Town', 'State', 'Work done', 'Approved by', 'Office change'])];
 		$removedRows = [];
@@ -671,7 +707,7 @@ class ApprovalService {
 				$state[] = [$p['displayName'], $st, $h['shop'], $h['site'], $h['shop'] + $h['site']];
 			}
 			foreach ($row['entries'] as $e) {
-				$detail[] = [$p['displayName'], $e['workDate'], trim(($e['job']['number'] ?? '') . (($e['quoteNumber'] ?? null) && ($e['job']['kind'] ?? '') === 'overhead' ? ' · ' . $e['quoteNumber'] : '')), $e['job']['customer'] ?? '', (float)$e['hours'],
+				$detail[] = [$p['displayName'], $e['workDate'], trim(PtoService::shown($e['job']['number'] ?? '') . (($e['quoteNumber'] ?? null) && ($e['job']['kind'] ?? '') === 'overhead' ? ' · ' . $e['quoteNumber'] : '')), $e['job']['customer'] ?? '', (float)$e['hours'],
 					$e['location'], $e['locPlace'], $e['locState'], $e['note'], $e['reviewedBy'],
 					($e['officeChange'] ?? null) ? self::changeText($e['officeChange']) : ''];
 			}
@@ -686,13 +722,13 @@ class ApprovalService {
 		}
 		$pay[] = [$b('Total'), '', $b($sum['regular']), $b($sum['overtime']), $b($sum['vacation']), $b($sum['holiday']), $b($sum['total']), $sum['unpaid'] ? $b($sum['unpaid']) : ''];
 		$pay[] = [];
-		$pay[] = ['Overtime is hours worked over 40 in a Monday–Sunday week. PTO (vacation or sick), holiday and unpaid time off are not counted toward overtime.'];
-		$pay[] = ['Total is paid hours. Unpaid time off is listed for the record and not included in Total.'];
+		$pay[] = ['Overtime is hours worked over 40 in a Monday–Sunday week. PTO (vacation or sick), holiday and LWOP (time off without pay) are not counted toward overtime.'];
+		$pay[] = ['Total is paid hours. LWOP is listed for the record and not included in Total.'];
 		if ($hasSalaried) {
-			$pay[] = ['Salaried people are paid their salary: no hours are shown, and the hour totals are hourly people only. Their PTO, holiday and unpaid time off still show.'];
+			$pay[] = ['Salaried people are paid their salary: no hours are shown, and the hour totals are hourly people only. Their PTO, holiday and LWOP still show.'];
 		}
 		$state[] = [];
-		$state[] = ['Hours worked by the state where the work was done (PTO, holiday and unpaid time off not included), for workers’ comp and withholding.'];
+		$state[] = ['Hours worked by the state where the work was done (PTO, holiday and LWOP not included), for workers’ comp and withholding.'];
 		$w = new OdsWriter();
 		$w->addSheet('Payroll', $pay, ['5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '2.5cm', '3.5cm']);
 		$w->addSheet('By state', $state, ['5cm', '2cm', '3cm', '3cm', '3cm']);

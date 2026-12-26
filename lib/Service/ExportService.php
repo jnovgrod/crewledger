@@ -138,6 +138,9 @@ class ExportService {
 			// 0.7.0: which QuickBooks customer, job (sub-customer) and vendor each name, job and supplier is linked to.
 			// No sign-in tokens, and nothing read from QuickBooks: that is read again after connecting.
 			'quickbooksLinks' => $table('cl_qbo_links'),
+			// 0.8.1: which receipts are which bills and charges, and the shop words for the spell checker
+			'quickbooksReceipts' => $table('cl_qbo_docs'),
+			'spellWords' => $table('cl_spell_words'),
 		] + ($withRates
 			? ['payRates' => $this->rates->export(), 'benefits' => $this->benefits->export(), 'laborCost' => $this->labor->export()]
 			: ['payRates' => '(left out: only people ticked “Sees pay rates” get pay rates in their download)', 'benefits' => '(left out with pay rates)', 'laborCost' => '(left out with pay rates)']);

@@ -62,6 +62,7 @@ class Entry extends Entity implements JsonSerializable {
 	protected $reviewedBy = null;
 	protected $reviewedAt = null;
 	protected $quoteId = null;
+	protected $timeoffId = null;
 
 	public function __construct() {
 		$this->addType('personId', 'integer');
@@ -82,6 +83,7 @@ class Entry extends Entity implements JsonSerializable {
 		$this->addType('reviewedBy', 'string');
 		$this->addType('reviewedAt', 'integer');
 		$this->addType('quoteId', 'integer');
+		$this->addType('timeoffId', 'integer');
 	}
 
 	public function jsonSerialize(): array {
@@ -105,6 +107,7 @@ class Entry extends Entity implements JsonSerializable {
 			'reviewedBy' => $this->reviewedBy,
 			'reviewedAt' => $this->reviewedAt,
 			'quoteId' => $this->quoteId,
+			'timeoffId' => $this->timeoffId,
 		];
 	}
 }

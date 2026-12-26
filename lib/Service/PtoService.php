@@ -24,7 +24,7 @@ use OCP\IDBConnection;
  * The office enters the year's hours (all usable from Jan 1), plus carryover only when the person
  * asks, plus adjustments. Hours used are the person's VAC hours that year (any status: entered is
  * used). Going over is allowed; the person is told how many hours they have left.
- * UNP is time off without pay: tracked, not paid, not taken from PTO, not counted toward overtime.
+ * LWOP (code UNP) is time off without pay: tracked, not paid, not taken from PTO, not counted toward overtime.
  */
 class PtoService {
 	public const PTO_CODE = 'VAC';
@@ -43,6 +43,11 @@ class PtoService {
 		private ITimeFactory $time,
 		private IDBConnection $db,
 	) {
+	}
+
+	/** A job or code number as people see it: UNP shows as LWOP (0.8.1); the code itself stays UNP. */
+	public static function shown(?string $number): string {
+		return strtoupper((string)$number) === self::UNPAID_CODE ? 'LWOP' : (string)$number;
 	}
 
 	/** Which time-off bucket a code is in: pto, holiday, unpaid, or null for work codes. */
@@ -123,7 +128,7 @@ class PtoService {
 			return $out;
 		}
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('person_id', 'job_id', 'hours', 'status')->from('cl_entries')
+		$qb->select('person_id', 'job_id', 'hours', 'status', 'work_date')->from('cl_entries')
 			->where($qb->expr()->in('job_id', $qb->createNamedParameter(array_keys($bucketOf), IQueryBuilder::PARAM_INT_ARRAY)))
 			->andWhere($qb->expr()->gte('work_date', $qb->createNamedParameter(sprintf('%04d-01-01', $year))))
 			->andWhere($qb->expr()->lte('work_date', $qb->createNamedParameter(sprintf('%04d-12-31', $year))));
@@ -136,7 +141,7 @@ class PtoService {
 			$out[$pid] ??= ['pto' => [], 'unpaid' => 0.0, 'holiday' => 0.0];
 			$b = $bucketOf[(int)$row['job_id']];
 			if ($b === 'pto') {
-				$out[$pid]['pto'][] = ['hours' => (float)$row['hours'], 'approved' => $row['status'] === 'approved'];
+				$out[$pid]['pto'][] = ['hours' => (float)$row['hours'], 'approved' => $row['status'] === 'approved', 'date' => (string)$row['work_date']];
 			} else {
 				$out[$pid][$b] += (float)$row['hours'];
 			}
@@ -161,6 +166,8 @@ class PtoService {
 		$sum = self::summarize(array_map(fn (PtoLine $l) => ['kind' => (string)$l->getKind(), 'hours' => (float)$l->getHours()], $lines), $used['pto']);
 		return $sum + [
 			'year' => $year,
+			// 0.8.1: PTO booked for days still to come (already in used)
+			'booked' => round(array_sum(array_map(fn ($x) => $x['date'] > $this->time->getDateTime()->format('Y-m-d') ? $x['hours'] : 0.0, $used['pto'])), 2),
 			'hasLines' => $lines !== [],
 			'unpaid' => round($used['unpaid'], 2),
 			'holiday' => round($used['holiday'], 2),

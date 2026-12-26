@@ -25,12 +25,12 @@ use OCP\Lock\LockedException;
  *   turned into a Project in QBO). CrewLedger adds jobs ("Send to QuickBooks", or automatically
  *   within the hour when the company setting is on); it never changes or removes anything in QBO.
  * - Read from QBO: customers, vendors, invoices, credit memos, sales receipts, payments, bills,
- *   vendor credits and expenses (checks, card charges). Nothing else is written: no bills, no
- *   charges. Charges still in the bank feed's "For review" list can't be read until accepted in QBO.
+ *   vendor credits and expenses (checks, card charges). Bills and the job on card charges are
+ *   written by QboPurchases (0.8.1). Charges still in the bank feed's "For review" list can't be read until accepted in QBO.
  */
 class QboService {
 	/** Transactions read, and how each line counts. */
-	public const TXNS = ['Invoice', 'CreditMemo', 'SalesReceipt', 'Payment', 'Bill', 'VendorCredit', 'Purchase'];
+	public const TXNS = ['Invoice', 'CreditMemo', 'SalesReceipt', 'Payment', 'Bill', 'BillPayment', 'VendorCredit', 'Purchase'];
 	private const SUFFIXES = ['inc', 'incorporated', 'llc', 'l l c', 'co', 'corp', 'corporation', 'company', 'ltd', 'limited', 'lp', 'llp', 'pc', 'pllc'];
 
 	public function __construct(
@@ -135,7 +135,7 @@ class QboService {
 		return $out;
 	}
 
-	private function setLink(int $cid, string $kind, string $key, ?string $qboId, string $how, string $uid): void {
+	public function setLink(int $cid, string $kind, string $key, ?string $qboId, string $how, string $uid): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete('cl_qbo_links')->where($qb->expr()->eq('company_id', $qb->createNamedParameter($cid)))
 			->andWhere($qb->expr()->eq('kind', $qb->createNamedParameter($kind)))
@@ -192,6 +192,8 @@ class QboService {
 					'is_job' => $qb->createNamedParameter(!empty($c['Job']), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL),
 					'is_project' => $qb->createNamedParameter(!empty($c['IsProject']), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL),
 					'active' => $qb->createNamedParameter(($c['Active'] ?? true) !== false, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_BOOL),
+					// accounts (0.8.1): "Cost of Goods Sold", "Expense", "Credit Card", "Bank"…
+					'acct_type' => $qb->createNamedParameter(isset($c['AccountType']) ? mb_substr((string)$c['AccountType'], 0, 64) : null),
 				])->executeStatement();
 			}
 			$this->db->commit();
@@ -269,7 +271,7 @@ class QboService {
 	}
 
 	/** @return list<\OCA\CrewLedger\Db\Supplier> suppliers ticked for the company */
-	private function companySuppliers(int $cid): array {
+	public function companySuppliers(int $cid): array {
 		$out = [];
 		foreach ($this->suppliers->findWhere([], 'name') as $s) {
 			if ($s->getActive() !== false && array_key_exists((string)$cid, SupplierService::companiesOf($s))) {
@@ -318,9 +320,22 @@ class QboService {
 					$rows[] = $base + ['line_no' => 0, 'party' => $party, 'qbo_customer_id' => $cust, 'amount' => $left, 'balance' => null];
 				}
 				break;
+			case 'BillPayment':
+				// which bills a payment paid, for the paid date on supplier invoices (0.8.1)
+				foreach ($t['Line'] ?? [] as $i => $l) {
+					foreach ($l['LinkedTxn'] ?? [] as $lt) {
+						if (($lt['TxnType'] ?? '') === 'Bill') {
+							$rows[] = $base + ['line_no' => $i + 1, 'party' => $party, 'party_id' => $t['VendorRef']['value'] ?? null, 'qbo_customer_id' => null,
+								'amount' => (float)($l['Amount'] ?? 0), 'balance' => null, 'linked_type' => 'Bill', 'linked_id' => (string)$lt['TxnId']];
+						}
+					}
+				}
+				break;
 			case 'Bill':
 			case 'VendorCredit':
 			case 'Purchase':
+				$partyId = $t['VendorRef']['value'] ?? $t['EntityRef']['value'] ?? null;
+				$account = $type === 'Purchase' ? ($t['AccountRef']['value'] ?? null) : null;
 				$sign = ($type === 'VendorCredit' || ($type === 'Purchase' && !empty($t['Credit']))) ? -1.0 : 1.0;
 				foreach ($t['Line'] ?? [] as $i => $l) {
 					$d = $l['AccountBasedExpenseLineDetail'] ?? $l['ItemBasedExpenseLineDetail'] ?? null;
@@ -328,7 +343,8 @@ class QboService {
 						continue;
 					}
 					$rows[] = $base + ['line_no' => $i + 1, 'party' => $party, 'qbo_customer_id' => isset($d['CustomerRef']['value']) ? (string)$d['CustomerRef']['value'] : null,
-						'amount' => $sign * (float)($l['Amount'] ?? 0), 'balance' => $type === 'Bill' ? (float)($t['Balance'] ?? 0) : null];
+						'amount' => $sign * (float)($l['Amount'] ?? 0), 'balance' => $type === 'Bill' ? (float)($t['Balance'] ?? 0) : null,
+						'party_id' => $partyId, 'account_id' => $account, 'category' => isset($d['AccountRef']['name']) ? mb_substr((string)$d['AccountRef']['name'], 0, 255) : null];
 				}
 				break;
 		}
@@ -336,7 +352,7 @@ class QboService {
 	}
 
 	/** Replace a transaction's stored rows (deleted in QBO → removed). @param list<array<string, mixed>> $rows */
-	private function storeTxn(int $cid, string $type, string $id, array $rows): void {
+	public function storeTxn(int $cid, string $type, string $id, array $rows): void {
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete('cl_qbo_txns')->where($qb->expr()->eq('company_id', $qb->createNamedParameter($cid)))
 			->andWhere($qb->expr()->eq('txn_type', $qb->createNamedParameter($type)))
@@ -361,6 +377,9 @@ class QboService {
 	 * @return array{links: int, names: int, transactions: int}
 	 */
 	public function forgetFile(int $cid): array {
+		\OCP\Server::get(QboPurchases::class)->forgetFile($cid);
+		// The items picked for estimates are the old file's too (0.8.1).
+		$this->config->deleteKey(Application::APP_ID, 'qbo_items_' . $cid);
 		$out = [];
 		foreach (['links' => 'cl_qbo_links', 'names' => 'cl_qbo_names', 'transactions' => 'cl_qbo_txns'] as $k => $table) {
 			$qb = $this->db->getQueryBuilder();
@@ -409,7 +428,7 @@ class QboService {
 		$counts = [];
 		$started = gmdate('Y-m-d\TH:i:s\Z', $this->time->getTime() - 60);
 		// 0.8.0: products/services too, for the estimate lines' items
-		foreach (['customer' => 'Customer', 'vendor' => 'Vendor', 'item' => 'Item'] as $kind => $entity) {
+		foreach (['customer' => 'Customer', 'vendor' => 'Vendor', 'item' => 'Item', 'account' => 'Account'] as $kind => $entity) {
 			$r = $this->client->queryAll($cid, $entity, 'Active IN (true, false)');
 			if (!$r['ok']) {
 				return ['ok' => false, 'message' => $r['message'], 'counts' => $counts];
@@ -467,6 +486,8 @@ class QboService {
 			}
 			$counts['jobsAdded'] = $sent;
 		}
+		// 0.8.1: paid status on bills, card charges matched to receipts, bills sent on their own
+		$counts += \OCP\Server::get(QboPurchases::class)->afterSync($cid, $uid);
 		return ['ok' => true, 'message' => '', 'counts' => $counts];
 	}
 
@@ -785,6 +806,8 @@ class QboService {
 							$out[$pj]['paid'] += $amt;
 						}
 						break;
+					case 'BillPayment':
+						break;
 					default: // Bill, VendorCredit, Purchase lines tagged with the job
 						if ($jid !== null) {
 							$out[$jid]['costs'] += $amt;
@@ -840,7 +863,7 @@ class QboService {
 		return $out;
 	}
 
-	private function log(string $entity, int $id, string $action, string $uid, array $data): void {
+	public function log(string $entity, int $id, string $action, string $uid, array $data): void {
 		$a = new Audit();
 		$a->setEntity($entity);
 		$a->setEntityId($id);

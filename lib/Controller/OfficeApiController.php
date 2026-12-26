@@ -206,7 +206,7 @@ class OfficeApiController extends OCSController {
 		$r = $this->setup->import($file, (string)$this->userId, $overwrite);
 		$r['notes'] = array_merge($r['notes'] ?? [], $this->counters->apply($file));
 		if ($this->pto->ensureUnpaidCodes() > 0) {
-			$r['notes'][] = 'Added the unpaid time-off code UNP next to VAC.';
+			$r['notes'][] = 'Added the unpaid time-off code UNP (shown as LWOP) next to VAC.';
 		}
 		return new DataResponse($r);
 	}

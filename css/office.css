@@ -105,3 +105,9 @@ button.clo-tip{flex:none;align-self:center;width:18px!important;height:18px!impo
 .clo-tip{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;min-width:18px;min-height:18px;padding:0;margin:0 0 0 6px;border-radius:50%;border:1px solid var(--color-border-dark);background:var(--color-background-hover);color:var(--color-text-maxcontrast);font-size:11px;font-weight:bold;line-height:1;cursor:help;vertical-align:middle;box-shadow:none}
 .clo-tip:hover,.clo-tip:focus-visible,.clo-tip[aria-expanded="true"]{color:var(--color-main-text);border-color:var(--color-primary-element)}
 .clo-tipbox{position:fixed;z-index:10000;display:none;padding:8px 10px;border-radius:var(--border-radius-large);border:1px solid var(--color-border-dark);background:var(--color-main-background);color:var(--color-main-text);box-shadow:0 2px 10px var(--color-box-shadow);font-size:13px;font-weight:normal;line-height:1.45;text-align:left;white-space:normal;text-transform:none;letter-spacing:normal}
+/* 0.8.1 spell check: suggestions under the box being typed in */
+.cl-spell{position:absolute;z-index:10010;display:none;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;border:1px solid var(--color-border-dark);border-radius:var(--border-radius-large);background:var(--color-main-background);color:var(--color-main-text);box-shadow:0 3px 12px var(--color-box-shadow)}
+.cl-spell-word{font-weight:700;color:var(--color-error-text,#b91c1c);padding:0 4px}
+.cl-spell-none{font-size:13px;color:var(--color-text-maxcontrast)}
+.cl-spell button{min-height:32px;margin:0;padding:0 12px;border:1px solid var(--color-border-dark);border-radius:var(--border-radius-large);background:var(--color-main-background);font-weight:400;font-size:14px;cursor:pointer}
+.cl-spell button.fix{font-weight:700;border-color:var(--color-primary-element)}

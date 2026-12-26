@@ -28,6 +28,7 @@ class PageController extends Controller {
 	#[FrontpageRoute(verb: 'GET', url: '/')]
 	public function index(): TemplateResponse {
 		Util::addScript(Application::APP_ID, 'crewledger-common');
+		Util::addScript(Application::APP_ID, 'crewledger-spell');
 		Util::addScript(Application::APP_ID, 'crewledger-main');
 		Util::addStyle(Application::APP_ID, 'main');
 		return new TemplateResponse(Application::APP_ID, 'main');
@@ -41,6 +42,7 @@ class PageController extends Controller {
 			return new TemplateResponse(Application::APP_ID, 'denied');
 		}
 		Util::addScript(Application::APP_ID, 'crewledger-common');
+		Util::addScript(Application::APP_ID, 'crewledger-spell');
 		Util::addScript(Application::APP_ID, 'crewledger-office');
 		Util::addStyle(Application::APP_ID, 'office');
 		return new TemplateResponse(Application::APP_ID, 'office');

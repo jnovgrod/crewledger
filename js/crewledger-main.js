@@ -23,7 +23,7 @@
 		tried: false, errors: [], editingId: null, picker: false, query: '', sections: null, closedPrompt: null, saving: false, flash: '',
 	}
 
-	const { h, api, prepareFile, uploadFile, STATES, stateOptions } = window.CrewLedger
+	const { h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode } = window.CrewLedger
 
 	const addDays = (iso, n) => {
 		const d = new Date(iso + 'T12:00:00')
@@ -39,9 +39,20 @@
 	const coTag = (j) => (j && j.companyCode && (bothCos() || otherCo(j)) ? j.companyCode : null)
 	const jobLabel = (j) => [coTag(j), j.jobCode, j.customer, j.description].filter(Boolean).join(' · ')
 	// The job as one short line: company (when it matters), number and what it is.
-	const jobLine = (j) => (j ? [coTag(j), j.number].filter(Boolean).join(' ') + (j.description ? ' · ' + j.description : '') : '?')
+	const jobLine = (j) => (j ? [coTag(j), shownCode(j.number)].filter(Boolean).join(' ') + (j.description ? ' · ' + j.description : '') : '?')
 	// The job number as crews write it. The job code, state and locality are kept on the job (and searchable) but not shown in the number.
-	const jobNum = (j) => j.number
+	const jobNum = (j) => shownCode(j.number)
+	// 0.8.1: time off can go in for days still to come; nothing else can.
+	const isAhead = (d) => !!(state.me && d > state.me.today)
+	const lastDay = () => (state.me && state.me.timeOffUntil) || (state.me && state.me.today)
+	async function goDay(d, reload) {
+		state.date = d
+		state.editingId = null
+		state.flash = ''
+		if (isAhead(d) && state.job && state.job.kind !== 'timeoff') { state.job = null; state.note = ''; state.hours = null; state.hoursText = '' }
+		await reload()
+		render()
+	}
 
 	// --- data ----------------------------------------------------------------
 	async function loadDay() {
@@ -221,9 +232,10 @@
 						h('div', { class: 'cl-pto-num' + (l === 'Over by' ? ' over' : '') }, h('strong', {}, fmtHrs(v)), h('span', { class: 'cl-muted' }, l))))
 				: h('p', { class: 'cl-muted' }, `No PTO hours entered for ${y.year} yet; the office adds them.` + (y.used ? ` Used so far: ${fmtHrs(y.used)}.` : '')),
 			y.hasLines && y.lines.length > 1 ? h('div', { class: 'cl-muted' }, y.lines.map((l) => `${l.kindLabel} ${fmtHrs(l.hours)}`).join(' · ')) : null,
+			y.booked ? h('div', { class: 'cl-muted' }, `${fmtHrs(y.booked)} of it is booked for days still to come.`) : null,
 			y.used > y.usedApproved ? h('div', { class: 'cl-muted' }, `${fmtHrs(y.used - y.usedApproved)} of it not approved yet.`) : null,
-			y.unpaid ? h('div', { class: 'cl-muted' }, `Unpaid time off (UNP): ${fmtHrs(y.unpaid)}.`) : null))
-			.concat([h('p', { class: 'cl-muted' }, 'Log PTO hours on VAC in your timesheet; time off without pay on UNP.')])
+			y.unpaid ? h('div', { class: 'cl-muted' }, `LWOP (time off without pay): ${fmtHrs(y.unpaid)}.`) : null))
+			.concat([h('p', { class: 'cl-muted' }, 'Log PTO hours on VAC in your timesheet; time off without pay on LWOP. Both can go in ahead of time.')])
 	}
 
 
@@ -437,7 +449,7 @@
 			h('label', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'Work done'),
 				h('input', {
-					class: 'cl-input' + (missing(!l.note.trim()) ? ' err' : ''), value: l.note, disabled: ro,
+					class: 'cl-input' + (missing(!l.note.trim()) ? ' err' : ''), 'data-spell': 'on', value: l.note, disabled: ro,
 					placeholder: 'e.g. set columns, bolt up line 4', oninput: (e) => { l.note = e.target.value },
 				}),
 				missing(!l.note.trim()) && h('span', { class: 'cl-warn' }, 'Say what the crew worked on.')),
@@ -547,13 +559,13 @@
 				h('button', { class: 'cl-save', style: 'margin-top:16px', onclick: () => { c.adding = false; render() } }, 'Done')))
 	}
 
-	function dateBar(reload) {
+	function dateBar(reload, ahead) {
 		return h('div', { class: 'cl-datebar' },
-			h('button', { class: 'cl-iconbtn', 'aria-label': 'Previous day', onclick: async () => { state.date = addDays(state.date, -1); state.editingId = null; await reload(); render() } }, '‹'),
+			h('button', { class: 'cl-iconbtn', 'aria-label': 'Previous day', onclick: () => goDay(addDays(state.date, -1), reload) }, '‹'),
 			h('strong', {}, fmtDay(state.date) + (state.date === state.me.today ? ' · today' : '')),
 			h('button', {
-				class: 'cl-iconbtn', 'aria-label': 'Next day', disabled: state.date >= state.me.today,
-				onclick: async () => { state.date = addDays(state.date, 1); state.editingId = null; await reload(); render() },
+				class: 'cl-iconbtn', 'aria-label': 'Next day', disabled: state.date >= (ahead ? lastDay() : state.me.today),
+				onclick: () => goDay(addDays(state.date, 1), reload),
 			}, '›'))
 	}
 
@@ -572,14 +584,16 @@
 				'The office sent back time to fix on ',
 				sentBack.map((d, i) => [i ? ', ' : '', h('a', { class: 'cl-link', href: '#', onclick: async (ev) => { ev.preventDefault(); state.date = d; cancelEdit(); await loadDay(); render() } }, fmtDay(d))]),
 				'.') : null,
-			dateBar(loadDay),
+			dateBar(loadDay, canEnter),
+			canEnter && isAhead(state.date) ? h('div', { class: 'cl-note info', style: 'margin-bottom:10px' }, 'This day is still to come. Only time off can go in ahead: PTO, LWOP or holiday. You can change it until the office approves it with its pay period.',
+				h('div', {}, h('a', { class: 'cl-link', href: '#', onclick: (ev) => { ev.preventDefault(); goDay(state.me.today, loadDay) } }, 'Back to today'))) : null,
 			...(canEnter ? [
 			h('div', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'Job'),
 				h('button', { class: 'cl-jobbtn' + (job ? ' picked' : ''), onclick: () => { state.pickerFor = 'self'; state.picker = true; state.quoteFor = null; state.sections = null; loadPicker(); render() } },
 					h('span', {},
-						h('div', { class: 'cl-jobnum' }, job ? jobNum(job) : 'Pick a job'),
-						h('div', { class: 'cl-muted' }, job ? jobLabel(job) : 'Active jobs, quotes, shop and office')),
+						h('div', { class: 'cl-jobnum' }, job ? jobNum(job) : isAhead(state.date) ? 'Pick the time off' : 'Pick a job'),
+						h('div', { class: 'cl-muted' }, job ? jobLabel(job) : isAhead(state.date) ? 'PTO, LWOP or holiday' : 'Active jobs, quotes, shop and office')),
 					h('span', { 'aria-hidden': 'true' }, '›')),
 				jobMissing && h('span', { class: 'cl-warn' }, 'Pick a job to save.'),
 				job && job.talkToken ? h('a', { class: 'cl-link', href: OC.generateUrl('/call/' + job.talkToken) }, 'Open job chat') : null,
@@ -588,7 +602,7 @@
 				job && job.kind === 'quote' && h('div', { class: 'cl-note info' }, 'Quoting time. It counts as quoting overhead unless this quote is won, then moves to the job.'),
 				job && job.kind === 'timeoff' && job.number === 'VAC' && ptoYear(state.date) ? h('div', { class: 'cl-note info' }, ptoLine(ptoYear(state.date))) : null,
 				job && job.kind === 'timeoff' && job.number === 'UNP' ? h('div', { class: 'cl-note info' }, 'Time off without pay: kept on record, not paid and not taken from your PTO.') : null),
-			job ? whereField(state.where, job, false, 'Where', state.tried) : null,
+			job && job.kind !== 'timeoff' ? whereField(state.where, job, false, 'Where', state.tried) : null,
 			h('div', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'Hours'),
 				h('div', { class: 'cl-chips' }, HOURS.map((n) =>
@@ -607,7 +621,7 @@
 			h('label', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'Work done'),
 				h('input', {
-					class: 'cl-input' + (noteMissing ? ' err' : ''), value: state.note, placeholder: 'e.g. fit and weld ladder rails',
+					class: 'cl-input' + (noteMissing ? ' err' : ''), 'data-spell': 'on', 'aria-label': 'Work done', value: state.note, placeholder: 'e.g. fit and weld ladder rails',
 					oninput: (e) => { state.note = e.target.value },
 				}),
 				noteMissing && h('span', { class: 'cl-warn' }, 'Say what you worked on to save.')),
@@ -630,7 +644,7 @@
 						'aria-label': can ? 'Change this entry' : null,
 						onclick: () => { if (can) startEdit(e) },
 					},
-						h('div', {}, h('strong', {}, e.job ? [coTag(e.job), e.job.number].filter(Boolean).join(' ') : '?'), e.job && e.job.description ? h('span', {}, ' · ' + e.job.description) : null, h('div', { class: 'cl-muted' }, e.note)),
+						h('div', {}, h('strong', {}, e.job ? [coTag(e.job), shownCode(e.job.number)].filter(Boolean).join(' ') : '?'), e.job && e.job.description ? h('span', {}, ' · ' + e.job.description) : null, h('div', { class: 'cl-muted' }, e.note)),
 						h('div', { class: 'cl-status ' + e.status }, statusText(e)),
 						e.crewDayId ? h('div', { class: 'cl-muted' }, 'From a foreman’s crew sheet') : null,
 						e.status === 'sent_back' && e.reviewNote && !e.crewDayId ? h('div', { class: 'cl-review' }, 'Office: ' + e.reviewNote + ' · tap to fix') : null,
@@ -650,30 +664,36 @@
 	function viewWeek() {
 		const start = weekStart(state.date)
 		const days = [...Array(7).keys()].map((i) => addDays(start, i))
+		const canAhead = state.me.person.entryMode === 'self' || state.me.person.isForeman
 		return [
 			h('div', { class: 'cl-datebar' },
 				h('button', { class: 'cl-iconbtn', 'aria-label': 'Previous week', onclick: async () => { state.date = addDays(state.date, -7); await loadWeek(); render() } }, '‹'),
 				h('strong', {}, `${fmtDay(start)} – ${fmtDay(addDays(start, 6))}`),
 				h('button', {
-					class: 'cl-iconbtn', 'aria-label': 'Next week', disabled: addDays(start, 7) > state.me.today,
+					class: 'cl-iconbtn', 'aria-label': 'Next week', disabled: addDays(start, 7) > (canAhead ? lastDay() : state.me.today),
 					onclick: async () => { state.date = addDays(state.date, 7); await loadWeek(); render() },
 				}, '›')),
 			h('div', { class: 'cl-week-total' }, h('span', { class: 'cl-muted' }, 'Week total'), h('strong', {}, sum(state.week).toFixed(1) + ' h')),
 			h('div', { class: 'cl-list' }, days.map((d) => {
 				const list = state.week.filter((e) => e.workDate === d)
-				const future = d > state.me.today
+				const future = isAhead(d)
 				return h('button', {
-					class: 'cl-row', style: 'width:100%;text-align:left;cursor:pointer', disabled: future,
-					onclick: async () => { state.date = d; state.tab = 'day'; await loadDay(); render() },
+					class: 'cl-row', style: 'width:100%;text-align:left;cursor:pointer', disabled: future && !canAhead && !list.length,
+					onclick: () => { state.tab = 'day'; return goDay(d, loadDay) },
 				},
-				h('span', {}, h('div', {}, h('strong', {}, fmtDay(d))), h('div', { class: 'cl-muted' }, future ? '' : (list.length ? [...new Set(list.map((e) => jobLine(e.job)))].join(' · ') : 'No time'))),
-				h('strong', {}, future ? '' : (list.length ? sum(list).toFixed(1) : '—')))
+				h('span', {}, h('div', {}, h('strong', {}, fmtDay(d))), h('div', { class: 'cl-muted' }, list.length ? [...new Set(list.map((e) => jobLine(e.job)))].join(' · ') : future ? (canAhead ? 'Add time off' : '') : 'No time')),
+				h('strong', {}, list.length ? sum(list).toFixed(1) : future ? '' : '—'))
 			})),
 		]
 	}
 
 	function viewPicker() {
-		const s = state.sections
+		let s = state.sections
+		if (s && state.pickerFor !== 'crew' && isAhead(state.date)) {
+			// a day still to come takes time off only
+			const off = [...new Map(Object.values(s).flat().filter((j) => j && j.kind === 'timeoff').map((j) => [j.id, j])).values()]
+			s = { overhead: off }
+		}
 		const row = (j) => h('button', { class: 'cl-pick', onclick: () => pick(j) },
 			h('span', {}, h('div', { class: 'cl-jobnum' }, (coTag(j) ? coTag(j) + ' ' : '') + jobNum(j)), h('div', { class: 'cl-muted' }, [j.jobCode, j.customer, j.description].filter(Boolean).join(' · '))),
 			h('span', { class: 'cl-muted' }, j.closingUntil ? 'Closing ' + fmtShort(j.closingUntil) : j.status === 'closed' ? 'Closed' : (j.kind === 'quote' ? 'Quote' : '')))
@@ -709,12 +729,12 @@
 						h('button', { class: 'cl-pick', onclick: () => pick(j) }, h('div', { class: 'cl-jobnum' }, (coTag(j) ? coTag(j) + ' ' : '') + jobNum(j)), h('div', { class: 'cl-muted' }, j.description || '')))) : null,
 					sec('My recent', s.recent),
 					sec('Active jobs', s.active),
-					sec('Other overhead', s.overhead),
+					sec(state.pickerFor !== 'crew' && isAhead(state.date) ? 'Time off' : 'Other overhead', s.overhead),
 					sec('Quotes · quoting overhead unless won', s.quotes),
 					sec('Closed jobs', s.closed, 'closed'),
-					state.query && !['active', 'quotes', 'closed'].some((k) => s[k] && s[k].length)
+					state.query && !['active', 'overhead', 'quotes', 'closed'].some((k) => s[k] && s[k].length)
 						? h('p', { class: 'cl-muted' }, 'No jobs match that search.') : null,
-					!state.query && h('p', { class: 'cl-muted', style: 'margin-top:16px' }, 'Looking for an old job? Search for it to see closed jobs.'),
+					!state.query && (state.pickerFor === 'crew' || !isAhead(state.date)) && h('p', { class: 'cl-muted', style: 'margin-top:16px' }, 'Looking for an old job? Search for it to see closed jobs.'),
 				]))
 	}
 
@@ -775,7 +795,7 @@
 				input('customer', 'Who is it for? (customer)', 'e.g. the plant or contractor'),
 				input('quoteContact', 'Contact person (optional)', 'Who asked for it'),
 				input('quoteContactPhone', 'Contact’s phone (optional)', '', { type: 'tel', inputmode: 'tel' }),
-				input('description', 'Short description', 'e.g. new handrail on the line 4 platform'),
+				input('description', 'Short description', 'e.g. new handrail on the line 4 platform', { 'data-spell': 'on' }),
 				h('div', { class: 'cl-field' },
 					h('span', { class: 'cl-label' }, 'Photos'),
 					h('div', {}, photoPicker((list) => { d.photos = d.photos.concat(list).slice(0, 20); render() }),
@@ -1074,6 +1094,52 @@
 		state.to.data = r.ok ? r.data : { mine: [], upcoming: [], chatSet: false, error: (r.data && r.data.message) || 'Couldn’t load time off.' }
 	}
 
+	// 0.8.1: the hours for a request, entered in one go as PTO or LWOP.
+	const canEnterOwn = () => state.me.person.entryMode === 'self' || state.me.person.isForeman
+	function hoursDraft(x) {
+		const days = []
+		for (let d = x.startDate; d <= x.endDate && days.length < 100; d = addDays(d, 1)) days.push(d)
+		// Monday to Friday to start with; tap a day to change it
+		const work = days.filter((d) => ![0, 6].includes(new Date(d + 'T12:00:00').getDay()))
+		return { id: x.id, span: x.span, days, on: work.length ? work : days, kind: '', hours: '', errors: [] }
+	}
+	function viewTimeOffHours() {
+		const T = state.to
+		const d = T.hours
+		const n = Number(d.hours)
+		const pto = ptoYear(d.on[0] || d.days[0])
+		return h('div', { class: 'cl-note info', style: 'margin:10px 0;display:flex;flex-direction:column;gap:10px' },
+			h('strong', {}, `Enter the hours for ${d.span}?`),
+			h('div', { class: 'cl-chips' }, [['pto', 'PTO'], ['unpaid', 'LWOP (without pay)']].map(([k, l]) =>
+				h('button', { class: 'cl-chip' + (d.kind === k ? ' on' : ''), onclick: () => { d.kind = k; render() } }, l))),
+			d.kind === 'pto' && pto ? h('div', {}, ptoLine(pto)) : null,
+			h('div', {}, h('span', { class: 'cl-label' }, 'Hours a day'),
+				h('div', { class: 'cl-chips' }, [4, 8, 10].map((x) => h('button', { class: 'cl-chip' + (n === x ? ' on' : ''), onclick: () => { d.hours = String(x); render() } }, String(x))),
+					h('input', { class: 'cl-input', style: 'width:90px', inputmode: 'decimal', 'aria-label': 'Hours a day', placeholder: 'Other', value: [4, 8, 10].includes(n) ? '' : d.hours, oninput: (e) => { d.hours = e.target.value }, onchange: render }))),
+			h('div', {}, h('span', { class: 'cl-label' }, 'Days'),
+				h('div', { class: 'cl-chips' }, d.days.map((x) => h('button', {
+					class: 'cl-chip' + (d.on.includes(x) ? ' on' : ''), 'aria-pressed': d.on.includes(x) ? 'true' : 'false',
+					onclick: () => { d.on = d.on.includes(x) ? d.on.filter((y) => y !== x) : d.on.concat([x]).sort(); render() },
+				}, fmtDay(x))))),
+			d.errors.length ? h('div', { class: 'cl-warn', role: 'alert' }, d.errors.map((e) => h('div', {}, e))) : null,
+			h('button', {
+				class: 'cl-save', disabled: T.saving,
+				onclick: async () => {
+					d.errors = [!d.kind && 'Pick PTO or LWOP.', !(n > 0) && 'Enter the hours a day.', !d.on.length && 'Pick at least one day.'].filter(Boolean)
+					if (d.errors.length) { render(); return }
+					T.saving = true; render()
+					const r = await api('POST', '/timeoff-hours', { id: d.id, kind: d.kind, hours: n, dates: d.on })
+					T.saving = false
+					if (!r.ok) { d.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
+					T.flash = `Entered ${fmtHrs(n * d.on.length)} of ${d.kind === 'pto' ? 'PTO' : 'LWOP'} for ${d.span}. ${r.data.notes.join(' ')}`
+					T.hours = null
+					await loadTimeOff(); await loadPto()
+					render()
+				},
+			}, T.saving ? 'Saving…' : d.on.length && n > 0 ? `Enter ${fmtHrs(n * d.on.length)}` : 'Enter the hours'),
+			h('button', { class: 'cl-chip', onclick: () => { T.hours = null; render() } }, 'Not now'))
+	}
+
 	function viewTimeOff() {
 		const T = state.to
 		if (!T.data) return [h('p', { class: 'cl-muted' }, 'Loading…')]
@@ -1101,6 +1167,7 @@
 						T.saving = false
 						if (!r.ok) { T.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
 						T.draft = null
+						T.hours = canEnterOwn() ? hoursDraft(r.data.request) : null
 						T.flash = 'Posted: off ' + r.data.request.span + '.' + (r.data.notes && r.data.notes.length ? ' ' + r.data.notes.join(' ') : '')
 						await loadTimeOff()
 						render()
@@ -1112,9 +1179,10 @@
 		const today = localToday()
 		return [
 			T.flash ? h('div', { class: 'cl-note info', role: 'status' }, T.flash) : null,
+			T.hours ? viewTimeOffHours() : null,
 			...viewPto(),
 			!T.data.chatSet ? h('div', { class: 'cl-note warn' }, 'The office hasn’t picked the time-off chat yet, so requests are saved but not posted.') : null,
-			h('button', { class: 'cl-save', onclick: () => { T.flash = ''; T.errors = []; T.draft = { from: today, to: today, reason: '' }; render() } }, '+ Request time off'),
+			h('button', { class: 'cl-save', onclick: () => { T.flash = ''; T.errors = []; T.hours = null; T.draft = { from: today, to: today, reason: '' }; render() } }, '+ Request time off'),
 			h('div', { class: 'cl-sec' }, 'Who’s off'),
 			T.data.upcoming.length === 0 ? h('p', { class: 'cl-muted' }, 'Nobody has asked for time off coming up.') : null,
 			h('div', { class: 'cl-list' }, T.data.upcoming.map((x) => h('div', { class: 'cl-row' },
@@ -1124,15 +1192,20 @@
 			h('div', { class: 'cl-list' }, T.data.mine.map((x) => h('div', { class: 'cl-row' },
 				h('span', {},
 					h('div', {}, h('strong', {}, x.span), x.status === 'cancelled' ? h('span', { class: 'cl-muted' }, ' · cancelled') : null),
-					h('div', { class: 'cl-muted' }, x.reason || '')),
+					h('div', { class: 'cl-muted' }, x.reason || ''),
+					x.hours ? h('div', { class: 'cl-muted' }, `${fmtHrs(x.hours)} entered`)
+						: x.status !== 'cancelled' && x.endDate >= today && canEnterOwn() && !(T.hours && T.hours.id === x.id) ? h('button', { class: 'cl-chip', style: 'margin-top:6px', onclick: () => { T.flash = ''; T.hours = hoursDraft(x); render(); window.scrollTo({ top: 0 }) } }, 'Enter the hours') : null),
 				x.status !== 'cancelled' && x.endDate >= today ? h('button', {
 					class: 'cl-chip',
 					onclick: async () => {
 						if (!confirm(`Cancel time off ${x.span}? The chat gets a note that you’re not off after all.`)) return
-						const r = await api('POST', '/timeoff-cancel', { id: x.id })
+						const off = x.hours > 0 && confirm(`Also take off the ${fmtHrs(x.hours)} entered for it?`)
+						const r = await api('POST', '/timeoff-cancel', { id: x.id, removeHours: off })
 						if (!r.ok) { T.flash = ((r.data && r.data.errors) || ['That didn’t work.']).join(' '); render(); return }
-						T.flash = 'Cancelled.'
-						await loadTimeOff()
+						const hr = r.data.hours
+						T.flash = 'Cancelled.' + (hr && hr.removed ? ` ${fmtHrs(hr.removed)} taken off.` : '') + (hr && hr.kept ? ` ${fmtHrs(hr.kept)} already approved stay; ask the office to change them.` : '')
+						if (T.hours && T.hours.id === x.id) T.hours = null
+						await loadTimeOff(); await loadPto()
 						render()
 					},
 				}, 'Cancel') : null))),
@@ -1159,6 +1232,7 @@
 			const go = async (k) => {
 				state.tab = k
 				C().draft = null
+				if (k === 'crew' && isAhead(state.date)) state.date = state.me.today
 				if (k === 'week') await loadWeek()
 				else if (k === 'crew') await loadCrew()
 				else if (k === 'quotes') await loadQuotes()

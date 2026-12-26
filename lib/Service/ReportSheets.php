@@ -241,7 +241,7 @@ class ReportSheets {
 	public function utilizationSheet(array $r, string $title, string $range): OdsWriter {
 		$w = new OdsWriter();
 		$rows = self::head($title, $range, $r['notes']);
-		$rows[] = array_map([self::class, 'b'], ['Co.', 'Person', 'Jobs', 'Standing jobs', 'Quoting', 'Other overhead', 'Worked', 'Utilization', 'PTO', 'Holiday', 'Unpaid', 'Not approved']);
+		$rows[] = array_map([self::class, 'b'], ['Co.', 'Person', 'Jobs', 'Standing jobs', 'Quoting', 'Other overhead', 'Worked', 'Utilization', 'PTO', 'Holiday', 'LWOP', 'Not approved']);
 		$line = fn ($x, bool $bold) => [$x['company'], $bold ? self::b($x['person']) : $x['person'], $x['job'], $x['standing'], $x['quoting'], $x['overhead'], $x['worked'], self::pct($x['utilization']), $x['pto'] ?: null, $x['holiday'] ?: null, $x['unpaid'] ?: null, $x['pending'] ?: null];
 		foreach ($r['rows'] as $x) {
 			$rows[] = $line($x, false);
@@ -393,7 +393,7 @@ class ReportSheets {
 		}
 		$w->addSheet('By place', $p, ['1.5cm', '6cm']);
 		if ($r['timeOff'] !== []) {
-			$o = [array_map([self::class, 'b'], array_merge(['Paid by', 'Person', 'PTO, holiday and unpaid hours'], $wages ? ['Pay'] : []))];
+			$o = [array_map([self::class, 'b'], array_merge(['Paid by', 'Person', 'PTO, holiday and LWOP hours'], $wages ? ['Pay'] : []))];
 			foreach ($r['timeOff'] as $x) {
 				$o[] = array_merge([$x['company'], $x['person'], $x['hours']], $wages ? [$x['wages']] : []);
 			}
@@ -432,7 +432,7 @@ class ReportSheets {
 	public function ptoSheet(array $r, string $title, string $range): OdsWriter {
 		$w = new OdsWriter();
 		$rows = self::head($title, $range, $r['notes']);
-		$rows[] = array_map([self::class, 'b'], ['Co.', 'Name', 'Hours for the year', 'Carried over', 'Adjusted', 'Given', 'Used', 'Used, approved', 'Left', 'Unpaid off', 'Time off asked for']);
+		$rows[] = array_map([self::class, 'b'], ['Co.', 'Name', 'Hours for the year', 'Carried over', 'Adjusted', 'Given', 'Used', 'Used, approved', 'Left', 'LWOP', 'Time off asked for']);
 		foreach ($r['rows'] as $x) {
 			$rows[] = [$x['company'], $x['displayName'], $x['allowance'], $x['carryover'] ?: null, $x['adjust'] ?: null, $x['given'], $x['used'], $x['usedApproved'], $x['left'], $x['unpaid'] ?: null, implode('; ', $x['ahead']) ?: null];
 		}

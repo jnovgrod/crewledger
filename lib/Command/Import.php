@@ -41,7 +41,7 @@ class Import extends Command {
 		$r = $this->setup->import($data, 'occ', (bool)$input->getOption('overwrite'));
 		$r['notes'] = array_merge($r['notes'], $this->counters->apply($data));
 		if ($this->pto->ensureUnpaidCodes() > 0) {
-			$r['notes'][] = 'Added the unpaid time-off code UNP next to VAC.';
+			$r['notes'][] = 'Added the unpaid time-off code UNP (shown as LWOP) next to VAC.';
 		}
 		$output->writeln("{$r['companies']} companies, {$r['people']} people, {$r['jobs']} jobs, {$r['quotes']} quotes");
 		foreach ($r['notes'] as $n) {

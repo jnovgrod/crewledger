@@ -190,6 +190,10 @@ class CrewService {
 
 		$errors = [];
 		$today = $this->entryService->today();
+		if ($date > $today) {
+			// time off ahead of time goes in on My day or from the office, never on a crew sheet (0.8.1)
+			return $fail(['Time can’t be logged for a future day.']);
+		}
 		$people = [];
 		$dayHours = [];
 		$plan = [];

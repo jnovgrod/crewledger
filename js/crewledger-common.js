@@ -82,5 +82,7 @@
 		if (cur && !STATES.some(([c]) => c === cur)) list.push([cur, cur + ' (not a US state: pick one)'])
 		return list.concat(STATES.map(([c, n]) => [c, c + ' · ' + n]))
 	}
-	window.CrewLedger = { h, api, prepareFile, uploadFile, STATES, stateOptions }
+	// 0.8.1: the code for time off without pay stays UNP; people see LWOP.
+	const shownCode = (n) => (String(n || '').toUpperCase() === 'UNP' ? 'LWOP' : n)
+	window.CrewLedger = { h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode }
 })()

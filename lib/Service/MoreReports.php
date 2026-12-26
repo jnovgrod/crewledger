@@ -307,7 +307,7 @@ class MoreReports {
 		}
 		$byJob = array_values(array_map(fn ($b) => ['otHours' => round($b['otHours'], 2), 'premium' => $b['premium'] === null ? null : round($b['premium'], 2), 'people' => implode(', ', array_keys($b['people']))] + $b, $byJob));
 		usort($byJob, fn ($a, $b) => $b['otHours'] <=> $a['otHours']);
-		$notes = ['Overtime = approved hours worked over 40 in a Monday–Sunday week (PTO, holiday and unpaid left out). Salaried people are left out. Weeks starting from ' . $first . ' to ' . ReportService::monday($to) . '.',
+		$notes = ['Overtime = approved hours worked over 40 in a Monday–Sunday week (PTO, holiday and LWOP left out). Salaried people are left out. Weeks starting from ' . $first . ' to ' . ReportService::monday($to) . '.',
 			'Charged to: the job picked for that week (Reports › Job profit › Overtime weeks), else spread over the week’s jobs by their hours.'];
 		if ($withCost) {
 			$notes[] = 'Premium = overtime hours × half the pay rate × (1 + the employer’s payroll taxes).';
@@ -407,7 +407,7 @@ class MoreReports {
 		usort($places, fn ($a, $b) => [$a['state'], $a['locality']] <=> [$b['state'], $b['locality']]);
 		$off = array_values(array_map(fn ($c) => ['hours' => round($c['hours'], 2), 'wages' => $c['wages'] === null ? null : round($c['wages'], 2)] + $c, $off));
 		$notes = ['Hours by where they were worked, for the company that pays them. Site hours: the job site’s state and county (or town if no county is set); shop hours: the shop’s state and town.',
-			'PTO, holiday and unpaid time weren’t worked anywhere, so they’re listed apart.'];
+			'PTO, holiday and LWOP weren’t worked anywhere, so they’re listed apart.'];
 		if ($withWages) {
 			$notes[] = 'Wages are straight time at the pay rate that day (salary ÷ 2080 an hour); overtime premium not included.';
 		}
@@ -582,6 +582,6 @@ class MoreReports {
 			$rows[] = ['company' => ($cos[(int)$x['companyId']] ?? null)?->getCode() ?? ''] + $x;
 		}
 		usort($rows, fn ($a, $b) => [$a['company'], $a['displayName']] <=> [$b['company'], $b['displayName']]);
-		return ['year' => $year, 'rows' => $rows, 'notes' => ['PTO for ' . $year . ': hours for the year (usable from Jan 1), carried over, adjusted, used (PTO hours dated that year, approved or not), left. Unpaid time off is apart. Time off asked for = requests from the phone, today on.']];
+		return ['year' => $year, 'rows' => $rows, 'notes' => ['PTO for ' . $year . ': hours for the year (usable from Jan 1), carried over, adjusted, used (PTO hours dated that year, approved or not), left. LWOP is apart. Time off asked for = requests from the phone, today on.']];
 	}
 }
