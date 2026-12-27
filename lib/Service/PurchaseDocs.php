@@ -9,6 +9,7 @@ use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Db\Supplier;
 use OCA\CrewLedger\Export\OdtWriter;
 use OCA\CrewLedger\Export\PdfWriter;
+use OCP\Files\Config\IUserMountCache;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
@@ -30,6 +31,7 @@ class PurchaseDocs {
 		private IUserManager $users,
 		private ReceiptService $receipts,
 		private LoggerInterface $logger,
+		private IUserMountCache $mounts,
 	) {
 	}
 
@@ -69,6 +71,11 @@ class PurchaseDocs {
 			return '';
 		}
 		return trim($u->getDisplayName() . ($u->getEMailAddress() ? ' · ' . $u->getEMailAddress() : ''));
+	}
+
+	/** The person's name, to sign an email. */
+	public function name(string $uid): string {
+		return trim((string)$this->users->get($uid)?->getDisplayName());
 	}
 
 	/** The company's logo from the Files of the person making the paper (or someone in the office). */
@@ -150,7 +157,16 @@ class PurchaseDocs {
 					return $n;
 				}
 			}
-		} catch (\Throwable) {
+			// Filed where this person can't see (saved as someone else in the office): look as someone who can (0.8.2).
+			foreach ($this->mounts->getMountsForFileId($id) as $m) {
+				foreach ($this->root->getUserFolder($m->getUser()->getUID())->getById($id) as $n) {
+					if ($n instanceof File) {
+						return $n;
+					}
+				}
+			}
+		} catch (\Throwable $e) {
+			$this->logger->info('CrewLedger couldn’t open file ' . $id . ': ' . $e->getMessage());
 		}
 		return null;
 	}
@@ -200,6 +216,103 @@ class PurchaseDocs {
 		$w->blank();
 		$w->labelled('Please reply to:', $this->who($uid));
 		return $w->toString();
+	}
+
+	/**
+	 * The same request as a PDF (0.8.2), for emailing: opens anywhere.
+	 *
+	 * @param list<array{qty: string, unit: string, material: string, length: string, note: string}> $lines
+	 */
+	public function rfqPdf(Company $c, Job $job, Supplier $s, string $account, array $lines, string $shipTo, ?string $needBy, ?string $note, string $date, string $uid): string {
+		$pdf = new PdfWriter();
+		$L = 40.0;
+		$R = 572.0;
+		$y = 40.0;
+		$page = 1;
+		$logo = $this->logo($c, $uid);
+		$img = $logo !== null ? PdfWriter::readImage($logo) : null;
+		if ($img !== null) {
+			[, $hh] = $pdf->image($img, $L, $y, 200, 60);
+			$y += $hh + 8;
+		}
+		$pdf->text($L, $y + 10, (string)$c->getName(), 12, true);
+		$y += 14;
+		foreach (self::addressLines($c) as $l) {
+			$pdf->text($L, $y + 10, $l, 9);
+			$y += 11;
+		}
+		$ry = 54.0;
+		$pdf->textRight($R, $ry, 'REQUEST FOR QUOTE', 18, true);
+		$ry += 20;
+		foreach (array_filter(['Date: ' . self::usDate($date), 'Our reference: Job ' . self::jobRef($job), $needBy ? 'Needed by: ' . self::usDate($needBy) : null,
+			$account !== '' ? 'Our account: ' . $account : null]) as $l) {
+			$pdf->textRight($R, $ry, $l, 9.5);
+			$ry += 12;
+		}
+		$y = max($y, $ry) + 12;
+		$footer = function () use ($pdf, $L, $R, $job, &$page): void {
+			$pdf->line($L, 752, $R, 752, 0.3);
+			$pdf->text($L, 764, 'Request for quote, job ' . self::jobRef($job), 8);
+			$pdf->textRight($R, 764, 'Page ' . $page, 8);
+		};
+		// A block of text, onto the next page when this one is full.
+		$block = function (string $text, float $size, bool $bold = false, float $gap = 6) use ($pdf, $L, $R, $footer, &$y, &$page): void {
+			foreach (PdfWriter::wrap($text, $size, $R - $L, $bold) as $line) {
+				if ($y + $size + 3 > 740) {
+					$footer();
+					$pdf->newPage();
+					$page++;
+					$y = 40.0;
+				}
+				$pdf->text($L, $y + $size, $line, $size, $bold);
+				$y += $size + 3;
+			}
+			$y += $gap;
+		};
+		$block('To', 8.5, true, 0);
+		$block((string)$s->getName(), 9.5, true, 0);
+		$block(trim(implode("\n", array_filter([$s->getContact() ? 'Attn: ' . $s->getContact() : '', (string)$s->getAddress(),
+			implode(' · ', array_filter([(string)$s->getPhone(), (string)$s->getEmail()]))]))), 9.5, false, 10);
+		$block('Please quote the material below: price, lead time and freight.', 10, false, 8);
+		$cols = [[$L, '#', 24.0], [$L + 26, 'Qty', 42.0], [$L + 70, 'Unit', 36.0], [$L + 108, 'Material (shape, size, grade)', 210.0], [$L + 322, 'Length', 78.0], [$L + 404, 'Note', $R - $L - 407]];
+		$head = function () use ($pdf, $cols, $L, $R, &$y): void {
+			$pdf->shade($L, $y, $R - $L, 15, 0.88);
+			foreach ($cols as [$x, $t]) {
+				$pdf->text($x + 3, $y + 11, $t, 8.5, true);
+			}
+			$y += 19;
+		};
+		$head();
+		foreach ($lines as $i => $l) {
+			$cells = array_map(fn ($v, $c) => PdfWriter::wrap((string)$v, 9.5, $c[2] - 3), [(string)($i + 1), $l['qty'], $l['unit'], $l['material'], $l['length'], $l['note']], $cols);
+			$need = 12 * max(1, ...array_map('count', $cells)) + 4;
+			if ($y + $need > 735) {
+				$footer();
+				$pdf->newPage();
+				$page++;
+				$y = 40.0;
+				$head();
+			}
+			foreach ($cells as $k => $wrapped) {
+				foreach ($wrapped as $n => $t) {
+					$pdf->text($cols[$k][0] + 3, $y + 9 + 12 * $n, $t, 9.5);
+				}
+			}
+			$y += $need;
+			$pdf->line($L, $y - 2, $R, $y - 2, 0.2);
+		}
+		$y += 12;
+		$block('Ship to', 8.5, true, 0);
+		$block($shipTo, 9.5, false, 8);
+		if ($c->getPoTaxExempt()) {
+			$block('TAX EXEMPT: ' . $c->getPoTaxExempt(), 9.5, true);
+		}
+		if ($note) {
+			$block('Notes: ' . $note, 9.5);
+		}
+		$block('Please reply to: ' . $this->who($uid), 9.5);
+		$footer();
+		return $pdf->toString();
 	}
 
 	// --- purchase order -------------------------------------------------------------------------

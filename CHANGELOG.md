@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.2 – 2026-12-26
+- **Email purchase orders and quote requests to suppliers** from CrewLedger. **Email to supplier** on a PO, **Email** on a quote request, or **Make and email** when asking several suppliers: one email each, one after the other. The message is filled in (greeting, number, needed by, your name) and can be changed before it goes.
+- **It goes from your own mailbox**, connected once in Nextcloud's Mail app, so the copy is in your Sent folder and replies come to you. CrewLedger never sees the password. With more than one mailbox, the one last used for that company is offered first.
+- **The PDF is always the PO as it stands:** if the PO changed since its last PDF, a new one is made first and the message says it's a revised PO. A cancelled PO's message and PDF say so. Sending the same PDF again asks first.
+- **"Sent" means the mail server took it.** A message that didn't go says why and can be sent again; one CrewLedger can't be sure about says so. The PO shows every email: who, to whom, when and the message. The lists have an **Emailed** column.
+- **Quote requests also come as a PDF** beside the editable .odt. If the .odt was changed in Files afterwards, the message offers the changed .odt instead of the PDF.
+- A new address typed on a message can be kept on the supplier.
+- Quote requests, PO PDFs and deliveries made in the evening are dated today where you are (they could get the next day's date).
+
 ## 0.8.1 – 2026-12-26
 - **Time off ahead of time:** PTO, LWOP (time off without pay) and holiday can be entered for days still to come, through December 31 of next year: on the phone (Day and Week) and by the office (Approve time › + Add hours). Every other code still refuses future days, and so do crew sheets. PTO left counts what's booked ahead. The person can change it until it's approved with its pay period. Approve time lists **Time off ahead** (later pay periods) with Change and Remove. A pay period that hasn't started can't be closed; closing the current one early names the time off still to come that goes on its payroll sheet.
 - **Hours from a time-off request:** after sending a request the phone offers to enter its hours: PTO or LWOP, hours a day, which days. Cancelling the request offers to take them off again (approved ones stay).

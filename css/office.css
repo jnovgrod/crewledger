@@ -111,3 +111,5 @@ button.clo-tip{flex:none;align-self:center;width:18px!important;height:18px!impo
 .cl-spell-none{font-size:13px;color:var(--color-text-maxcontrast)}
 .cl-spell button{min-height:32px;margin:0;padding:0 12px;border:1px solid var(--color-border-dark);border-radius:var(--border-radius-large);background:var(--color-main-background);font-weight:400;font-size:14px;cursor:pointer}
 .cl-spell button.fix{font-weight:700;border-color:var(--color-primary-element)}
+.clo-mail summary{cursor:pointer}
+.clo-mailbody{white-space:pre-wrap;overflow-wrap:anywhere}

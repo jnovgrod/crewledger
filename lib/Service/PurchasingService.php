@@ -8,6 +8,8 @@ use OCA\CrewLedger\Db\Audit;
 use OCA\CrewLedger\Db\AuditMapper;
 use OCA\CrewLedger\Db\Company;
 use OCA\CrewLedger\Db\CompanyMapper;
+use OCA\CrewLedger\Db\Email;
+use OCA\CrewLedger\Db\EmailMapper;
 use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Db\JobMapper;
 use OCA\CrewLedger\Db\Material;
@@ -26,6 +28,7 @@ use OCA\CrewLedger\Db\RfqMapper;
 use OCA\CrewLedger\Db\Supplier;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\DB\Exception as DbException;
+use OCP\IDateTimeZone;
 
 /**
  * Purchasing (06; 0.4.7): a material list per job → quote requests to named suppliers (.odt) →
@@ -55,11 +58,18 @@ class PurchasingService {
 		private ReceiptService $receiptService,
 		private AuditMapper $audit,
 		private ITimeFactory $time,
+		private EmailMapper $emails,
+		private IDateTimeZone $tz,
 	) {
 	}
 
 	private function today(): string {
-		return $this->time->getDateTime()->format('Y-m-d');
+		return $this->dayOf($this->time->getTime());
+	}
+
+	/** The day of a moment where the person is (0.8.2): a paper made in the evening isn't dated tomorrow. */
+	public function dayOf(int $at): string {
+		return (new \DateTimeImmutable('@' . $at))->setTimezone($this->tz->getTimeZone())->format('Y-m-d');
 	}
 
 	/** "12", "1,234.5" → "1234.5"; empty → null; anything else → false. */
@@ -348,6 +358,13 @@ class PurchasingService {
 			$r->setNote($note);
 			$r->setFileId($f['id']);
 			$r->setFilePath($f['path']);
+			// 0.8.2: the same request as a PDF, for emailing. Without it the .odt still stands.
+			$p = $this->docs->file($c, $job, $job->getNumber() . ' RFQ ' . $s->getName() . ' ' . $date, 'pdf',
+				$this->docs->rfqPdf($c, $job, $s, $this->suppliers->account($s, (int)$c->getId()), $lines, $addr, $needBy, $note, $date, $uid), $uid, $date);
+			if (is_array($p)) {
+				$r->setPdfId($p['id']);
+				$r->setPdfPath($p['path']);
+			}
 			$r->setCreatedBy($uid);
 			$r->setCreatedAt($this->time->getTime());
 			$r->setUpdatedAt($this->time->getTime());
@@ -362,7 +379,59 @@ class PurchasingService {
 	public function rfqRow(Rfq $r): array {
 		$s = $this->suppliers->get((int)$r->getSupplierId());
 		$lines = json_decode((string)$r->getLines(), true);
-		return $r->jsonSerialize() + ['supplierName' => $s?->getName(), 'lineList' => is_array($lines) ? $lines : []];
+		return $r->jsonSerialize() + ['supplierName' => $s?->getName(), 'lineList' => is_array($lines) ? $lines : [], 'emails' => $this->emailRows('rfq', (int)$r->getId())];
+	}
+
+	/**
+	 * Emails sent to the supplier with this PO or quote request, newest first (0.8.2).
+	 *
+	 * @return list<array<string, mixed>>
+	 */
+	public function emailRows(string $kind, int $refId): array {
+		return array_map(fn (Email $e) => [
+			'id' => (int)$e->getId(), 'at' => $e->getCreatedAt(), 'by' => $this->docs->name((string)$e->getCreatedBy()) ?: $e->getCreatedBy(),
+			'from' => $e->getFromAddr(), 'to' => $e->getToAddrs(), 'subject' => $e->getSubject(), 'body' => $e->getBody(), 'fileId' => $e->getFileId(), 'fileName' => $e->getFileName(),
+			// left at "sending" = the server stopped part way
+			'state' => $e->getState() === 'sending' && $this->time->getTime() - (int)$e->getCreatedAt() > 300 ? 'unclear' : $e->getState(),
+			'note' => $e->getNote(),
+		], array_reverse($this->emails->findWhere(['kind' => $kind, 'ref_id' => $refId], 'id')));
+	}
+
+	/**
+	 * The quote request's PDF, made now if it was never made (requests from before 0.8.2) or is gone.
+	 *
+	 * @return array{id: int, name: string}|string the file, or why there is none
+	 */
+	public function rfqPdf(Rfq $r): array|string {
+		$f = $r->getPdfId() ? $this->docs->byId((int)$r->getPdfId()) : null;
+		if ($f !== null) {
+			return ['id' => (int)$f->getId(), 'name' => $f->getName()];
+		}
+		$job = $this->jobs->getById((int)$r->getJobId());
+		$c = $this->companies->getById((int)$r->getCompanyId());
+		$s = $this->suppliers->get((int)$r->getSupplierId());
+		if ($job === null || $c === null || $s === null) {
+			return 'The request’s job, company or supplier is missing.';
+		}
+		$lines = json_decode((string)$r->getLines(), true) ?: [];
+		$uid = (string)$r->getCreatedBy();
+		$date = $this->dayOf((int)$r->getCreatedAt());
+		$pdf = $this->docs->rfqPdf($c, $job, $s, $this->suppliers->account($s, (int)$c->getId()), $lines, (string)$r->getShipAddress(), $r->getNeedBy(), $r->getNote(), $date, $uid);
+		$p = $this->docs->file($c, $job, $job->getNumber() . ' RFQ ' . $s->getName() . ' ' . $date, 'pdf', $pdf, $uid, $date);
+		if (is_string($p)) {
+			return $p;
+		}
+		$r->setPdfId($p['id']);
+		$r->setPdfPath($p['path']);
+		$r->setUpdatedAt($this->time->getTime());
+		$this->rfqs->update($r);
+		return ['id' => $p['id'], 'name' => $p['name']];
+	}
+
+	/** Whether someone changed the request's .odt in Files after CrewLedger made it. */
+	public function rfqEdited(Rfq $r): bool {
+		$f = $r->getFileId() ? $this->docs->byId((int)$r->getFileId()) : null;
+		return $f !== null && $f->getMTime() > (int)$r->getCreatedAt() + 60;
 	}
 
 	public function getRfq(int $id): ?Rfq {
@@ -436,6 +505,7 @@ class PurchasingService {
 			'pdfs' => is_array($pdfs) ? array_map(fn ($p) => ['name' => $p['name'] ?? '', 'path' => $p['path'] ?? '', 'at' => $p['at'] ?? null], $pdfs) : [],
 			'deliveries' => array_map(fn (PoDelivery $d) => $this->deliveryRow($d), $this->deliveries->findWhere(['po_id' => (int)$po->getId()], 'id')),
 			'createdBy' => $po->getCreatedBy(), 'closedAt' => $po->getClosedAt(),
+			'emails' => $this->emailRows('po', (int)$po->getId()),
 		];
 	}
 
@@ -709,6 +779,45 @@ class PurchasingService {
 		return ['po' => $this->poRow($po), 'errors' => []];
 	}
 
+	/** What a PO's PDF prints, boiled down to compare with a later one (who ordered it left out). */
+	private function printed(array $row, Job $job, Company $c, Supplier $s): string {
+		$lines = array_map(fn ($l) => [$l['description'], $l['qty'], $l['unit'], $l['price']], $row['lines']);
+		return sha1((string)json_encode([$row['number'], $row['poDate'], $row['needBy'], $row['shipAddress'], $row['supplierQuote'], $row['note'], $row['status'] === 'cancelled', $lines,
+			PurchaseDocs::jobRef($job), $s->getName(), $s->getAddress(), $s->getContact(), $s->getPhone(), $this->suppliers->account($s, (int)$c->getId()),
+			$c->getName(), PurchaseDocs::shopAddress($c), $c->getPoLogo(), $c->getPoTaxExempt(), $c->getPoTerms()]));
+	}
+
+	/**
+	 * The PO's PDF as the PO stands now: the last one made if nothing on it changed since, else a
+	 * new one (0.8.2; what gets emailed is always up to date).
+	 *
+	 * @return array{id: int, name: string, made: bool}|string the file, or why there is none
+	 */
+	public function currentPdf(int $id, string $uid): array|string {
+		$po = $this->pos->getById($id);
+		$job = $po ? $this->jobs->getById((int)$po->getJobId()) : null;
+		$c = $po ? $this->companies->getById((int)$po->getCompanyId()) : null;
+		$s = $po ? $this->suppliers->get((int)$po->getSupplierId()) : null;
+		if ($job === null || $c === null || $s === null) {
+			return 'Unknown PO.';
+		}
+		$list = json_decode((string)$po->getPdfs(), true);
+		$last = is_array($list) && $list !== [] ? end($list) : null;
+		if ($last !== null) {
+			$same = isset($last['sum']) ? $last['sum'] === $this->printed($this->poRow($po), $job, $c, $s) : (int)$po->getUpdatedAt() <= (int)($last['at'] ?? 0);
+			if ($same && $this->docs->byId((int)$last['id']) !== null) {
+				return ['id' => (int)$last['id'], 'name' => (string)$last['name'], 'made' => false];
+			}
+		}
+		$r = $this->makePdf($id, $uid);
+		if ($r['errors'] !== []) {
+			return implode(' ', $r['errors']);
+		}
+		$list = json_decode((string)$this->pos->getById($id)->getPdfs(), true);
+		$last = end($list);
+		return ['id' => (int)$last['id'], 'name' => (string)$last['name'], 'made' => true];
+	}
+
 	/**
 	 * Make the PO's PDF and file it with the job. Making it again after a change adds “rev 2”, …;
 	 * earlier ones stay.
@@ -740,7 +849,7 @@ class PurchasingService {
 		}
 		$list = json_decode((string)$po->getPdfs(), true);
 		$list = is_array($list) ? $list : [];
-		$list[] = ['id' => $f['id'], 'path' => $f['path'], 'name' => $f['name'], 'at' => $this->time->getTime()];
+		$list[] = ['id' => $f['id'], 'path' => $f['path'], 'name' => $f['name'], 'at' => $this->time->getTime(), 'sum' => $this->printed($row, $job, $c, $s)];
 		$po->setPdfs(json_encode($list) ?: null);
 		$po->setUpdatedAt($this->time->getTime());
 		$po = $this->pos->update($po);

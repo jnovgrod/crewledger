@@ -473,8 +473,8 @@
 		},
 		purchasing: {
 			'Material list': 'What the job needs to buy: shape, size, grade, length, quantity. Lines are ticked to ask suppliers for prices or to put on a PO.',
-			'Quote requests': 'Price requests sent to suppliers for the ticked material, as an .odt filed in the job’s Purchasing folder. No customer name on them.',
-			'Purchase orders': 'Orders to suppliers. Each gets a PDF to email; receiving and the supplier’s invoices are tracked against it.',
+			'Quote requests': 'Price requests sent to suppliers for the ticked material, as an .odt you can edit and a PDF to email, both filed in the job’s Purchasing folder. No customer name on them.',
+			'Purchase orders': 'Orders to suppliers. Each gets a PDF, emailed to the supplier from here; receiving and the supplier’s invoices are tracked against it.',
 			'Overwrite what’s already on the list with the sheet’s values': 'Normally suppliers already on the list only get empty fields filled in. With this ticked, the sheet’s contact, address and account numbers replace what’s on the list.',
 			'Buys here': 'Which companies buy from this supplier, with their account number there. A supplier not ticked for a company isn’t offered to it.',
 			'Invoiced': 'Supplier invoices linked to this PO so far.',
@@ -1990,6 +1990,7 @@
 		if (state.editing === 'material') return materialPanel()
 		if (state.editing === 'supplier') return supplierPanel()
 		if (state.editing === 'po') return poPanel()
+		if (state.editing === 'supmail') return supMailPanel()
 		const title = { receipt: 'receipt or invoice', job: state.draft.id ? 'job' : 'code or standing job', newjob: 'job', quote: 'quote', person: 'person', company: 'company' }[state.editing]
 		return h('aside', { class: 'clo-panel', 'aria-label': 'Edit ' + title },
 			h('h3', {}, state.editing === 'quote' && state.draft.id ? 'Quote ' + state.draft.number : (state.draft.id ? 'Edit ' : 'New ') + title),
@@ -2353,7 +2354,10 @@
 				['Supplier', (r) => r.supplierName || ''],
 				['Lines', (r) => String(r.lineList.length)],
 				['Needed by', (r) => fmtDay(r.needBy)],
-				['File', (r) => h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/rfq/' + r.id), onclick: (e) => e.stopPropagation() }, 'Download .odt')],
+				['File', (r) => [h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/rfq/${r.id}/pdf`), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'PDF'), ' · ',
+					h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/rfq/' + r.id), onclick: (e) => e.stopPropagation() }, '.odt')]],
+				['Emailed', (r) => mailedCell(r.emails)],
+				['', (r) => h('button', { onclick: (e) => { e.stopPropagation(); mailOpen([{ kind: 'rfq', id: r.id }]) } }, 'Email')],
 				['', (r) => h('button', { onclick: (e) => { e.stopPropagation(); purNewPo(r.lineList.map((l) => ({ materialId: l.materialId, description: [l.material, l.length ? '× ' + l.length : '', l.note ? '— ' + l.note : ''].filter(Boolean).join(' '), qty: l.qty, unit: l.unit || 'ea', price: '' })), r.supplierId, r.id, r) } }, 'Make PO from this')],
 			], d.rfqs, () => {}),
 			h('h3', { style: 'margin-top:24px' }, 'Purchase orders'),
@@ -2365,6 +2369,17 @@
 		const T = PU()
 		const R = T.rfq
 		const d = T.data
+		const make = async (email) => {
+			state.saving = true; render()
+			const r = await api('POST', '/office-rfq', { data: { jobId: Number(T.jobId), supplierIds: R.supplierIds, materialIds: T.sel, shipTo: R.shipTo, shipAddress: R.shipAddress, needBy: R.needBy, note: R.note } })
+			state.saving = false
+			const made = (r.data && r.data.rfqs) || []
+			T.msg = made.length ? `Made ${made.length} quote request(s): ` + made.map((x) => x.filePath).join('; ') : ''
+			T.err = r.data && r.data.errors && r.data.errors.length ? r.data.errors.join(' ') : ''
+			if (made.length) T.rfq = null
+			await purLoadJob()
+			if (email && made.length) mailOpen(made.map((x) => ({ kind: 'rfq', id: x.id })))
+		}
 		return h('div', { class: 'clo-chat' },
 			h('h4', {}, `Quote request for ${T.sel.length} line(s)`),
 			d.suppliers.length === 0 ? h('p', { class: 'clo-warn' }, 'No suppliers are ticked for this company yet. Add them under Purchasing › Suppliers.') : null,
@@ -2376,21 +2391,10 @@
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-addr' }, 'Address'), h('textarea', { id: 'clo-rfq-addr', 'data-spell': 'off', rows: 3, oninput: (e) => { R.shipAddress = e.target.value } }, R.shipAddress || '')),
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-need' }, 'Needed by'), h('input', { id: 'clo-rfq-need', type: 'date', value: R.needBy, oninput: (e) => { R.needBy = e.target.value } })),
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-note' }, 'Note to the supplier'), h('textarea', { id: 'clo-rfq-note', rows: 2, oninput: (e) => { R.note = e.target.value } }, R.note || '')),
-			h('p', { class: 'clo-hint' }, 'CrewLedger makes an editable .odt for each supplier, filed with the job’s papers (office folder › Purchasing). Email it to them yourself.'),
+			h('p', { class: 'clo-hint' }, 'CrewLedger makes a PDF and an editable .odt for each supplier, filed with the job’s papers (office folder › Purchasing). You see each email before it goes.'),
 			h('div', { class: 'clo-actions' },
-				h('button', {
-					class: 'primary', disabled: state.saving || R.supplierIds.length === 0,
-					onclick: async () => {
-						state.saving = true; render()
-						const r = await api('POST', '/office-rfq', { data: { jobId: Number(T.jobId), supplierIds: R.supplierIds, materialIds: T.sel, shipTo: R.shipTo, shipAddress: R.shipAddress, needBy: R.needBy, note: R.note } })
-						state.saving = false
-						const made = (r.data && r.data.rfqs) || []
-						T.msg = made.length ? `Made ${made.length} quote request(s): ` + made.map((x) => x.filePath).join('; ') : ''
-						T.err = r.data && r.data.errors && r.data.errors.length ? r.data.errors.join(' ') : ''
-						if (made.length) T.rfq = null
-						await purLoadJob()
-					},
-				}, state.saving ? 'Making…' : 'Make quote request(s)'),
+				h('button', { class: 'primary', disabled: state.saving || R.supplierIds.length === 0, onclick: () => make(true) }, state.saving ? 'Making…' : 'Make and email'),
+				h('button', { disabled: state.saving || R.supplierIds.length === 0, onclick: () => make(false) }, 'Make only'),
 				h('button', { onclick: () => { T.rfq = null; render() } }, 'Cancel')))
 	}
 
@@ -2404,6 +2408,7 @@
 			['Total', (p) => [money2(p.total), p.priceMissing ? h('div', { class: 'clo-hint' }, 'some lines without a price') : null]],
 			['Invoiced', (p) => [money2(p.invoiced), p.flag ? h('div', { class: 'clo-warn' }, flagText(p)) : null]],
 			['PDF', (p) => (p.pdfs.length ? h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/po/${p.id}/pdf`), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : h('span', { class: 'clo-hint' }, 'not made'))],
+			['Emailed', (p) => mailedCell(p.emails)],
 		], rows, (p) => purOpenPo(p.id), state.editing === 'po' && PU().po ? PU().po.id : null)
 	}
 
@@ -2616,16 +2621,18 @@
 		const lineTotal = (l) => (l.qty !== '' && l.price !== '' && !isNaN(Number(l.qty)) && !isNaN(Number(l.price)) ? Math.round(Number(l.qty) * Number(l.price) * 100) / 100 : null)
 		const total = p.lines.reduce((a, l) => a + (lineTotal(l) || 0), 0)
 		const inp = (obj, k, label, type = 'text', extra = {}) => h('input', Object.assign({ type, 'aria-label': label, value: obj[k] ?? '', disabled: !open, oninput: (e) => { obj[k] = e.target.value; if (k === 'qty' || k === 'price') { const el = document.getElementById('clo-po-total'); if (el) el.textContent = money2(p.lines.reduce((a, x) => a + (lineTotal(x) || 0), 0)) } } }, extra))
+		const poBody = () => ({ id: p.id, jobId: p.jobId, supplierId: p.supplierId ? Number(p.supplierId) : null, rfqId: p.rfqId, shipTo: p.shipTo, shipAddress: p.shipAddress, poDate: p.poDate, needBy: p.needBy, supplierQuote: p.supplierQuote, note: p.note,
+				lines: p.lines.map((l) => ({ id: l.id, materialId: l.materialId, description: l.description, qty: l.qty, unit: l.unit, price: l.price })) })
 		const savePo = async () => {
 			state.saving = true; state.errors = []; render()
-			const body = { id: p.id, jobId: p.jobId, supplierId: p.supplierId ? Number(p.supplierId) : null, rfqId: p.rfqId, shipTo: p.shipTo, shipAddress: p.shipAddress, poDate: p.poDate, needBy: p.needBy, supplierQuote: p.supplierQuote, note: p.note,
-				lines: p.lines.map((l) => ({ id: l.id, materialId: l.materialId, description: l.description, qty: l.qty, unit: l.unit, price: l.price })) }
-			const r = await api('POST', '/office-po', { data: body })
+			const r = await api('POST', '/office-po', { data: poBody() })
 			state.saving = false
 			if (!r.ok) { state.errors = errsOf(r, 'Could not save the PO.'); render(); return null }
 			await purAfterPo(r.data.po, (p.id ? 'Saved ' : 'Made PO ') + r.data.po.number)
 			return r.data.po
 		}
+		// What the PO held when it was opened or last saved, so an email doesn't save an unchanged PO.
+		if (T.poOf !== p) { T.poOf = p; T.poWas = JSON.stringify(poBody()) }
 		const act = async (path, body, msg) => {
 			state.saving = true; state.errors = []; render()
 			const r = await api('POST', path, body)
@@ -2673,15 +2680,24 @@
 				p.id ? h('button', {
 					disabled: state.saving,
 					onclick: async () => {
+						const now = JSON.stringify(poBody())
+						if (open && now !== T.poWas && !(await savePo())) return
+						mailOpen([{ kind: 'po', id: p.id }])
+					},
+				}, 'Email to supplier') : null,
+				p.id ? h('button', {
+					disabled: state.saving,
+					onclick: async () => {
 						if (open && !(await savePo())) return
 						const r = await act('/office-po-pdf', { id: p.id }, 'PDF made')
-						if (r && r.file) PU().msg = 'PDF saved as ' + r.file.path + '. Email it to the supplier yourself.'
+						if (r && r.file) PU().msg = 'PDF saved as ' + r.file.path + '.'
 						render()
 					},
 				}, p.pdfs && p.pdfs.length ? 'Make the PDF again (keeps the old one)' : 'Make the PDF') : null,
 				p.id && p.pdfs && p.pdfs.length ? h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/po/${p.id}/pdf`), target: '_blank', rel: 'noopener' }, 'Open PDF ↗') : null,
 				h('button', { onclick: () => { state.editing = null; render() } }, 'Close')),
 			p.id && p.pdfs && p.pdfs.length > 1 ? h('p', { class: 'clo-hint' }, 'Earlier PDFs: ', p.pdfs.slice(0, -1).map((x, i) => h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/po/${p.id}/pdf?n=${i}`), target: '_blank', rel: 'noopener' }, x.name + ' '))) : null,
+			p.id ? mailLog(p.emails) : null,
 			p.id ? h('div', { class: 'clo-actions' },
 				p.status === 'open' ? h('button', { disabled: state.saving, onclick: () => act('/office-po-status', { id: p.id, status: 'closed' }, 'Closed ' + p.number) }, 'Close PO') : h('button', { disabled: state.saving, onclick: () => act('/office-po-status', { id: p.id, status: 'open' }, 'Reopened ' + p.number) }, 'Reopen'),
 				p.status === 'open' ? h('button', { disabled: state.saving, onclick: () => { if (confirm('Cancel PO ' + p.number + '? It stays on the list as cancelled.')) act('/office-po-status', { id: p.id, status: 'cancelled' }, 'Cancelled ' + p.number) } }, 'Cancel PO') : null) : null,
@@ -2732,6 +2748,116 @@
 						render()
 					},
 				}, '+ Add the supplier’s invoice')) : null)
+	}
+
+	// --- emailing POs and quote requests to suppliers (06; 0.8.2) --------------------------------
+	const MAIL_STATE = { sent: 'Sent', failed: 'Didn’t go', unclear: 'Not sure it went', sending: 'Sending…' }
+	const mailDay = (at) => new Date(at * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+	const mailTime = (at) => new Date(at * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+	function mailedCell(emails) {
+		const e = (emails || [])[0]
+		if (!e) return h('span', { class: 'clo-hint' }, '–')
+		return [h('span', { class: e.state === 'sent' ? '' : 'clo-warn', title: e.to }, e.state === 'sent' ? mailDay(e.at) : MAIL_STATE[e.state]), h('div', { class: 'clo-hint' }, e.by || '')]
+	}
+	function mailLog(emails) {
+		if (!emails || !emails.length) return null
+		return h('div', { class: 'clo-chat' }, h('h4', {}, 'Emailed to the supplier'),
+			emails.map((e) => h('details', { class: 'clo-mail' },
+				h('summary', { class: e.state === 'sent' ? '' : 'clo-warn' }, `${MAIL_STATE[e.state]} · ${mailTime(e.at)} · ${e.by || ''} to ${e.to}`),
+				e.note ? h('p', { class: 'clo-warn' }, e.note) : null,
+				h('p', { class: 'clo-hint' }, `From ${e.from} · ${e.fileName}`),
+				h('p', {}, h('strong', {}, e.subject)),
+				h('p', { class: 'clo-mailbody' }, e.body))))
+	}
+	/** Open the message for the first of these papers; the rest follow as each is sent or skipped. */
+	async function mailOpen(queue, useEdited) {
+		const T = PU()
+		const [first] = queue
+		state.saving = true; render()
+		const r = await api('POST', '/office-supplier-mail/draft', { kind: first.kind, id: first.id, useEdited })
+		state.saving = false
+		if (!r.ok) {
+			state.errors = errsOf(r, 'Couldn’t open the message.')
+			if (first.kind === 'rfq') T.err = state.errors.join(' ')
+			render()
+			return
+		}
+		const a = r.data
+		const kept = useEdited !== undefined && T.mail ? { to: T.mail.to, subject: T.mail.subject, body: T.mail.body, account: T.mail.account } : {}
+		T.mail = { ...a, ...kept, queue, saveAddress: false, token: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2) }
+		T.mailErr = []
+		state.errors = []
+		state.notes = []
+		state.editing = 'supmail'
+		render()
+	}
+	async function mailDone() {
+		const T = PU()
+		const M = T.mail
+		const rest = M.queue.slice(1)
+		T.mail = null
+		state.editing = null
+		if (T.view === 'job' && T.jobId) await purLoadJob()
+		else if (T.view === 'pos') await purLoadPos()
+		if (rest.length) return mailOpen(rest)
+		if (M.kind === 'po') return purOpenPo(M.id)
+		render()
+	}
+	function supMailPanel() {
+		const T = PU()
+		const M = T.mail
+		const n = M.queue.length
+		const set = (k) => (e) => { M[k] = e.target.value }
+		const single = () => { const x = String(M.to || '').trim(); return x && !/[\s,;]/.test(x) && x.toLowerCase() !== M.supplierEmail.toLowerCase() }
+		const send = async () => {
+			const again = M.already.length > 0
+			if (again && !confirm(`${M.file.name} was already emailed to ${M.already[0].to} on ${mailDay(M.already[0].at)}. Send it again?`)) return
+			state.saving = true; T.mailErr = []; render()
+			const r = await api('POST', '/office-supplier-mail/send', { data: { kind: M.kind, id: M.id, account: M.account, to: M.to, subject: M.subject, body: M.body, fileId: M.file.id, useEdited: M.useEdited, again, saveAddress: M.saveAddress && single(), token: M.token } })
+			state.saving = false
+			if (!r.ok || r.data.state === 'failed') {
+				T.mailErr = r.ok ? ['It didn’t go. ' + (r.data.note || '')] : errsOf(r, 'Couldn’t tell whether it went. Close this and look at the list before sending again.')
+				if (r.ok) M.token = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)
+				if (M.saveAddress && !r.ok) M.saveAddress = !!single()
+				render()
+				return
+			}
+			T.msg = r.data.state === 'sent' ? `Emailed ${M.file.name} to ${M.to}.` + (r.data.note ? ' ' + r.data.note : '') : ''
+			T.err = r.data.state === 'unclear' ? `Not sure ${M.file.name} went to ${M.to}. ${r.data.note || ''}` : ''
+			if (M.saveAddress && T.suppliers !== null) T.suppliers = null
+			await mailDone()
+		}
+		const ready = M.accounts.length > 0
+		return h('aside', { class: 'clo-panel', 'aria-label': 'Email to supplier' },
+			h('h3', {}, 'Email ' + M.title),
+			h('p', { class: 'clo-hint' }, M.supplierName + (n > 1 ? ` · ${n} to send, one email each` : '')),
+			!ready ? h('div', { class: 'clo-note' },
+				h('p', {}, M.mailApp ? 'Your mailbox isn’t connected to Nextcloud yet. Connect it once in Nextcloud’s Mail app, then come back here. You can keep reading your mail where you read it now.'
+					: 'This server doesn’t have Nextcloud’s Mail app turned on. An administrator turns it on under Apps; then each person connects their mailbox once.'),
+				M.mailApp ? h('a', { class: 'clo-back', href: OC.generateUrl('/apps/mail/setup'), target: '_blank', rel: 'noopener' }, 'Open Mail ↗') : null,
+				h('p', {}, 'Until then, open the file below and email it yourself.')) : null,
+			M.already.length ? h('div', { class: 'clo-note' }, `Already emailed to ${M.already[0].to} on ${mailTime(M.already[0].at)} by ${M.already[0].by || ''}${M.already[0].state === 'unclear' ? ' (not sure it went)' : ''}.`) : null,
+			M.priceMissing ? h('div', { class: 'clo-note' }, 'Some lines on this PO have no price.') : null,
+			ready ? h('div', { class: 'clo-field' }, h('label', { for: 'clo-m-from' }, 'From'),
+				M.accounts.length === 1 ? h('span', { id: 'clo-m-from' }, M.accounts[0].address)
+					: h('select', { id: 'clo-m-from', onchange: set('account') }, M.accounts.map((a) => h('option', { value: a.id, selected: a.id === M.account }, a.address)))) : null,
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-m-to' }, 'To'),
+				h('input', { id: 'clo-m-to', type: 'text', inputmode: 'email', 'data-spell': 'off', value: M.to, oninput: (e) => { M.to = e.target.value; const b = document.getElementById('clo-m-save'); if (b) b.style.display = single() ? '' : 'none' } }),
+				M.supplierEmail ? null : h('span', { class: 'clo-hint' }, 'This supplier has no email address on the list yet.')),
+			h('label', { id: 'clo-m-save', class: 'clo-check', style: single() ? '' : 'display:none' }, h('input', { type: 'checkbox', checked: M.saveAddress, onchange: (e) => { M.saveAddress = e.target.checked } }), ' Keep this address on the supplier'),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-m-subj' }, 'Subject'), h('input', { id: 'clo-m-subj', type: 'text', maxlength: 250, value: M.subject, oninput: set('subject') })),
+			h('div', { class: 'clo-field' }, h('label', { for: 'clo-m-body' }, 'Message'), h('textarea', { id: 'clo-m-body', rows: 16, oninput: set('body') }, M.body)),
+			h('div', { class: 'clo-field' }, h('span', {}, 'Attached'), h('div', {}, h('a', { class: 'clo-back', href: M.file.url, target: '_blank', rel: 'noopener' }, M.file.name + ' ↗')),
+				M.file.made ? h('span', { class: 'clo-hint' }, 'Just made, so it matches the PO as it is now.') : null),
+			M.edited ? h('div', { class: 'clo-note' },
+				h('p', {}, 'Someone changed this request’s .odt in Files after CrewLedger made it. Those changes aren’t in the PDF.'),
+				[[true, 'Attach the changed .odt'], [false, 'Attach the PDF, without the changes']].map(([v, l]) => h('label', { class: 'clo-check' },
+					h('input', { type: 'radio', name: 'clo-m-which', checked: M.useEdited === v, onchange: () => mailOpen(M.queue, v) }), ' ', l))) : null,
+			T.mailErr.length ? h('div', { class: 'clo-err', role: 'alert' }, T.mailErr.map((e) => h('div', {}, e))) : null,
+			h('div', { class: 'clo-actions' },
+				ready ? h('button', { class: 'primary', disabled: state.saving, onclick: send }, state.saving ? 'Sending…' : (M.already.length ? 'Send again' : 'Send')) : null,
+				n > 1 ? h('button', { disabled: state.saving, onclick: mailDone }, 'Skip this one') : null,
+				h('button', { disabled: state.saving, onclick: () => { M.queue = M.queue.slice(0, 1); mailDone() } }, n > 1 ? 'Stop here' : 'Close')))
 	}
 
 	function nextNumbers() {

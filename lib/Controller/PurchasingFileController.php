@@ -65,6 +65,19 @@ class PurchasingFileController extends Controller {
 		return $r === null ? new DataDisplayResponse('Not found', Http::STATUS_NOT_FOUND) : self::send($this->purchasing->fileById((int)$r->getFileId()), true);
 	}
 
+	/** The quote request's PDF (0.8.2). */
+	#[NoAdminRequired]
+	#[NoCSRFRequired]
+	#[FrontpageRoute(verb: 'GET', url: '/rfq/{id}/pdf')]
+	public function rfqPdf(int $id): Response {
+		if (!$this->setup->canOffice($this->userId)) {
+			return new DataDisplayResponse('Office only.', Http::STATUS_FORBIDDEN);
+		}
+		$r = $this->purchasing->getRfq($id);
+		$f = $r === null ? 'Not found' : $this->purchasing->rfqPdf($r);
+		return is_string($f) ? new DataDisplayResponse($f, Http::STATUS_NOT_FOUND) : self::send($this->purchasing->fileById($f['id']));
+	}
+
 	#[NoAdminRequired]
 	#[NoCSRFRequired]
 	#[FrontpageRoute(verb: 'GET', url: '/delivery/{id}/{n}')]

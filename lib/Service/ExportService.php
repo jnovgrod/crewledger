@@ -134,6 +134,8 @@ class ExportService {
 			'purchaseOrders' => $table('cl_pos'),
 			'purchaseOrderLines' => $table('cl_po_lines'),
 			'deliveries' => $table('cl_po_deliveries'),
+			// 0.8.2: emails sent to suppliers (addresses, subject, message, what became of them; no mailbox sign-ins)
+			'supplierEmails' => $table('cl_emails'),
 			'overtimeWeeks' => $table('cl_ot_weeks'),
 			// 0.7.0: which QuickBooks customer, job (sub-customer) and vendor each name, job and supplier is linked to.
 			// No sign-in tokens, and nothing read from QuickBooks: that is read again after connecting.
