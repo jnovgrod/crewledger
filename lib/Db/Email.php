@@ -32,6 +32,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setFileId(?int $fileId)
  * @method ?string getFileName()
  * @method void setFileName(?string $fileName)
+ * @method ?string getAttached()
+ * @method void setAttached(?string $attached)
  * @method ?string getState()
  * @method void setState(?string $state)
  * @method ?string getNote()
@@ -53,6 +55,7 @@ class Email extends Entity {
 	protected $body = null;
 	protected $fileId = null;
 	protected $fileName = null;
+	protected $attached = null;
 	protected $state = null;
 	protected $note = null;
 	protected $createdBy = null;
@@ -62,7 +65,7 @@ class Email extends Entity {
 		foreach (['refId', 'companyId', 'supplierId', 'fileId', 'createdAt'] as $f) {
 			$this->addType($f, 'integer');
 		}
-		foreach (['token', 'kind', 'fromAddr', 'toAddrs', 'subject', 'body', 'fileName', 'state', 'note', 'createdBy'] as $f) {
+		foreach (['token', 'kind', 'fromAddr', 'toAddrs', 'subject', 'body', 'fileName', 'attached', 'state', 'note', 'createdBy'] as $f) {
 			$this->addType($f, 'string');
 		}
 	}

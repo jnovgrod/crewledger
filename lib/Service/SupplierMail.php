@@ -23,6 +23,9 @@ use OCP\Lock\LockedException;
  */
 class SupplierMail {
 	public const MAX_TO = 10;
+	/** Drawings on one email (0.8.3). Many mail servers refuse over 25 MB, and files grow by a third on the way. */
+	public const MAX_DRAWINGS = 20;
+	public const MAX_BYTES = 15000000;
 
 	public function __construct(
 		private PurchasingService $purchasing,
@@ -36,6 +39,7 @@ class SupplierMail {
 		private ILockingProvider $locks,
 		private IURLGenerator $urls,
 		private ITimeFactory $time,
+		private JobDrawings $drawings,
 	) {
 	}
 
@@ -67,10 +71,10 @@ class SupplierMail {
 		$need = $p['needBy'] ? PurchaseDocs::usDate($p['needBy']) : null;
 		if ($p['kind'] === 'rfq') {
 			$n = (int)($p['lines'] ?? 0);
-			return ["Request for quote, job {$p['number']}, {$p['company']}", implode("\n\n", array_filter([
+			return ["Request for quote, {$p['number']}, {$p['company']}", implode("\n\n", array_filter([
 				$hello,
-				'Please quote the material on the attached request (job ' . $p['number'] . ', ' . $n . ($n === 1 ? ' line' : ' lines') . '): price, lead time and freight.',
-				$need ? "We need the material by {$need}." : null,
+				'Please quote the items on the attached request (' . $p['number'] . ', ' . $n . ($n === 1 ? ' line' : ' lines') . '): price, lead time and freight.',
+				$need ? "We need them by {$need}." : null,
 				$bye,
 			]))];
 		}
@@ -104,7 +108,7 @@ class SupplierMail {
 				return $f;
 			}
 			$row = $this->purchasing->poRow($this->purchasing->getPo($id));
-			return ['companyId' => (int)$row['companyId'], 'supplierId' => (int)$row['supplierId'], 'number' => (string)$row['number'], 'title' => 'PO ' . $row['number'],
+			return ['jobId' => (int)$row['jobId'], 'companyId' => (int)$row['companyId'], 'supplierId' => (int)$row['supplierId'], 'number' => (string)$row['number'], 'title' => 'PO ' . $row['number'],
 				'needBy' => $row['needBy'], 'quote' => $row['supplierQuote'], 'cancelled' => $row['status'] === 'cancelled', 'lines' => count($row['lines']),
 				'file' => $f, 'url' => $this->urls->linkToRoute('crewledger.PurchasingFile.poPdf', ['id' => $id]), 'edited' => false, 'emails' => $row['emails'], 'priceMissing' => $row['priceMissing']];
 		}
@@ -124,10 +128,17 @@ class SupplierMail {
 			return $f;
 		}
 		$row = $this->purchasing->rfqRow($r);
-		return ['companyId' => (int)$r->getCompanyId(), 'supplierId' => (int)$r->getSupplierId(), 'number' => $job ? PurchaseDocs::jobRef($job) : '', 'title' => 'quote request, job ' . ($job?->getNumber() ?? ''),
+		$ref = lcfirst($r->getRef() ?? ($job ? PurchaseDocs::ref($job) : ''));
+		return ['jobId' => (int)$r->getJobId(), 'companyId' => (int)$r->getCompanyId(), 'supplierId' => (int)$r->getSupplierId(), 'number' => $ref, 'title' => 'quote request, ' . $ref,
 			'needBy' => $r->getNeedBy(), 'lines' => count($row['lineList']), 'file' => $f,
 			'url' => $this->urls->linkToRoute($edited && $wasEdited ? 'crewledger.PurchasingFile.rfq' : 'crewledger.PurchasingFile.rfqPdf', ['id' => $id]),
 			'edited' => $wasEdited, 'emails' => $row['emails'], 'priceMissing' => false];
+	}
+
+	/** @return list<array<string, mixed>> */
+	private function drawingsOf(int $jobId, string $uid): array {
+		$job = $this->jobs->getById($jobId);
+		return $job === null ? [] : $this->drawings->list($job, $uid);
 	}
 
 	/** @return array<string, mixed> everything the message form needs, or errors */
@@ -165,6 +176,7 @@ class SupplierMail {
 			'to' => (string)$s?->getEmail(), 'subject' => $subject, 'body' => $body,
 			'file' => ['id' => $p['file']['id'], 'name' => $p['file']['name'], 'url' => $p['url'], 'made' => $p['file']['made'] ?? false],
 			'edited' => $p['edited'], 'useEdited' => $edited && $p['edited'], 'priceMissing' => $p['priceMissing'],
+			'drawings' => $this->drawingsOf($p['jobId'], $uid), 'maxBytes' => self::MAX_BYTES, 'maxDrawings' => self::MAX_DRAWINGS,
 			'already' => array_values(array_filter($went, fn ($e) => $e['fileId'] === $p['file']['id'])),
 		];
 	}
@@ -235,7 +247,25 @@ class SupplierMail {
 			if ($data === null || $data === '') {
 				return $no('The file isn’t where it was saved any more.');
 			}
+			$job = $this->jobs->getById($p['jobId']);
+			$more = [];
+			$size = strlen($data);
+			foreach (array_values(array_unique(array_map('intval', is_array($d['drawings'] ?? null) ? $d['drawings'] : []))) as $fid) {
+				$f = $job !== null ? $this->drawings->get($job, $uid, $fid) : null;
+				if ($f === null) {
+					return $no('One of the drawings isn’t in the job’s folders any more. Close this message and open it again.');
+				}
+				$size += (int)$f->getSize();
+				if (count($more) >= self::MAX_DRAWINGS || $size > self::MAX_BYTES) {
+					return $no('That’s too much for one email: at most ' . self::MAX_DRAWINGS . ' drawings and ' . (int)(self::MAX_BYTES / 1000000) . ' MB in all. Leave some out, or send a link to the folder.');
+				}
+				$more[] = ['id' => $fid, 'name' => $f->getName(), 'type' => $f->getMimeType() ?: 'application/octet-stream', 'data' => $f->getContent()];
+			}
+			if (array_filter($more, fn ($x) => $x['data'] === '') !== []) {
+				return $no('One of the drawings is empty.');
+			}
 			$e = new Email();
+			$e->setAttached($more === [] ? null : (string)json_encode(array_map(fn ($x) => ['id' => $x['id'], 'name' => $x['name']], $more)));
 			$e->setToken($token);
 			$e->setKind($kind);
 			$e->setRefId($id);
@@ -259,11 +289,11 @@ class SupplierMail {
 				throw $x;
 			}
 			$type = str_ends_with(mb_strtolower($p['file']['name']), '.odt') ? 'application/vnd.oasis.opendocument.text' : 'application/pdf';
-			$r = $this->sender->send($uid, $from['id'], $to, $subject, $body, $p['file']['name'], $type, $data);
+			$r = $this->sender->send($uid, $from['id'], $to, $subject, $body, $p['file']['name'], $type, $data, $more);
 			$e->setState($r['state']);
 			$e->setNote($r['note']);
 			$this->emails->update($e);
-			$this->log($kind, $id, $uid, ['to' => $e->getToAddrs(), 'from' => $from['address'], 'file' => $p['file']['name'], 'state' => $r['state']]);
+			$this->log($kind, $id, $uid, ['to' => $e->getToAddrs(), 'from' => $from['address'], 'file' => $p['file']['name'], 'drawings' => array_column($more, 'name'), 'state' => $r['state']]);
 		} finally {
 			$this->locks->releaseLock($lock, ILockingProvider::LOCK_EXCLUSIVE);
 		}

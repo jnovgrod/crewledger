@@ -28,7 +28,7 @@ class SupplierMailTest extends TestCase {
 	}
 
 	public function testRequestWording(): void {
-		[$s, $b] = SupplierMail::wording(['kind' => 'rfq', 'number' => '5100', 'company' => 'Test Fab', 'contact' => '', 'me' => 'Ada', 'needBy' => null, 'lines' => 1]);
+		[$s, $b] = SupplierMail::wording(['kind' => 'rfq', 'number' => 'job 5100', 'company' => 'Test Fab', 'contact' => '', 'me' => 'Ada', 'needBy' => null, 'lines' => 1]);
 		$this->assertSame('Request for quote, job 5100, Test Fab', $s);
 		$this->assertStringContainsString('(job 5100, 1 line)', $b);
 		$this->assertFalse(str_contains($b, "\n\n\n"));

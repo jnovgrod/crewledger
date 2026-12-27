@@ -60,9 +60,10 @@ class MailSender {
 
 	/**
 	 * @param list<string> $to
+	 * @param list<array{name: string, type: string, data: string}> $more drawings and the like, after the first file
 	 * @return array{state: string, note: ?string} state: sent, failed (didn't go) or unclear
 	 */
-	public function send(string $uid, string $accountId, array $to, string $subject, string $body, string $fileName, string $fileType, string $data): array {
+	public function send(string $uid, string $accountId, array $to, string $subject, string $body, string $fileName, string $fileType, string $data, array $more = []): array {
 		[$provider, $id] = explode(':', $accountId, 2) + [1 => ''];
 		$service = $this->mail->findServiceById($uid, $id, $provider);
 		if (!$service instanceof IService || !$service instanceof IMessageSend) {
@@ -73,7 +74,7 @@ class MailSender {
 		$m->setTo(...array_map(fn ($a) => new Address($a), $to));
 		$m->setSubject($subject);
 		$m->setBodyPlain($body);
-		$m->setAttachments(new Attachment($data, $fileName, $fileType));
+		$m->setAttachments(new Attachment($data, $fileName, $fileType), ...array_map(fn ($x) => new Attachment($x['data'], $x['name'], $x['type']), $more));
 
 		$watched = class_exists(self::SENT_EVENT);
 		$taken = false;

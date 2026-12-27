@@ -32,6 +32,18 @@ use OCP\AppFramework\Db\Entity;
  * @method void setParts(?int $parts)
  * @method ?string getNote()
  * @method void setNote(?string $note)
+ * @method ?string getItem()
+ * @method void setItem(?string $item)
+ * @method ?string getType()
+ * @method void setType(?string $type)
+ * @method ?string getEstSrc()
+ * @method void setEstSrc(?string $estSrc)
+ * @method ?string getEstData()
+ * @method void setEstData(?string $estData)
+ * @method ?string getEstInfo()
+ * @method void setEstInfo(?string $estInfo)
+ * @method ?string getEstFlag()
+ * @method void setEstFlag(?string $estFlag)
  * @method ?string getCreatedBy()
  * @method void setCreatedBy(?string $createdBy)
  * @method ?int getCreatedAt()
@@ -51,6 +63,12 @@ class Material extends Entity implements JsonSerializable {
 	protected $weight = null;
 	protected $parts = null;
 	protected $note = null;
+	protected $item = null;
+	protected $type = null;
+	protected $estSrc = null;
+	protected $estData = null;
+	protected $estInfo = null;
+	protected $estFlag = null;
 	protected $createdBy = null;
 	protected $createdAt = null;
 	protected $updatedAt = null;
@@ -67,6 +85,12 @@ class Material extends Entity implements JsonSerializable {
 		$this->addType('weight', 'string');
 		$this->addType('parts', 'integer');
 		$this->addType('note', 'string');
+		$this->addType('item', 'string');
+		$this->addType('type', 'string');
+		$this->addType('estSrc', 'string');
+		$this->addType('estData', 'string');
+		$this->addType('estInfo', 'string');
+		$this->addType('estFlag', 'string');
 		$this->addType('createdBy', 'string');
 		$this->addType('createdAt', 'integer');
 		$this->addType('updatedAt', 'integer');
@@ -86,6 +110,12 @@ class Material extends Entity implements JsonSerializable {
 			'weight' => $this->weight,
 			'parts' => $this->parts,
 			'note' => $this->note,
+			'item' => $this->item,
+			'type' => $this->type,
+			'estSrc' => $this->estSrc,
+			'estData' => $this->estData,
+			'estInfo' => $this->estInfo,
+			'estFlag' => $this->estFlag,
 			'createdBy' => $this->createdBy,
 			'createdAt' => $this->createdAt,
 			'updatedAt' => $this->updatedAt,

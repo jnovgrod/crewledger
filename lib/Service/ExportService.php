@@ -36,6 +36,7 @@ class ExportService {
 		private \OCA\CrewLedger\Db\SupplierMapper $suppliers,
 		private BenefitService $benefits,
 		private LaborCostService $labor,
+		private SupplierTypes $types,
 	) {
 	}
 
@@ -58,6 +59,7 @@ class ExportService {
 			foreach (SupplierService::termsOf($s) as $cid => $t) {
 				$terms[$codes[$cid] ?? $cid] = $t;
 			}
+			$row['types'] = array_map(fn ($t) => $this->types->all()[$t], $this->types->of($s->getTypes()));
 			unset($row['terms']);
 			if ($terms !== []) {
 				$row['terms'] = $terms;
@@ -130,6 +132,9 @@ class ExportService {
 			// 0.4.7 purchasing. Suppliers are in the setup-file shape too, so they load back.
 			'suppliers' => $this->supplierRows(),
 			'materials' => $table('cl_materials'),
+			// 0.8.3: which estimate file each list was read from
+			'estimateLinks' => $table('cl_est_links'),
+			'supplierTypes' => $this->types->list(),
 			'quoteRequests' => $table('cl_rfqs'),
 			'purchaseOrders' => $table('cl_pos'),
 			'purchaseOrderLines' => $table('cl_po_lines'),

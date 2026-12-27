@@ -60,6 +60,7 @@ class PurchasingService {
 		private ITimeFactory $time,
 		private EmailMapper $emails,
 		private IDateTimeZone $tz,
+		private SupplierTypes $types,
 	) {
 	}
 
@@ -118,9 +119,14 @@ class PurchasingService {
 	}
 
 	public static function describe(Material $m): string {
-		$main = trim(implode(' ', array_filter([(string)$m->getShape(), (string)$m->getSize(), (string)$m->getGrade()])));
+		$main = trim((string)$m->getItem()) !== '' ? trim((string)$m->getItem()) : trim(implode(' ', array_filter([(string)$m->getShape(), (string)$m->getSize(), (string)$m->getGrade()])));
 		$bits = array_filter([$main, $m->getLength() ? '× ' . $m->getLength() : null, $m->getParts() ? 'for ' . $m->getParts() . ' parts' : null]);
 		return implode(' ', $bits) . ($m->getNote() ? ' — ' . $m->getNote() : '');
+	}
+
+	/** What can have a material list and quote requests: also an open quote, to price it with (0.8.3). */
+	private function askable(?Job $j): bool {
+		return $this->purchasable($j) || ($j !== null && $j->getKind() === 'quote' && $j->getStatus() === 'open');
 	}
 
 	private function purchasable(?Job $j): bool {
@@ -131,7 +137,7 @@ class PurchasingService {
 
 	/** @return array<string, mixed> */
 	private function materialRow(Material $m, array $orderedOn = []): array {
-		return $m->jsonSerialize() + ['description' => self::describe($m), 'orderedOn' => $orderedOn[(int)$m->getId()] ?? []];
+		return array_diff_key($m->jsonSerialize(), ['estData' => 1]) + ['estText' => (json_decode((string)$m->getEstData(), true) ?: [])['text'] ?? null, 'description' => self::describe($m), 'orderedOn' => $orderedOn[(int)$m->getId()] ?? []];
 	}
 
 	/** @return list<array<string, mixed>> the job's list, with the POs each line is on */
@@ -147,9 +153,19 @@ class PurchasingService {
 				}
 			}
 		}
+		// Who has been asked for a price on each line (0.8.3).
+		$asked = [];
+		foreach ($this->rfqs->findWhere(['job_id' => $jobId], 'id') as $r) {
+			$name = (string)$this->suppliers->get((int)$r->getSupplierId())?->getName();
+			foreach (json_decode((string)$r->getLines(), true) ?: [] as $l) {
+				if (!empty($l['materialId'])) {
+					$asked[(int)$l['materialId']][$name] = $name;
+				}
+			}
+		}
 		$list = $this->materials->findWhere(['job_id' => $jobId]);
 		usort($list, fn ($a, $b) => [(int)$a->getSort(), (int)$a->getId()] <=> [(int)$b->getSort(), (int)$b->getId()]);
-		return array_map(fn ($m) => $this->materialRow($m, array_map(fn ($x) => array_values(array_unique($x)), $on)), $list);
+		return array_map(fn ($m) => $this->materialRow($m, array_map(fn ($x) => array_values(array_unique($x)), $on)) + ['askedOf' => array_values($asked[(int)$m->getId()] ?? [])], $list);
 	}
 
 	/**
@@ -165,13 +181,13 @@ class PurchasingService {
 		$errors = [];
 		if (!$id) {
 			$job = $this->jobs->getById((int)($d['jobId'] ?? 0));
-			if (!$this->purchasable($job)) {
+			if (!$this->askable($job)) {
 				return ['material' => null, 'errors' => ['Pick the job (or overhead code for stock).']];
 			}
 			$m->setJobId((int)$job->getId());
 		}
 		$before = $id ? $m->jsonSerialize() : null;
-		foreach (['shape' => 64, 'size' => 128, 'grade' => 64, 'length' => 64, 'unit' => 16, 'note' => 500] as $f => $max) {
+		foreach (['item' => 500, 'shape' => 64, 'size' => 128, 'grade' => 64, 'length' => 64, 'unit' => 16, 'note' => 500] as $f => $max) {
 			if (array_key_exists($f, $d)) {
 				$v = EntryRules::cleanText(is_scalar($d[$f]) ? (string)$d[$f] : null, 10000);
 				if ($v !== null && mb_strlen($v) > $max) {
@@ -198,7 +214,14 @@ class PurchasingService {
 				$m->setParts($p === '' ? null : (int)$p);
 			}
 		}
-		if (trim((string)$m->getShape() . (string)$m->getSize() . (string)$m->getNote()) === '') {
+		if (array_key_exists('type', $d)) {
+			$t = trim((string)($d['type'] ?? ''));
+			$found = $this->types->find($t);
+			$t !== '' && $found === null ? $errors[] = 'Unknown supplier type.' : $m->setType($found);
+		} elseif (!$id) {
+			$m->setType($this->types->guess(self::describe($m), 'material'));
+		}
+		if (trim((string)$m->getItem() . (string)$m->getShape() . (string)$m->getSize() . (string)$m->getNote()) === '') {
 			$errors[] = 'Say what it is: shape and size (or a note).';
 		}
 		if ($m->getUnit() === null) {
@@ -291,7 +314,7 @@ class PurchasingService {
 	 */
 	public function makeRfqs(array $d, string $uid): array {
 		$job = $this->jobs->getById((int)($d['jobId'] ?? 0));
-		if (!$this->purchasable($job)) {
+		if (!$this->askable($job)) {
 			return ['rfqs' => [], 'errors' => ['Pick the job.']];
 		}
 		$c = $this->companies->getById((int)$job->getCompanyId());
@@ -334,7 +357,7 @@ class PurchasingService {
 			'materialId' => (int)$m->getId(),
 			'qty' => PurchaseDocs::qty($m->getQty()),
 			'unit' => (string)$m->getUnit(),
-			'material' => trim(implode(' ', array_filter([(string)$m->getShape(), (string)$m->getSize(), (string)$m->getGrade()]))),
+			'material' => trim((string)$m->getItem()) !== '' ? trim((string)$m->getItem()) : trim(implode(' ', array_filter([(string)$m->getShape(), (string)$m->getSize(), (string)$m->getGrade()]))),
 			'length' => (string)$m->getLength(),
 			'note' => trim(implode('; ', array_filter([$m->getParts() ? $m->getParts() . ' parts' : '', $m->getWeight() ? PurchaseDocs::qty($m->getWeight()) . ' lb' : '', (string)$m->getNote()]))),
 		], $mats);
@@ -351,6 +374,7 @@ class PurchasingService {
 			$r->setCompanyId((int)$c->getId());
 			$r->setJobId((int)$job->getId());
 			$r->setSupplierId((int)$s->getId());
+			$r->setRef(mb_substr(PurchaseDocs::ref($job), 0, 80));
 			$r->setLines(json_encode($lines) ?: null);
 			$r->setShipTo($shipTo);
 			$r->setShipAddress($addr);
@@ -372,6 +396,13 @@ class PurchasingService {
 			$this->log('rfq', (int)$r->getId(), 'create', $uid, ['supplier' => $s->getName(), 'file' => $f['path']]);
 			$out[] = $this->rfqRow($r);
 		}
+		// Asked for one type of thing: remember who sells it (0.8.3).
+		$kinds = array_values(array_unique(array_filter(array_map(fn (Material $m) => $m->getType(), $mats))));
+		if (!empty($d['remember']) && count($kinds) === 1) {
+			foreach ($out as $row) {
+				$this->suppliers->addType((int)$row['supplierId'], $kinds[0], $uid);
+			}
+		}
 		return ['rfqs' => $out, 'errors' => $errors];
 	}
 
@@ -390,7 +421,7 @@ class PurchasingService {
 	public function emailRows(string $kind, int $refId): array {
 		return array_map(fn (Email $e) => [
 			'id' => (int)$e->getId(), 'at' => $e->getCreatedAt(), 'by' => $this->docs->name((string)$e->getCreatedBy()) ?: $e->getCreatedBy(),
-			'from' => $e->getFromAddr(), 'to' => $e->getToAddrs(), 'subject' => $e->getSubject(), 'body' => $e->getBody(), 'fileId' => $e->getFileId(), 'fileName' => $e->getFileName(),
+			'from' => $e->getFromAddr(), 'to' => $e->getToAddrs(), 'subject' => $e->getSubject(), 'body' => $e->getBody(), 'fileId' => $e->getFileId(), 'fileName' => $e->getFileName(), 'attached' => array_column(json_decode((string)$e->getAttached(), true) ?: [], 'name'),
 			// left at "sending" = the server stopped part way
 			'state' => $e->getState() === 'sending' && $this->time->getTime() - (int)$e->getCreatedAt() > 300 ? 'unclear' : $e->getState(),
 			'note' => $e->getNote(),
@@ -416,7 +447,7 @@ class PurchasingService {
 		$lines = json_decode((string)$r->getLines(), true) ?: [];
 		$uid = (string)$r->getCreatedBy();
 		$date = $this->dayOf((int)$r->getCreatedAt());
-		$pdf = $this->docs->rfqPdf($c, $job, $s, $this->suppliers->account($s, (int)$c->getId()), $lines, (string)$r->getShipAddress(), $r->getNeedBy(), $r->getNote(), $date, $uid);
+		$pdf = $this->docs->rfqPdf($c, $job, $s, $this->suppliers->account($s, (int)$c->getId()), $lines, (string)$r->getShipAddress(), $r->getNeedBy(), $r->getNote(), $date, $uid, $r->getRef());
 		$p = $this->docs->file($c, $job, $job->getNumber() . ' RFQ ' . $s->getName() . ' ' . $date, 'pdf', $pdf, $uid, $date);
 		if (is_string($p)) {
 			return $p;

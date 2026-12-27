@@ -19,11 +19,11 @@
 - Deck cards for quotes and jobs, archived when a job closes or a quote has been lost a while
 - A Talk chat for each job, with the crew and a shared folder for photos and drawings
 - Receipts and supplier invoices from the phone or the office, filed with the job
-- Purchasing: a supplier list, a material list per job, quote requests, purchase orders as PDFs, both emailed to the supplier from your own mailbox, receiving from the phone, and invoices checked against their PO
+- Purchasing: a supplier list, a material list per job that comes from its estimate spreadsheet, quote requests, purchase orders as PDFs, both emailed to the supplier from your own mailbox, receiving from the phone, and invoices checked against their PO
 - Reports: job profit, labor cost, utilization, workers' comp, overtime, quotes and more, saved as spreadsheets
 - QuickBooks Online: link customers, vendors and jobs, add jobs as sub-customers with their estimates, send supplier invoices as bills, match card receipts to charges, and see invoiced and paid per job
 - Spell check on every note and description, with your own shop words]]></description>
-	<version>0.8.2</version>
+	<version>0.8.3</version>
 	<licence>agpl</licence>
 	<author mail="362876789+jnovgrod@users.noreply.github.com" homepage="https://github.com/jnovgrod">Jordan Novgrod</author>
 	<namespace>CrewLedger</namespace>

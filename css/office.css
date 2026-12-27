@@ -113,3 +113,7 @@ button.clo-tip{flex:none;align-self:center;width:18px!important;height:18px!impo
 .cl-spell button.fix{font-weight:700;border-color:var(--color-primary-element)}
 .clo-mail summary{cursor:pointer}
 .clo-mailbody{white-space:pre-wrap;overflow-wrap:anywhere}
+.clo-est{margin:0 0 12px}
+.clo-est.changed{border:1px solid var(--color-primary-element);border-radius:var(--border-radius-large);padding:12px 16px}
+.clo-est h4{margin:12px 0 4px;font-size:15px}
+.clo-type{min-width:120px;max-width:190px;margin:0}

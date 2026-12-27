@@ -472,7 +472,11 @@
 			'Customer in CrewLedger': 'Customer names as typed on jobs. Names that differ only in case, punctuation or Inc/LLC count as the same.',
 		},
 		purchasing: {
-			'Material list': 'What the job needs to buy: shape, size, grade, length, quantity. Lines are ticked to ask suppliers for prices or to put on a PO.',
+			'Material list': 'What the job needs to buy. It comes from the job’s estimate (.ods): its Material tab if filled in, else the Material lines of the cost build-up, plus outside work and hardware. When the estimate changes, what’s different shows here and you press Update.',
+			'Supplier type': 'Who sells or does this. The buttons above tick all lines of one type, and only suppliers of that type are offered.',
+			'Asked': 'Suppliers who were sent a quote request with this line.',
+			'Types of supplier': 'The kinds of supplier a material line or supplier can have.',
+			'Sells': 'What this supplier sells or does. Set it here, or let CrewLedger remember it when you ask them for a quote.',
 			'Quote requests': 'Price requests sent to suppliers for the ticked material, as an .odt you can edit and a PDF to email, both filed in the job’s Purchasing folder. No customer name on them.',
 			'Purchase orders': 'Orders to suppliers. Each gets a PDF, emailed to the supplier from here; receiving and the supplier’s invoices are tracked against it.',
 			'Overwrite what’s already on the list with the sheet’s values': 'Normally suppliers already on the list only get empty fields filled in. With this ticked, the sheet’s contact, address and account numbers replace what’s on the list.',
@@ -2004,6 +2008,7 @@
 			state.editing === 'job' && state.draft.id && ['job', 'standing'].includes(state.draft.kind) ? jobBudgetSection() : null,
 			state.editing === 'job' && state.draft.id && ['job', 'standing'].includes(state.draft.kind) ? jobQboSection() : null,
 			state.editing === 'job' && state.draft.id && state.draft.kind !== 'quote' ? h('p', {}, h('button', { onclick: () => purGoJob(state.draft.id) }, 'Material list, quote requests and POs →')) : null,
+			state.editing === 'quote' && state.draft.id && state.draft.status === 'open' ? h('p', {}, h('button', { onclick: () => purGoJob(state.draft.id) }, 'Material list and supplier prices →')) : null,
 			state.editing === 'job' && state.draft.id && state.draft.prevailing ? pwSection() : null,
 			state.editing === 'person' && state.draft.id ? mergeSection() : null,
 			state.editing === 'receipt' ? receiptSection() : null,
@@ -2247,8 +2252,8 @@
 	const PO_STATUS = { open: 'Open', closed: 'Closed', cancelled: 'Cancelled' }
 	const qtyText = (v) => (v === null || v === undefined || v === '' ? '' : String(Number(v)))
 	const flagText = (po) => (po.flag === 'over' ? 'Invoiced more than the PO' : po.flag === 'under' ? 'Invoiced less than the PO' : '')
-	const purJobs = () => state.data.jobs.filter((j) => ['job', 'standing', 'overhead'].includes(j.kind) && (j.status === 'open' || String(j.id) === String(PU().jobId)))
-		.sort((a, b) => (a.companyId - b.companyId) || (a.kind === 'overhead') - (b.kind === 'overhead') || String(a.number).localeCompare(String(b.number)))
+	const purJobs = () => state.data.jobs.filter((j) => (['job', 'standing', 'overhead'].includes(j.kind) || j.kind === 'quote') && (j.status === 'open' || String(j.id) === String(PU().jobId)))
+		.sort((a, b) => (a.companyId - b.companyId) || (a.kind === 'overhead') - (b.kind === 'overhead') || (a.kind === 'quote') - (b.kind === 'quote') || String(a.number).localeCompare(String(b.number)))
 	const errsOf = (r, fallback) => (r.data && (r.data.errors || [r.data.message])) || [fallback]
 
 	async function purLoadJob() {
@@ -2258,6 +2263,12 @@
 		T.data = r.ok ? r.data : null
 		T.err = r.ok ? '' : errsOf(r, 'Couldn’t load purchasing.').join(' ')
 		T.sel = T.sel.filter((id) => T.data && T.data.materials.some((m) => m.id === id))
+		if (T.data) {
+			T.types = T.data.types
+			// Every change starts ticked; ticks taken off stay off while the same file is open.
+			const e = T.data.estimate
+			if (!T.est || T.est.key !== T.jobId + e.etag) T.est = { key: T.jobId + e.etag, off: {}, files: null }
+		}
 		render()
 	}
 	async function purLoadPos() {
@@ -2273,6 +2284,7 @@
 	async function purLoadSuppliers() {
 		const r = await api('GET', '/office-suppliers')
 		PU().suppliers = r.ok ? r.data.suppliers : []
+		if (r.ok) PU().types = r.data.types
 		render()
 	}
 	function purGoJob(jobId) {
@@ -2305,33 +2317,42 @@
 		const job = jobById(Number(T.jobId))
 		const picker = h('div', { class: 'clo-toolbar' },
 			h('select', { 'aria-label': 'Job for purchasing', onchange: (e) => { T.jobId = e.target.value; T.sel = []; T.rfq = null; T.msg = ''; state.editing = null; purLoadJob() } },
-				h('option', { value: '' }, 'Pick a job, standing job or overhead code (stock)…'),
+				h('option', { value: '' }, 'Pick a job, open quote, standing job or overhead code (stock)…'),
 				purJobs().map((j) => h('option', { value: String(j.id), selected: String(j.id) === String(T.jobId) },
-					`${companyName(j.companyId)} ${j.number} ${j.kind === 'overhead' ? '(stock) ' + (j.description || '') : (j.customer || '') + ' ' + (j.description || '')}`))))
-		if (!T.jobId) return [picker, h('p', { class: 'clo-hint' }, 'The material list, quote requests and POs are kept per job. Stock bought for the shop goes on an overhead code.')]
+					`${companyName(j.companyId)} ${j.number} ${j.kind === 'quote' ? '(quote) ' : ''}${j.kind === 'overhead' ? '(stock) ' + (j.description || '') : (j.customer || '') + ' ' + (j.description || '')}`))))
+		if (!T.jobId) return [picker, h('p', { class: 'clo-hint' }, 'The material list, quote requests and POs are kept per job. An open quote can have a list and requests too, to price it; they move to the job when it’s won. Stock bought for the shop goes on an overhead code.')]
 		if (!d) return [picker, h('p', {}, 'Loading…')]
+		// Columns no line uses are left out, so the list fits beside a panel.
+		const extra = [['weight', 'Weight (lb)'], ['parts', 'Parts'], ['note', 'Note']].filter(([k]) => d.materials.some((m) => m[k]))
 		const allSel = d.materials.length > 0 && d.materials.every((m) => T.sel.includes(m.id))
 		const toggle = (id) => { T.sel = T.sel.includes(id) ? T.sel.filter((x) => x !== id) : T.sel.concat([id]); render() }
 		return [
 			picker,
 			!d.hasFolder ? h('div', { class: 'clo-note' }, `${job ? job.number : 'This job'} has no office folder and its company has no purchasing or receipts folder, so quote requests and POs can’t be filed yet. Set “Purchasing folder” on the Companies tab or link the job’s office folder.`) : null,
 			h('h3', {}, 'Material list'),
+			purEstimate(),
+			purTypeButtons(),
 			h('table', { class: 'clo-table' },
 				h('thead', {}, h('tr', {},
 					h('th', {}, h('input', { type: 'checkbox', 'aria-label': 'Tick all material lines', checked: allSel, onchange: () => { T.sel = allSel ? [] : d.materials.map((m) => m.id); render() } })),
-					['Shape', 'Size', 'Grade', 'Length', 'Qty', 'Unit', 'Weight (lb)', 'Parts', 'Note', 'On PO'].map((c) => h('th', {}, c)))),
+					['Shape', 'Size', 'Grade', 'Length', 'Qty', 'Unit', 'Supplier type'].concat(extra.map(([, l]) => l), ['Asked', 'On PO']).map((c) => h('th', {}, c)))),
 				h('tbody', {}, d.materials.length === 0
-					? h('tr', {}, h('td', { colspan: 11, class: 'clo-empty' }, 'No material yet. Add lines one by one or paste them from a spreadsheet.'))
-					: d.materials.map((m) => h('tr', { class: state.editing === 'material' && state.draft && state.draft.id === m.id ? 'sel' : '', tabindex: 0, onclick: () => purEditMaterial(m), onkeydown: (e) => { if (e.key === 'Enter') purEditMaterial(m) } },
+					? h('tr', {}, h('td', { colspan: 13, class: 'clo-empty' }, d.estimate.state === 'new' ? 'Nothing here yet. Add the estimate’s lines above.' : 'No material yet. It fills from the job’s estimate (.ods); you can also add lines one by one or paste them from a spreadsheet.'))
+					: d.materials.map((m) => h('tr', { class: state.editing === 'material' && state.draft && state.draft.id === m.id ? 'sel' : '', tabindex: 0, onclick: () => purEditMaterial(m), onkeydown: (e) => { if (e.key === 'Enter' && e.target.tagName === 'TR') purEditMaterial(m) } },
 						h('td', { onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', 'aria-label': 'Tick ' + m.description, checked: T.sel.includes(m.id), onchange: () => toggle(m.id) })),
-						[m.shape, m.size, m.grade, m.length, qtyText(m.qty), m.unit, qtyText(m.weight), m.parts, m.note].map((v) => h('td', {}, v ?? '')),
+						m.item ? h('td', { colspan: 4 }, m.item + (m.length ? ' × ' + m.length : ''), purFlag(m))
+							: [m.shape, m.size, m.grade].map((v) => h('td', {}, v ?? '')).concat([h('td', {}, m.length ?? '', purFlag(m))]),
+						h('td', {}, qtyText(m.qty)), h('td', {}, m.unit ?? ''),
+						h('td', { onclick: (e) => e.stopPropagation() }, purTypeSelect(m)),
+						extra.map(([k]) => h('td', {}, (k === 'weight' ? qtyText(m.weight) : m[k]) ?? '')),
+						h('td', { class: 'clo-hint' }, (m.askedOf || []).join(', ')),
 						h('td', {}, (m.orderedOn || []).join(', ')))))),
 			h('div', { class: 'clo-toolbar', style: 'margin-top:8px' },
 				h('button', { onclick: () => purEditMaterial(null) }, '+ Add line'),
 				h('button', { onclick: () => { T.pasting = !T.pasting; render() } }, 'Paste from a spreadsheet'),
-				h('button', { disabled: T.sel.length === 0, onclick: () => { T.rfq = { supplierIds: [], shipTo: 'shop', shipAddress: d.shopAddress, needBy: '', note: '' }; render() } }, `Ask for a quote (${T.sel.length})`),
-				h('button', { disabled: T.sel.length === 0, onclick: () => purNewPo(d.materials.filter((m) => T.sel.includes(m.id)).map((m) => ({ materialId: m.id, description: m.description, qty: qtyText(m.qty), unit: m.unit || 'ea', price: '' })), null, null) }, `New PO from ticked lines (${T.sel.length})`),
-				h('button', { class: 'primary', onclick: () => purNewPo([{ description: '', qty: '', unit: 'ea', price: '' }], null, null) }, '+ New PO')),
+				h('button', { disabled: T.sel.length === 0, onclick: () => { T.rfq = { supplierIds: [], shipTo: 'shop', shipAddress: d.shopAddress, needBy: '', note: '', remember: true, others: false }; render() } }, `Ask for a quote (${T.sel.length})`),
+				d.kind === 'quote' ? h('span', { class: 'clo-hint' }, 'POs are made once the quote is won.') : h('button', { disabled: T.sel.length === 0, onclick: () => purNewPo(d.materials.filter((m) => T.sel.includes(m.id)).map((m) => ({ materialId: m.id, description: m.description, qty: qtyText(m.qty), unit: m.unit || 'ea', price: '' })), null, null) }, `New PO from ticked lines (${T.sel.length})`),
+				d.kind === 'quote' ? null : h('button', { class: 'primary', onclick: () => purNewPo([{ description: '', qty: '', unit: 'ea', price: '' }], null, null) }, '+ New PO')),
 			T.pasting ? h('div', { class: 'clo-field' },
 				h('label', { for: 'clo-pur-paste' }, 'Paste lines: shape, size, grade, length, qty, unit, weight, parts, note (columns copied from a spreadsheet, or commas)'),
 				h('textarea', { id: 'clo-pur-paste', 'data-spell': 'off', rows: 5, oninput: (e) => { T.paste = e.target.value } }, T.paste || ''),
@@ -2350,7 +2371,7 @@
 			T.rfq ? purRfqForm() : null,
 			h('h3', { style: 'margin-top:24px' }, 'Quote requests'),
 			d.rfqs.length === 0 ? h('p', { class: 'clo-hint' }, 'None yet. Tick material lines and press “Ask for a quote”.') : table([
-				['Date', (r) => fmtDay(new Date(r.createdAt * 1000).toISOString().slice(0, 10))],
+				['Date', (r) => fmtDay(new Date(r.createdAt * 1000).toLocaleDateString('en-CA'))],
 				['Supplier', (r) => r.supplierName || ''],
 				['Lines', (r) => String(r.lineList.length)],
 				['Needed by', (r) => fmtDay(r.needBy)],
@@ -2358,33 +2379,130 @@
 					h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/rfq/' + r.id), onclick: (e) => e.stopPropagation() }, '.odt')]],
 				['Emailed', (r) => mailedCell(r.emails)],
 				['', (r) => h('button', { onclick: (e) => { e.stopPropagation(); mailOpen([{ kind: 'rfq', id: r.id }]) } }, 'Email')],
-				['', (r) => h('button', { onclick: (e) => { e.stopPropagation(); purNewPo(r.lineList.map((l) => ({ materialId: l.materialId, description: [l.material, l.length ? '× ' + l.length : '', l.note ? '— ' + l.note : ''].filter(Boolean).join(' '), qty: l.qty, unit: l.unit || 'ea', price: '' })), r.supplierId, r.id, r) } }, 'Make PO from this')],
+				['', (r) => d.kind === 'quote' ? '' : h('button', { onclick: (e) => { e.stopPropagation(); purNewPo(r.lineList.map((l) => ({ materialId: l.materialId, description: [l.material, l.length ? '× ' + l.length : '', l.note ? '— ' + l.note : ''].filter(Boolean).join(' '), qty: l.qty, unit: l.unit || 'ea', price: '' })), r.supplierId, r.id, r) } }, 'Make PO from this')],
 			], d.rfqs, () => {}),
-			h('h3', { style: 'margin-top:24px' }, 'Purchase orders'),
-			purPoTable(d.pos),
+			d.kind === 'quote' ? null : [h('h3', { style: 'margin-top:24px' }, 'Purchase orders'), purPoTable(d.pos)],
 		]
+	}
+
+	// --- the list and the estimate; supplier types (06; 0.8.3) ----------------------------------------
+	const typeName = (id) => ((PU().types || []).find((t) => t.id === id) || { name: '' }).name
+	function purFlag(m) {
+		if (!m.estFlag) return null
+		return h('div', { class: 'clo-warn', onclick: (e) => e.stopPropagation() }, m.estFlag, ' ', h('button', { onclick: async () => { await api('POST', '/office-material-seen', { id: m.id }); await purLoadJob() } }, 'OK, seen'))
+	}
+	function purTypeSelect(m) {
+		return h('select', { class: 'clo-type', 'aria-label': 'Supplier type for ' + m.description, onchange: async (e) => {
+			const r = await api('POST', '/office-material', { data: { id: m.id, type: e.target.value } })
+			if (!r.ok) PU().err = errsOf(r, 'Could not save.').join(' ')
+			await purLoadJob()
+		} }, h('option', { value: '' }, '–'), (PU().types || []).map((t) => h('option', { value: t.id, selected: t.id === m.type }, t.name)))
+	}
+	/** One button per type on the list: ticks its lines, those already on a PO left out. */
+	function purTypeButtons() {
+		const T = PU()
+		const free = T.data.materials.filter((m) => !m.orderedOn.length)
+		const kinds = (T.types || []).map((t) => t.id).filter((t) => free.some((m) => m.type === t))
+		if (free.some((m) => !m.type)) kinds.push(null)
+		if (!free.length || (kinds.length === 1 && kinds[0] === null)) return null
+		return h('div', { class: 'clo-toolbar', role: 'group', 'aria-label': 'Tick lines by supplier type' }, h('span', { class: 'clo-hint' }, 'Tick by type:'), kinds.map((t) => {
+			const ids = free.filter((m) => (m.type || null) === t).map((m) => m.id)
+			const on = T.sel.length === ids.length && ids.every((id) => T.sel.includes(id))
+			return h('button', { class: on ? 'primary' : '', 'aria-pressed': on ? 'true' : 'false', onclick: () => { T.sel = on ? [] : ids; render() } }, `${t ? typeName(t) : 'No type'} (${ids.length})`)
+		}))
+	}
+	function purEstimate() {
+		const T = PU()
+		const e = T.data.estimate
+		const X = T.est
+		const post = async (path, body, msg) => {
+			state.saving = true; T.err = ''; render()
+			const r = await api('POST', path, { jobId: Number(T.jobId), ...body })
+			state.saving = false
+			if (r.ok) T.msg = msg ? msg(r.data) : ''
+			await purLoadJob()
+			if (!r.ok) { T.err = errsOf(r, 'That didn’t work.').join(' '); render() }
+			return r
+		}
+		const pick = e.canPick ? h('button', { disabled: state.saving, onclick: async () => {
+			if (X.files) { X.files = null; render(); return }
+			const r = await api('POST', '/office-estimate/file', { jobId: Number(T.jobId) })
+			X.files = r.ok ? r.data.files : []
+			render()
+		} }, e.file ? 'Use another file' : 'Pick the estimate') : null
+		const files = X.files ? h('div', { class: 'clo-field' }, h('span', {}, 'Which spreadsheet is the estimate?'),
+			X.files.length ? X.files.map((f) => h('button', { disabled: state.saving || f.lines === 0, onclick: () => { X.files = null; post('/office-estimate/file', { fileId: f.id }) } }, `${f.name} (${f.lines ? f.lines + ' lines to buy' : 'nothing to buy found'})`)) : h('p', { class: 'clo-hint' }, 'No .ods in the job’s folder.')) : null
+		const notes = e.notes.map((n) => h('p', { class: 'clo-hint' }, n))
+		const again = e.skipped ? h('button', { disabled: state.saving, onclick: () => post('/office-estimate/again', {}) }, `Show the ${e.skipped} left out`) : null
+		if (!e.changes.length) {
+			const say = e.state === 'current' ? `Up to date with “${e.file.name}”.` : e.state === 'none' && !e.notes.length ? 'No estimate (.ods) with lines to buy was found in the job’s folder.' : ''
+			if (T.data.kind === 'overhead') return null
+			return h('div', { class: 'clo-est' }, say ? h('span', { class: 'clo-hint' }, say) : null, notes, h('div', { class: 'clo-actions' }, e.file ? h('button', { disabled: state.saving, onclick: () => purLoadJob() }, 'Check again') : null, pick, again), files)
+		}
+		const first = e.state === 'new'
+		const able = e.changes.filter((c) => !c.onPo.length)
+		const taken = able.filter((c) => !X.off[c.id])
+		const tick = (c) => (c.onPo.length ? h('span', { class: 'clo-hint' }, 'stays') : h('input', { type: 'checkbox', 'aria-label': 'Take ' + c.what, checked: !X.off[c.id], onchange: () => { X.off[c.id] = !X.off[c.id]; render() } }))
+		const rows = (kind, title, what) => {
+			const l = e.changes.filter((c) => c.kind === kind)
+			return l.length ? [h('h4', {}, `${title} (${l.length})`), h('table', { class: 'clo-table' }, h('tbody', {}, l.map((c) => h('tr', {}, h('td', { style: 'width:44px' }, tick(c)), h('td', {}, c.what, c.info ? h('div', { class: 'clo-hint' }, c.info) : null), h('td', {}, what(c))))))] : null
+		}
+		return h('div', { class: 'clo-est changed' },
+			h('p', {}, h('strong', {}, first ? `“${e.file.name}” has ${e.changes.length} lines to buy` : `“${e.file.name}” has changed`), e.units ? `, for ${qtyText(e.units)} unit${e.units === 1 ? '' : 's'}` : '', first ? '.' : '. The list below stays as it is until you press Update.'),
+			notes,
+			rows('new', first ? 'To add' : 'New', (c) => [h('strong', {}, c.qty), c.type ? h('div', { class: 'clo-hint' }, typeName(c.type)) : h('div', { class: 'clo-warn' }, 'no supplier type')]),
+			rows('changed', 'Different', (c) => [c.fields.map((f) => h('div', {}, `${f.field}: ${f.from || 'empty'} → `, h('strong', {}, f.to || 'empty'), f.here !== null ? h('span', { class: 'clo-warn' }, ` (changed here to ${f.here || 'empty'})`) : null)), c.onPo.length ? h('div', { class: 'clo-warn' }, 'On PO ' + c.onPo.join(', ') + ': the line stays and gets a flag') : null]),
+			rows('gone', 'No longer in the estimate', (c) => (c.onPo.length ? h('span', { class: 'clo-warn' }, 'On PO ' + c.onPo.join(', ') + ': the line stays and gets a flag') : 'comes off the list')),
+			h('div', { class: 'clo-actions' },
+				h('button', { class: 'primary', disabled: state.saving, onclick: () => post('/office-estimate/apply', { etag: e.etag, take: taken.map((c) => c.id) }, (d) => [d.added ? `${d.added} added` : '', d.changed ? `${d.changed} updated` : '', d.removed ? `${d.removed} taken off` : '', d.flagged ? `${d.flagged} flagged` : ''].filter(Boolean).join(', ') || 'Nothing changed in the list') }, state.saving ? 'Updating…' : first ? `Add these lines (${taken.length})` : `Update the list (${taken.length + e.changes.length - able.length})`),
+				pick, again),
+			taken.length < able.length ? h('p', { class: 'clo-hint' }, 'Unticked ones are left as they are here, and aren’t offered again until the estimate changes them.') : null,
+			files)
+	}
+	function purTypesEditor() {
+		const T = PU()
+		const E = T.tedit
+		return h('details', { class: 'clo-chat', open: !!E, ontoggle: (e) => { if (e.target.open && !T.tedit) { T.tedit = { list: (T.types || []).map((t) => ({ ...t })).concat([{ name: '' }]), err: [] }; render() } else if (!e.target.open && T.tedit) T.tedit = null } },
+			h('summary', {}, 'Types of supplier'),
+			E ? [h('p', { class: 'clo-hint' }, 'Used on material lines and suppliers, for every company. Change a name, empty one to take it off (only when nothing uses it), or add one at the end.'),
+				E.list.map((t, i) => h('div', { class: 'clo-field' }, h('input', { 'aria-label': 'Type ' + (i + 1), value: t.name, oninput: (e) => { t.name = e.target.value } }))),
+				E.err.length ? h('div', { class: 'clo-err', role: 'alert' }, E.err.map((x) => h('div', {}, x))) : null,
+				h('div', { class: 'clo-actions' }, h('button', { onclick: () => { E.list.push({ name: '' }); render() } }, '+ Type'),
+					h('button', { class: 'primary', disabled: state.saving, onclick: async () => {
+						const r = await api('POST', '/office-supplier-types', { types: E.list })
+						if (!r.ok) { E.err = errsOf(r, 'Could not save.'); render(); return }
+						T.types = r.data.types; T.tedit = null; T.msg = 'Supplier types saved.'
+						await purLoadSuppliers()
+					} }, 'Save types'))] : null)
 	}
 
 	function purRfqForm() {
 		const T = PU()
 		const R = T.rfq
 		const d = T.data
+		const kinds = [...new Set(d.materials.filter((m) => T.sel.includes(m.id)).map((m) => m.type).filter(Boolean))]
+		const fit = d.suppliers.filter((x) => x.types.some((t) => kinds.includes(t)))
+		const shown = R.others || !fit.length ? d.suppliers : d.suppliers.filter((x) => fit.includes(x) || R.supplierIds.includes(x.id))
 		const make = async (email) => {
 			state.saving = true; render()
-			const r = await api('POST', '/office-rfq', { data: { jobId: Number(T.jobId), supplierIds: R.supplierIds, materialIds: T.sel, shipTo: R.shipTo, shipAddress: R.shipAddress, needBy: R.needBy, note: R.note } })
+			const r = await api('POST', '/office-rfq', { data: { jobId: Number(T.jobId), supplierIds: R.supplierIds, materialIds: T.sel, remember: R.remember, shipTo: R.shipTo, shipAddress: R.shipAddress, needBy: R.needBy, note: R.note } })
 			state.saving = false
 			const made = (r.data && r.data.rfqs) || []
 			T.msg = made.length ? `Made ${made.length} quote request(s): ` + made.map((x) => x.filePath).join('; ') : ''
 			T.err = r.data && r.data.errors && r.data.errors.length ? r.data.errors.join(' ') : ''
-			if (made.length) T.rfq = null
+			if (made.length) { T.rfq = null; T.sel = [] }
 			await purLoadJob()
 			if (email && made.length) mailOpen(made.map((x) => ({ kind: 'rfq', id: x.id })))
 		}
 		return h('div', { class: 'clo-chat' },
 			h('h4', {}, `Quote request for ${T.sel.length} line(s)`),
 			d.suppliers.length === 0 ? h('p', { class: 'clo-warn' }, 'No suppliers are ticked for this company yet. Add them under Purchasing › Suppliers.') : null,
-			h('div', { class: 'clo-field' }, h('span', {}, 'Ask these suppliers (one request each)'),
-				d.suppliers.map((s) => h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', checked: R.supplierIds.includes(s.id), onchange: () => { R.supplierIds = R.supplierIds.includes(s.id) ? R.supplierIds.filter((x) => x !== s.id) : R.supplierIds.concat([s.id]); render() } }), ' ', s.name))),
+			h('div', { class: 'clo-field' }, h('span', {}, 'Ask these suppliers (one request each)' + (kinds.length ? ': ' + kinds.map(typeName).join(', ') : '')),
+				fit.length === 0 && d.suppliers.length ? h('p', { class: 'clo-hint' }, 'No supplier is marked for this yet. Pick from all of them; the tick below remembers it for next time.') : null,
+				shown.map((x) => h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', checked: R.supplierIds.includes(x.id), onchange: () => { R.supplierIds = R.supplierIds.includes(x.id) ? R.supplierIds.filter((y) => y !== x.id) : R.supplierIds.concat([x.id]); render() } }), ' ', x.name)),
+				fit.length && fit.length < d.suppliers.length ? h('button', { style: 'align-self:flex-start', onclick: () => { R.others = !R.others; render() } }, R.others ? 'Only the ones that fit' : `Show the other ${d.suppliers.length - fit.length}`) : null,
+				kinds.length > 1 ? h('p', { class: 'clo-warn' }, 'The ticked lines are of more than one type. Each supplier gets all of them.') : null),
+			kinds.length === 1 && R.supplierIds.some((id) => !fit.some((x) => x.id === id)) ? h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', checked: R.remember, onchange: (e) => { R.remember = e.target.checked } }), ` Remember that they do ${typeName(kinds[0]).toLowerCase()}`) : null,
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rfq-ship' }, 'Ship to'),
 				h('select', { id: 'clo-rfq-ship', onchange: (e) => { R.shipTo = e.target.value; R.shipAddress = R.shipTo === 'site' ? d.siteAddress : R.shipTo === 'shop' ? d.shopAddress : ''; render() } },
 					Object.entries(SHIP).map(([k, l]) => h('option', { value: k, selected: R.shipTo === k }, l)))),
@@ -2441,16 +2559,19 @@
 		return [
 			h('div', { class: 'clo-toolbar' },
 				h('input', { 'aria-label': 'Search suppliers', placeholder: 'Name, contact, phone', value: T.sq || '', oninput: (e) => { T.sq = e.target.value; render() } }),
+				h('select', { 'aria-label': 'Supplier type', onchange: (e) => { T.stype = e.target.value; render() } }, h('option', { value: '' }, 'All types'), (T.types || []).map((t) => h('option', { value: t.id, selected: T.stype === t.id }, t.name)), h('option', { value: '-', selected: T.stype === '-' }, 'Not set')),
 				h('button', { class: 'primary', onclick: () => purEditSupplier(null) }, '+ Add supplier')),
 			h('p', { class: 'clo-hint' }, 'One list for every company. Tick the companies that buy from each supplier; a supplier that won’t ship to a company just isn’t ticked for it (say why in the notes). Suppliers are never removed, only marked not active.'),
 			table([
 				['Name', (s) => h('strong', {}, s.name)],
 				['Contact', (s) => s.contact || ''],
+				['Sells', (s) => s.types.map(typeName).join(', ') || h('span', { class: 'clo-hint' }, 'not set')],
 				['Phone', (s) => s.phone || ''],
 				['Email', (s) => s.email || ''],
 				['Buys here', (s) => buys(s) || h('span', { class: 'clo-warn' }, 'no company ticked')],
 				['', (s) => (s.active ? '' : 'not active')],
-			], T.suppliers.filter((s) => !T.sq || [s.name, s.contact, s.phone, s.email].some((v) => v && v.toLowerCase().includes(T.sq.toLowerCase()))), purEditSupplier, state.editing === 'supplier' && state.draft ? state.draft.id : null),
+			], T.suppliers.filter((s) => !T.stype || (T.stype === '-' ? !s.types.length : s.types.includes(T.stype))).filter((s) => !T.sq || [s.name, s.contact, s.phone, s.email].some((v) => v && v.toLowerCase().includes(T.sq.toLowerCase()))), purEditSupplier, state.editing === 'supplier' && state.draft ? state.draft.id : null),
+			purTypesEditor(),
 			h('h3', { style: 'margin-top:24px' }, 'Load suppliers from a spreadsheet'),
 			h('p', { class: 'clo-hint' }, 'A .csv, .ods or .xlsx with a heading row: Name (or Supplier / Vendor), and any of Contact, Email, Phone, Address (or Street, City, State, Zip), Account number, Notes. A QuickBooks vendor list works. Suppliers already on the list only get empty fields filled in, unless you tick Overwrite.'),
 			h('input', { type: 'file', accept: '.csv,.ods,.xlsx,.txt,text/csv', 'aria-label': 'Supplier spreadsheet', onchange: (e) => { I.file = e.target.files[0] || null; I.result = null; render() } }),
@@ -2488,12 +2609,16 @@
 		const f = (k, label, hint) => field([k, label, 'text', hint])
 		return h('aside', { class: 'clo-panel', 'aria-label': 'Material line' },
 			h('h3', {}, d.id ? 'Material line' : 'New material line'),
+			d.estSrc ? h('div', { class: 'clo-note' }, h('p', {}, 'From the estimate: ' + (d.estText || '')), d.estInfo ? h('p', { class: 'clo-hint' }, 'Its notes, for the office only: ' + d.estInfo) : null,
+				h('p', { class: 'clo-hint' }, 'What you change here stays until the estimate changes that same thing.')) : null,
+			d.item || d.estSrc === 'cost' || d.estSrc === 'hardware' ? field(['item', 'Item, as suppliers see it', 'textarea']) : null,
 			f('shape', 'Shape', 'e.g. W, HSS, angle, plate, round bar, sheet'),
 			f('size', 'Size or stock size', 'e.g. 8x31, 4x4x1/4, 2" dia'),
 			f('grade', 'Grade', 'e.g. A992, A36, 6061-T6, 304'),
 			f('length', 'Length', 'e.g. 20\', 240", 4x8'),
 			f('qty', 'Quantity'),
 			f('unit', 'Unit', 'ea, ft, lb, sheet…'),
+			field(['type', 'Supplier type', 'select', [['', 'Not set']].concat((PU().types || []).map((t) => [t.id, t.name]))]),
 			f('weight', 'Weight (lb)', 'Optional'),
 			f('parts', 'Part count', 'Machining: how many parts from this stock'),
 			field(['note', 'Note', 'textarea']),
@@ -2529,7 +2654,7 @@
 		state.editing = 'supplier'
 		state.errors = []
 		state.notes = []
-		state.draft = s ? { ...s, buysFor: { ...(s.buysFor || {}) }, termsFor: { ...(s.termsFor || {}) } } : { active: true, buysFor: {}, termsFor: {} }
+		state.draft = s ? { ...s, buysFor: { ...(s.buysFor || {}) }, termsFor: { ...(s.termsFor || {}) } } : { active: true, buysFor: {}, termsFor: {}, types: [] }
 		render()
 	}
 	function supplierPanel() {
@@ -2541,6 +2666,8 @@
 			field(['email', 'Email', 'text']),
 			field(['phone', 'Phone', 'text']),
 			field(['address', 'Address', 'textarea']),
+			h('div', { class: 'clo-field' }, h('span', {}, 'What they sell or do'),
+				(PU().types || []).map((t) => h('label', { class: 'clo-check' }, h('input', { type: 'checkbox', checked: (d.types || []).includes(t.id), onchange: (e) => { d.types = e.target.checked ? (d.types || []).concat([t.id]) : d.types.filter((x) => x !== t.id) } }), ' ', t.name))),
 			h('div', { class: 'clo-field' }, h('span', {}, 'Which companies buy here, and their account number'),
 				state.data.companies.map((c) => {
 					const k = String(c.id)
@@ -2765,12 +2892,12 @@
 			emails.map((e) => h('details', { class: 'clo-mail' },
 				h('summary', { class: e.state === 'sent' ? '' : 'clo-warn' }, `${MAIL_STATE[e.state]} · ${mailTime(e.at)} · ${e.by || ''} to ${e.to}`),
 				e.note ? h('p', { class: 'clo-warn' }, e.note) : null,
-				h('p', { class: 'clo-hint' }, `From ${e.from} · ${e.fileName}`),
+				h('p', { class: 'clo-hint' }, `From ${e.from} · ${[e.fileName].concat(e.attached || []).join(', ')}`),
 				h('p', {}, h('strong', {}, e.subject)),
 				h('p', { class: 'clo-mailbody' }, e.body))))
 	}
 	/** Open the message for the first of these papers; the rest follow as each is sent or skipped. */
-	async function mailOpen(queue, useEdited) {
+	async function mailOpen(queue, useEdited, picked) {
 		const T = PU()
 		const [first] = queue
 		state.saving = true; render()
@@ -2784,7 +2911,7 @@
 		}
 		const a = r.data
 		const kept = useEdited !== undefined && T.mail ? { to: T.mail.to, subject: T.mail.subject, body: T.mail.body, account: T.mail.account } : {}
-		T.mail = { ...a, ...kept, queue, saveAddress: false, token: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2) }
+		T.mail = { ...a, ...kept, queue, saveAddress: false, pick: (picked || (useEdited !== undefined && T.mail ? T.mail.pick : [])).filter((id) => a.drawings.some((f) => f.id === id)), token: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2) }
 		T.mailErr = []
 		state.errors = []
 		state.notes = []
@@ -2799,9 +2926,21 @@
 		state.editing = null
 		if (T.view === 'job' && T.jobId) await purLoadJob()
 		else if (T.view === 'pos') await purLoadPos()
-		if (rest.length) return mailOpen(rest)
+		if (rest.length) return mailOpen(rest, undefined, M.pick)
 		if (M.kind === 'po') return purOpenPo(M.id)
 		render()
+	}
+	const mb = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1000)) + ' KB')
+	function mailDrawings(M) {
+		const picked = M.drawings.filter((f) => M.pick.includes(f.id))
+		const size = picked.reduce((a, f) => a + f.size, 0)
+		const over = size > M.maxBytes || picked.length > M.maxDrawings
+		return h('details', { class: 'clo-field', open: !!M.dOpen, ontoggle: (e) => { M.dOpen = e.target.open } },
+			h('summary', {}, picked.length ? `Drawings: ${picked.length} attached, ${mb(size)}` : 'Attach drawings from the job’s folder'),
+			over ? h('div', { class: 'clo-err' }, `Too much for one email: at most ${M.maxDrawings} drawings and ${mb(M.maxBytes)} in all.`) : null,
+			M.drawings.length ? [h('p', { class: 'clo-hint' }, 'A drawing’s title block may name your customer. Papers that look like quotes or costs are at the end.'),
+				M.drawings.map((f) => h('label', { class: 'clo-check', title: f.folder }, h('input', { type: 'checkbox', checked: M.pick.includes(f.id), onchange: () => { M.pick = M.pick.includes(f.id) ? M.pick.filter((x) => x !== f.id) : M.pick.concat([f.id]); render() } }), ' ', f.name, h('span', { class: f.pricey ? 'clo-warn' : 'clo-hint' }, ` ${mb(f.size)}${f.pricey ? ' · looks like a priced paper' : ''}`)))]
+				: h('p', { class: 'clo-hint' }, 'No drawings (PDF, DWG, DXF, STEP, pictures) in the job’s folders that you can open.'))
 	}
 	function supMailPanel() {
 		const T = PU()
@@ -2812,8 +2951,10 @@
 		const send = async () => {
 			const again = M.already.length > 0
 			if (again && !confirm(`${M.file.name} was already emailed to ${M.already[0].to} on ${mailDay(M.already[0].at)}. Send it again?`)) return
+			const odd = M.drawings.filter((f) => M.pick.includes(f.id) && f.pricey)
+			if (odd.length && !confirm(`${odd.map((f) => f.name).join(', ')}: the name looks like a quote, estimate or other paper with your prices. Send it to ${M.supplierName}?`)) return
 			state.saving = true; T.mailErr = []; render()
-			const r = await api('POST', '/office-supplier-mail/send', { data: { kind: M.kind, id: M.id, account: M.account, to: M.to, subject: M.subject, body: M.body, fileId: M.file.id, useEdited: M.useEdited, again, saveAddress: M.saveAddress && single(), token: M.token } })
+			const r = await api('POST', '/office-supplier-mail/send', { data: { drawings: M.pick, kind: M.kind, id: M.id, account: M.account, to: M.to, subject: M.subject, body: M.body, fileId: M.file.id, useEdited: M.useEdited, again, saveAddress: M.saveAddress && single(), token: M.token } })
 			state.saving = false
 			if (!r.ok || r.data.state === 'failed') {
 				T.mailErr = r.ok ? ['It didn’t go. ' + (r.data.note || '')] : errsOf(r, 'Couldn’t tell whether it went. Close this and look at the list before sending again.')
@@ -2849,6 +2990,7 @@
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-m-body' }, 'Message'), h('textarea', { id: 'clo-m-body', rows: 16, oninput: set('body') }, M.body)),
 			h('div', { class: 'clo-field' }, h('span', {}, 'Attached'), h('div', {}, h('a', { class: 'clo-back', href: M.file.url, target: '_blank', rel: 'noopener' }, M.file.name + ' ↗')),
 				M.file.made ? h('span', { class: 'clo-hint' }, 'Just made, so it matches the PO as it is now.') : null),
+			mailDrawings(M),
 			M.edited ? h('div', { class: 'clo-note' },
 				h('p', {}, 'Someone changed this request’s .odt in Files after CrewLedger made it. Those changes aren’t in the PDF.'),
 				[[true, 'Attach the changed .odt'], [false, 'Attach the PDF, without the changes']].map(([v, l]) => h('label', { class: 'clo-check' },

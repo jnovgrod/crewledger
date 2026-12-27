@@ -41,6 +41,7 @@ class SupplierService {
 		private CompanyMapper $companies,
 		private AuditMapper $audit,
 		private ITimeFactory $time,
+		private SupplierTypes $types,
 	) {
 	}
 
@@ -78,7 +79,7 @@ class SupplierService {
 
 	/** @return array<string, mixed> */
 	public function row(Supplier $s): array {
-		return $s->jsonSerialize() + ['buysFor' => self::companiesOf($s), 'termsFor' => self::termsOf($s), 'active' => $s->getActive() !== false];
+		return ['buysFor' => self::companiesOf($s), 'termsFor' => self::termsOf($s), 'types' => $this->types->of($s->getTypes()), 'active' => $s->getActive() !== false] + $s->jsonSerialize();
 	}
 
 	/**
@@ -125,6 +126,15 @@ class SupplierService {
 
 	public function account(Supplier $s, int $companyId): string {
 		return self::companiesOf($s)[(string)$companyId] ?? '';
+	}
+
+	/** This supplier sells this type too (0.8.3). */
+	public function addType(int $id, string $type, string $uid): void {
+		$s = $this->suppliers->getById($id);
+		$have = $s !== null ? $this->types->of($s->getTypes()) : [];
+		if ($s !== null && !in_array($type, $have, true)) {
+			$this->save(['id' => $id, 'types' => array_merge($have, [$type])], $uid);
+		}
 	}
 
 	private function byName(string $name): ?Supplier {
@@ -203,6 +213,10 @@ class SupplierService {
 			// a company no longer ticked loses its terms too
 			$keep = array_intersect_key(json_decode((string)$s->getTerms(), true) ?: [], self::companiesOf($s));
 			$s->setTerms($keep === [] ? null : (json_encode($keep, JSON_FORCE_OBJECT) ?: null));
+		}
+		if (array_key_exists('types', $d)) {
+			$ty = array_values(array_unique(array_filter(array_map(fn ($x) => $this->types->find(is_scalar($x) ? (string)$x : null), is_array($d['types']) ? $d['types'] : []))));
+			$s->setTypes($ty === [] ? null : (string)json_encode($ty));
 		}
 		if (array_key_exists('active', $d)) {
 			$s->setActive(filter_var($d['active'], FILTER_VALIDATE_BOOLEAN));
@@ -407,6 +421,10 @@ class SupplierService {
 					}
 				}
 				$d['termsFor'] = $tm;
+			}
+			// 0.8.3: "types": ["Stainless steel"]; added, never taken away
+			if (is_array($x['types'] ?? null)) {
+				$d['types'] = array_merge($row !== null ? $this->types->of($row->getTypes()) : [], $x['types']);
 			}
 			$r = $this->save($d, $uid);
 			if ($r['errors'] !== []) {

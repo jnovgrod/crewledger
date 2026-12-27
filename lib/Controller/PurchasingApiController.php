@@ -9,11 +9,13 @@ use OCA\CrewLedger\Db\CompanyMapper;
 use OCA\CrewLedger\Db\JobMapper;
 use OCA\CrewLedger\Export\SheetReader;
 use OCA\CrewLedger\Service\EntryService;
+use OCA\CrewLedger\Service\EstimateMaterials;
 use OCA\CrewLedger\Service\PurchaseDocs;
 use OCA\CrewLedger\Service\PurchasingService;
 use OCA\CrewLedger\Service\ReceiptService;
 use OCA\CrewLedger\Service\SetupService;
 use OCA\CrewLedger\Service\SupplierService;
+use OCA\CrewLedger\Service\SupplierTypes;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\ApiRoute;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -36,6 +38,8 @@ class PurchasingApiController extends OCSController {
 		private EntryService $entries,
 		private JobMapper $jobs,
 		private CompanyMapper $companies,
+		private EstimateMaterials $estimates,
+		private SupplierTypes $types,
 		private ?string $userId,
 	) {
 		parent::__construct(Application::APP_ID, $request);
@@ -62,7 +66,7 @@ class PurchasingApiController extends OCSController {
 		if (!$this->office()) {
 			return $this->denied();
 		}
-		return new DataResponse(['suppliers' => $this->suppliers->list()]);
+		return new DataResponse(['suppliers' => $this->suppliers->list(), 'types' => $this->types->list()]);
 	}
 
 	/** @param array<string, mixed> $data */
@@ -109,12 +113,75 @@ class PurchasingApiController extends OCSController {
 		}
 		$c = $this->companies->getById((int)$j->getCompanyId());
 		$sups = array_values(array_filter($this->suppliers->list(true), fn ($s) => array_key_exists((string)$j->getCompanyId(), $s['buysFor'])));
+		try {
+			$estimate = $this->estimates->status($j, (string)$this->userId);
+		} catch (\Throwable $e) {
+			$estimate = ['state' => 'none', 'file' => null, 'changes' => [], 'skipped' => 0, 'canPick' => false, 'notes' => ['The estimate couldn’t be looked at: ' . $e->getMessage()]];
+		}
 		return new DataResponse($this->purchasing->forJob($jobId) + [
+			'kind' => $j->getKind(),
+			'estimate' => $estimate,
+			'types' => $this->types->list(),
 			'suppliers' => $sups,
 			'shopAddress' => $c ? PurchaseDocs::shopAddress($c) : '',
 			'siteAddress' => PurchaseDocs::siteAddress($j),
 			'hasFolder' => (bool)$j->getFolderPath() || ($c !== null && ($c->getPurchasingFolder() || $c->getReceiptsFolder())),
 		]);
+	}
+
+	// --- the list and the estimate (0.8.3) ----------------------------------------------------------
+
+	/** @param list<string> $take the changes to bring in */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-estimate/apply')]
+	public function estimateApply(int $jobId, string $etag, array $take = []): DataResponse {
+		$j = $this->office() ? $this->jobs->getById($jobId) : null;
+		return !$this->office() ? $this->denied() : ($j === null ? new DataResponse(['errors' => ['Unknown job.']], Http::STATUS_NOT_FOUND) : self::reply($this->estimates->apply($j, $etag, $take, (string)$this->userId)));
+	}
+
+	/** The spreadsheets to pick from; with fileId, pick that one. */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-estimate/file')]
+	public function estimateFile(int $jobId, ?int $fileId = null): DataResponse {
+		if (!$this->office()) {
+			return $this->denied();
+		}
+		$j = $this->jobs->getById($jobId);
+		if ($j === null) {
+			return new DataResponse(['errors' => ['Unknown job.']], Http::STATUS_NOT_FOUND);
+		}
+		return $fileId === null ? new DataResponse(['errors' => [], 'files' => $this->estimates->choices($j, (string)$this->userId)]) : self::reply(['errors' => $this->estimates->pick($j, $fileId, (string)$this->userId)]);
+	}
+
+	/** Offer the lines left out before again. */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-estimate/again')]
+	public function estimateAgain(int $jobId): DataResponse {
+		if (!$this->office()) {
+			return $this->denied();
+		}
+		$j = $this->jobs->getById($jobId);
+		if ($j !== null) {
+			$this->estimates->offerAgain($j);
+		}
+		return self::reply(['errors' => $j === null ? ['Unknown job.'] : []]);
+	}
+
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-material-seen')]
+	public function materialSeen(int $id): DataResponse {
+		if (!$this->office()) {
+			return $this->denied();
+		}
+		$this->estimates->clearFlag($id, (string)$this->userId);
+		return self::reply(['errors' => []]);
+	}
+
+	/** @param list<array{id?: ?string, name?: ?string}> $types the whole list as edited */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-supplier-types')]
+	public function supplierTypes(array $types): DataResponse {
+		return $this->office() ? self::reply($this->types->save($types)) : $this->denied();
 	}
 
 	/** @param array<string, mixed> $data */

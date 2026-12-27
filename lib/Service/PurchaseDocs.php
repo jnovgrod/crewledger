@@ -64,6 +64,11 @@ class PurchaseDocs {
 		return trim($j->getNumber() . ($j->getKind() === 'overhead' ? ' (stock)' : ''));
 	}
 
+	/** "Job 5100" or "Quote AB26-205": what a supplier is told the request is for (0.8.3). */
+	public static function ref(Job $j): string {
+		return ($j->getKind() === 'quote' ? 'Quote ' : 'Job ') . self::jobRef($j);
+	}
+
 	/** The person's name and email for "Ordered by" / "Asked by". */
 	public function who(string $uid): string {
 		$u = $this->users->get($uid);
@@ -186,7 +191,7 @@ class PurchaseDocs {
 		$w->para(implode("\n", self::addressLines($c)), false, true);
 		$w->heading('Request for quote');
 		$w->labelled('Date:', self::usDate($date));
-		$w->labelled('Our reference:', 'Job ' . self::jobRef($job));
+		$w->labelled('Our reference:', self::ref($job));
 		$w->blank();
 		$to = trim(implode("\n", array_filter([(string)$s->getName(), $s->getContact() ? 'Attn: ' . $s->getContact() : '', (string)$s->getAddress(),
 			implode(' · ', array_filter([(string)$s->getPhone(), (string)$s->getEmail()]))])));
@@ -195,12 +200,12 @@ class PurchaseDocs {
 			$w->labelled('Our account with you:', $account);
 		}
 		$w->blank();
-		$w->para('Please quote the material below: price, lead time and freight.');
+		$w->para('Please quote the items below: price, lead time and freight.');
 		$rows = [];
 		foreach ($lines as $i => $l) {
 			$rows[] = [(string)($i + 1), $l['qty'], $l['unit'], $l['material'], $l['length'], $l['note']];
 		}
-		$w->table(['#', 'Qty', 'Unit', 'Material (shape, size, grade)', 'Length', 'Note'], $rows, [0.8, 1.5, 1.3, 7.0, 2.2, 4.2]);
+		$w->table(['#', 'Qty', 'Unit', 'Item', 'Length', 'Note'], $rows, [0.8, 1.5, 1.3, 7.0, 2.2, 4.2]);
 		$w->blank();
 		$w->labelled('Ship to:', $shipTo);
 		if ($needBy) {
@@ -223,7 +228,7 @@ class PurchaseDocs {
 	 *
 	 * @param list<array{qty: string, unit: string, material: string, length: string, note: string}> $lines
 	 */
-	public function rfqPdf(Company $c, Job $job, Supplier $s, string $account, array $lines, string $shipTo, ?string $needBy, ?string $note, string $date, string $uid): string {
+	public function rfqPdf(Company $c, Job $job, Supplier $s, string $account, array $lines, string $shipTo, ?string $needBy, ?string $note, string $date, string $uid, ?string $ref = null): string {
 		$pdf = new PdfWriter();
 		$L = 40.0;
 		$R = 572.0;
@@ -244,15 +249,15 @@ class PurchaseDocs {
 		$ry = 54.0;
 		$pdf->textRight($R, $ry, 'REQUEST FOR QUOTE', 18, true);
 		$ry += 20;
-		foreach (array_filter(['Date: ' . self::usDate($date), 'Our reference: Job ' . self::jobRef($job), $needBy ? 'Needed by: ' . self::usDate($needBy) : null,
+		foreach (array_filter(['Date: ' . self::usDate($date), 'Our reference: ' . ($ref ?? self::ref($job)), $needBy ? 'Needed by: ' . self::usDate($needBy) : null,
 			$account !== '' ? 'Our account: ' . $account : null]) as $l) {
 			$pdf->textRight($R, $ry, $l, 9.5);
 			$ry += 12;
 		}
 		$y = max($y, $ry) + 12;
-		$footer = function () use ($pdf, $L, $R, $job, &$page): void {
+		$footer = function () use ($pdf, $L, $R, $job, $ref, &$page): void {
 			$pdf->line($L, 752, $R, 752, 0.3);
-			$pdf->text($L, 764, 'Request for quote, job ' . self::jobRef($job), 8);
+			$pdf->text($L, 764, 'Request for quote, ' . lcfirst($ref ?? self::ref($job)), 8);
 			$pdf->textRight($R, 764, 'Page ' . $page, 8);
 		};
 		// A block of text, onto the next page when this one is full.
@@ -273,8 +278,8 @@ class PurchaseDocs {
 		$block((string)$s->getName(), 9.5, true, 0);
 		$block(trim(implode("\n", array_filter([$s->getContact() ? 'Attn: ' . $s->getContact() : '', (string)$s->getAddress(),
 			implode(' · ', array_filter([(string)$s->getPhone(), (string)$s->getEmail()]))]))), 9.5, false, 10);
-		$block('Please quote the material below: price, lead time and freight.', 10, false, 8);
-		$cols = [[$L, '#', 24.0], [$L + 26, 'Qty', 42.0], [$L + 70, 'Unit', 36.0], [$L + 108, 'Material (shape, size, grade)', 210.0], [$L + 322, 'Length', 78.0], [$L + 404, 'Note', $R - $L - 407]];
+		$block('Please quote the items below: price, lead time and freight.', 10, false, 8);
+		$cols = [[$L, '#', 24.0], [$L + 26, 'Qty', 42.0], [$L + 70, 'Unit', 36.0], [$L + 108, 'Item', 210.0], [$L + 322, 'Length', 78.0], [$L + 404, 'Note', $R - $L - 407]];
 		$head = function () use ($pdf, $cols, $L, $R, &$y): void {
 			$pdf->shade($L, $y, $R - $L, 15, 0.88);
 			foreach ($cols as [$x, $t]) {

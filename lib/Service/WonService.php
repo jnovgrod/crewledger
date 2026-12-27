@@ -146,6 +146,12 @@ class WonService {
 			$quote->setWonBy($uid);
 			$this->jobs->update($quote);
 
+			// The quote's material list, supplier requests and estimate link carry on with the job (0.8.3).
+			foreach (['cl_materials', 'cl_rfqs', 'cl_est_links'] as $table) {
+				$qb = $this->db->getQueryBuilder();
+				$qb->update($table)->set('job_id', $qb->createNamedParameter((int)$job->getId()))->where($qb->expr()->eq('job_id', $qb->createNamedParameter((int)$quote->getId())))->executeStatement();
+			}
+
 			$moved = $this->moveHours($quote, $job);
 			$job->setWonSteps(json_encode(['hours' => ['ok' => true, 'msg' => $moved . ' quoting hour entries moved'], 'via' => $via]) ?: null);
 			$job = $this->jobs->update($job);
@@ -452,7 +458,7 @@ class WonService {
 	}
 
 	/** "L26-0412 Estimate.ods" in the job folder, else in the quote folder if it didn't move. */
-	private function findEstimate(Job $job, ?Job $quote, string $uid): ?File {
+	public function findEstimate(Job $job, ?Job $quote, string $uid): ?File {
 		$home = $this->root->getUserFolder($uid);
 		$want = $quote !== null ? $quote->getNumber() . ' Estimate.ods' : null;
 		foreach (array_filter([$job->getFolderPath(), $quote?->getFolderPath()]) as $path) {

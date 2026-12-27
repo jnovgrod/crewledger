@@ -34,6 +34,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setPdfId(?int $pdfId)
  * @method ?string getPdfPath()
  * @method void setPdfPath(?string $pdfPath)
+ * @method ?string getRef()
+ * @method void setRef(?string $ref)
  * @method ?string getCreatedBy()
  * @method void setCreatedBy(?string $createdBy)
  * @method ?int getCreatedAt()
@@ -54,6 +56,7 @@ class Rfq extends Entity implements JsonSerializable {
 	protected $filePath = null;
 	protected $pdfId = null;
 	protected $pdfPath = null;
+	protected $ref = null;
 	protected $createdBy = null;
 	protected $createdAt = null;
 	protected $updatedAt = null;
@@ -71,6 +74,7 @@ class Rfq extends Entity implements JsonSerializable {
 		$this->addType('filePath', 'string');
 		$this->addType('pdfId', 'integer');
 		$this->addType('pdfPath', 'string');
+		$this->addType('ref', 'string');
 		$this->addType('createdBy', 'string');
 		$this->addType('createdAt', 'integer');
 		$this->addType('updatedAt', 'integer');
@@ -91,6 +95,7 @@ class Rfq extends Entity implements JsonSerializable {
 			'filePath' => $this->filePath,
 			'pdfId' => $this->pdfId,
 			'pdfPath' => $this->pdfPath,
+			'ref' => $this->ref,
 			'createdBy' => $this->createdBy,
 			'createdAt' => $this->createdAt,
 			'updatedAt' => $this->updatedAt,
