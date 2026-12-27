@@ -119,10 +119,13 @@ won or lost stack.
 
 ### Estimate totals read when won
 
-`est_total_hours` (hour budget), `est_sell_total` (sold value), `est_markup` (target margin =
-markup ÷ (1 + markup)); also kept: `est_material`, `est_outside`, `est_equipment`, `est_contingency`,
-`est_cost_total`, `est_labor`, `est_units`, `est_hardware_total`, `est_run_cost`. The values are the
-ones the spreadsheet saved, so save the estimate after the last change.
+`est_total_hours` (hour budget), `est_sell_total` (sold value), `est_cost_total` (target margin =
+1 − cost ÷ sell; without it, `est_markup` as markup ÷ (1 + markup)); also kept: `est_material`, `est_outside`, `est_equipment`, `est_contingency`,
+`est_labor`, `est_units`, `est_hardware_total`, `est_run_cost`. The values are the
+ones the spreadsheet saved, so save the estimate after the last change. `est_material`, `est_outside`,
+`est_labor`, `est_equipment` and `est_run_cost` are per unit; the totals are for all `est_units`.
+Build-up lines whose rate is `est_material_tab` or `est_hardware_total` are totals carried over from
+the Material and Hardware tabs; the material list takes the lines on those tabs.
 
 ## Tests
 

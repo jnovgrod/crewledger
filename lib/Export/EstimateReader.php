@@ -12,7 +12,8 @@ namespace OCA\CrewLedger\Export;
  *   Lines of category Material and Outside… count; labor, equipment and run costs don't.
  * - the hardware list: Item, Qty / unit and a part number, no Category.
  * - a Material tab, when it's filled in: Shape, Size, Grade, Length, Qty (or Qty / unit), Unit, Weight,
- *   Parts, Note, Supplier type. It takes the place of the build-up's Material lines.
+ *   Parts, Note, Supplier type. When the build-up carries its total (est_material_tab), both count;
+ *   otherwise it takes the place of the build-up's Material lines.
  * Quantities per unit are multiplied by the number of units (est_units, or a cell named Units).
  *
  * Values are those the spreadsheet saved with its formulas. Notes and prices stay in "info", which
@@ -68,11 +69,16 @@ class EstimateReader {
 				}
 			}
 		}
-		if ($hard !== []) {
-			// The build-up carries the hardware list as one total; its lines are the ones to buy.
+		// The build-up carries the hardware list as one total; its lines are the ones to buy. Without a
+		// link to the list, a line called "Hardware…" is taken for that total.
+		$linked = array_filter($cost, fn ($l) => $l['pointer']) !== [];
+		if ($hard !== [] && !$linked) {
 			$cost = array_filter($cost, fn ($l) => !$l['hardwareTotal']);
 		}
-		if ($mat !== []) {
+		// "Material (see Material tab)": a total carried over from another tab, never a thing to buy.
+		$carried = array_filter($cost, fn ($l) => $l['materialTotal']) !== [];
+		$cost = array_filter($cost, fn ($l) => !$l['materialTotal'] && !$l['pointer']);
+		if ($mat !== [] && !$carried) {
 			$cost = array_filter($cost, fn ($l) => $l['cat'] !== 'material');
 			$notes[] = 'The Material tab is filled in, so its lines are used in place of the build-up’s Material lines.';
 		}
@@ -83,7 +89,7 @@ class EstimateReader {
 		// The same line twice gets its own key.
 		$seen = [];
 		foreach ($lines as &$l) {
-			unset($l['hardwareTotal']);
+			unset($l['hardwareTotal'], $l['materialTotal'], $l['pointer']);
 			$k = $l['src'] . '|' . self::norm($l['text']);
 			$n = $seen[$k] = ($seen[$k] ?? 0) + 1;
 			$l['key'] = mb_substr($k, 0, 480) . ($n > 1 ? '|' . $n : '');
@@ -190,7 +196,9 @@ class EstimateReader {
 			$formulas = implode(' ', array_column($row, 'f'));
 			$out[] = ['src' => 'cost', 'cat' => $kind, 'text' => $text, 'item' => mb_substr(($kind === 'outside' ? $text : self::wording($text)) . $say, 0, 500), 'qty' => $qty, 'unit' => mb_substr($unit, 0, 16),
 				'typeText' => self::text($row, $h, 'type') ?: null, 'info' => implode(' · ', $info) ?: null,
-				'hardwareTotal' => $kind === 'material' && (str_contains($formulas, 'est_hardware_total') || (bool)preg_match('/^hardware\b/i', $text))] + self::blank();
+				'hardwareTotal' => $kind === 'material' && (str_contains($formulas, 'est_hardware_total') || (bool)preg_match('/^hardware\b/i', $text)),
+				'materialTotal' => $kind === 'material' && str_contains($formulas, 'est_material_tab'),
+				'pointer' => $kind === 'material' && str_contains($formulas, 'est_hardware_total')] + self::blank();
 		}
 		return $out;
 	}

@@ -545,7 +545,7 @@ class ReportService {
 				'hours' => round($hours, 2), 'pendingHours' => round($pending, 2), 'siteHours' => round($site, 2), 'hoursOver' => $p['hoursOver'],
 				'otHours' => round((float)($ot['byJob'][$id]['hours'] ?? 0.0), 2),
 				'materials' => round($materials, 2), 'intercompany' => round($inter, 2), 'committed' => round($committed, 2), 'openPos' => $openPos,
-				'estMaterials' => isset($est['est_material']) || isset($est['est_outside']) ? round((float)($est['est_material'] ?? 0) + (float)($est['est_outside'] ?? 0), 2) : null,
+				'estMaterials' => isset($est['est_material']) || isset($est['est_outside']) ? round(((float)($est['est_material'] ?? 0) + (float)($est['est_outside'] ?? 0)) * max(1.0, (float)($est['est_units'] ?? 1)), 2) : null, // per unit in the estimate
 			];
 			if ($withLabor) {
 				$row += ['labor' => round($labor, 2), 'otCost' => round($in['ot'], 2), 'cost' => $p['cost'], 'contribution' => $p['contribution'],

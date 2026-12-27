@@ -443,7 +443,10 @@ class WonService {
 			$job->setSoldValue(round($v['est_sell_total'], 2));
 		}
 		$markup = $v['est_markup'];
-		if ($markup !== null) {
+		if (($v['est_cost_total'] ?? 0) > 0 && ($v['est_sell_total'] ?? 0) > 0) {
+			// Labor sold at a set price can mark a job up more than 100 %, so the totals say it best.
+			$job->setTargetMargin(round(1 - $v['est_cost_total'] / $v['est_sell_total'], 4));
+		} elseif ($markup !== null) {
 			$markup = $markup > 1 ? $markup / 100 : $markup; // 30 or 0.30 both mean 30 %
 			$job->setTargetMargin(round($markup / (1 + $markup), 4));
 		}

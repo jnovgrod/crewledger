@@ -8,6 +8,9 @@
 - **Ask for prices on an open quote**, before the job is won. The list and the requests move to the job when it's won.
 - **Drawings on the email:** attach PDF, DWG, DXF, STEP and picture files from the job's folders to a quote request or PO, up to 20 files and 15 MB. Files that look like quotes or costs are marked and ask first.
 - The list shows which suppliers were asked about each line.
+- **Estimates with Material and Hardware tabs that add up into the build-up** (named totals `est_material_tab` and `est_hardware_total`) are read tab by tab: the carried-over totals are never offered as something to buy, and the build-up's own material lines still count.
+- **Target margin at Won** comes from the estimate's total cost and sell price. A job marked up more than 100 % used to get a margin near zero.
+- **Job profit:** the estimated material and outside work now covers all the units; it was the amount for one.
 
 ## 0.8.2 – 2026-12-26
 - **Email purchase orders and quote requests to suppliers** from CrewLedger. **Email to supplier** on a PO, **Email** on a quote request, or **Make and email** when asking several suppliers: one email each, one after the other. The message is filled in (greeting, number, needed by, your name) and can be changed before it goes.

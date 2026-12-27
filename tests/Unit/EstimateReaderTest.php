@@ -35,4 +35,24 @@ class EstimateReaderTest extends TestCase {
 		$this->assertTrue(JobDrawings::pricey('Customer_Quote_R1.pdf') && JobDrawings::pricey('PO 5100-A.pdf') && JobDrawings::pricey('BuildCost.pdf'));
 		$this->assertFalse(JobDrawings::pricey('Support R2.pdf') || JobDrawings::pricey('Portal frame.dxf'));
 	}
+
+	/** Totals carried over from the Material and Hardware tabs aren't bought; the lines on those tabs are. */
+	public function testCarriedTotals(): void {
+		$cell = fn ($c) => is_array($c) ? '<table:table-cell table:formula="of:=' . $c[1] . '" office:value-type="float" office:value="' . $c[0] . '"><text:p>' . $c[0] . '</text:p></table:table-cell>'
+			: '<table:table-cell' . (is_string($c) ? '' : ' office:value-type="float" office:value="' . $c . '"') . '><text:p>' . $c . '</text:p></table:table-cell>';
+		$sheet = fn (string $n, array $rows) => '<table:table table:name="' . $n . '">' . implode('', array_map(fn ($r) => '<table:table-row>' . implode('', array_map($cell, $r)) . '</table:table-row>', $rows)) . '</table:table>';
+		$read = fn (array $sheets) => array_column(EstimateReader::readContent('<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet>'
+			. implode('', array_map($sheet, array_keys($sheets), $sheets)) . '</office:spreadsheet></office:body></office:document-content>')['lines'], 'text');
+		$head = ['Category', 'Item', 'Qty / unit', 'Unit', 'Rate ($)'];
+		$hw = ['Material', 'Hardware (see Hardware tab)', 1, 'lot', [5, 'est_hardware_total']];
+		$mt = ['Material', 'Material (see Material tab)', 1, 'lot', [90, 'est_material_tab']];
+		$paint = ['Material', 'Paint', 2, 'ea', 40];
+		$steel = [['Shape', 'Size', 'Qty / unit'], ['Angle', 'L3x3', 2]];
+		$bolts = [['Item', 'Part #', 'Qty / unit'], ['Bolt', 'B-1', 4]];
+		$this->assertSame([], $read(['C' => [$head, $mt, $hw]]));
+		$this->assertSame(['Angle L3x3', 'Paint', 'Bolt'], $read(['C' => [$head, $mt, $hw, $paint], 'M' => $steel, 'H' => $bolts]));
+		$this->assertSame(['Angle L3x3'], $read(['C' => [$head, $paint], 'M' => $steel]), 'no link to the Material tab: it takes the place of the Material lines');
+		$this->assertSame(['Hardware misc', 'Bolt'], $read(['C' => [$head, $hw, ['Material', 'Hardware misc', 1, 'lot', 50]], 'H' => $bolts]));
+		$this->assertSame(['Bolt'], $read(['C' => [$head, ['Material', 'Hardware', 1, 'lot', 5]], 'H' => $bolts]));
+	}
 }
