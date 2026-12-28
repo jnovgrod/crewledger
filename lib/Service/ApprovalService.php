@@ -378,7 +378,7 @@ class ApprovalService {
 	 * @param list<int> $ids
 	 * @return array{approved: int, skipped: list<string>}
 	 */
-	public function approve(array $ids, string $uid): array {
+	public function approve(array $ids, string $uid, array $revisions = []): array {
 		$n = 0;
 		$skipped = [];
 		$done = [];
@@ -407,6 +407,11 @@ class ApprovalService {
 					$why = $err;
 					break;
 				}
+				// CL-003: optimistic concurrency.
+				if (isset($revisions[(int)$x->getId()]) && (int)$revisions[(int)$x->getId()] !== (int)$x->getRevision()) {
+					$why = 'entry #' . $x->getId() . ' was changed since you loaded it; please reload';
+					break;
+				}
 			}
 			if ($why !== null) {
 				$skipped[] = $sheet === null ? $why : $sheet . ' wasn’t approved: ' . $why . '.';
@@ -420,6 +425,7 @@ class ApprovalService {
 				$x->setReviewNote(null);
 				$x->setReviewedBy($uid);
 				$x->setReviewedAt($this->time->getTime());
+				$x->setRevision(((int)$x->getRevision()) + 1);
 				$this->entries->update($x);
 				$this->log('entry', $x->getId(), 'approve', $sheet, $uid);
 				$n++;
@@ -429,7 +435,7 @@ class ApprovalService {
 	}
 
 	/** @return list<string> errors */
-	public function sendBack(int $id, string $note, string $uid): array {
+	public function sendBack(int $id, string $note, string $uid, ?int $revision = null): array {
 		$note = trim($note);
 		if ($note === '') {
 			return ['Say what needs fixing.'];
@@ -438,6 +444,10 @@ class ApprovalService {
 		$e = $this->entries->getById($id);
 		if ($e === null) {
 			return ['That entry no longer exists.'];
+		}
+		// CL-003: optimistic concurrency.
+		if ($revision !== null && $revision !== (int)$e->getRevision()) {
+			return ['This entry was changed since you loaded it. Please reload and try again.'];
 		}
 		[$group, $sheet] = $this->group($e);
 		foreach ($group as $x) {
@@ -453,6 +463,7 @@ class ApprovalService {
 			$x->setReviewNote(mb_substr($note, 0, 500));
 			$x->setReviewedBy($uid);
 			$x->setReviewedAt($this->time->getTime());
+			$x->setRevision(((int)$x->getRevision()) + 1);
 			$this->entries->update($x);
 			$this->log('entry', (int)$x->getId(), 'send_back', $note, $uid);
 		}
@@ -464,11 +475,15 @@ class ApprovalService {
 	 *
 	 * @return list<string> errors
 	 */
-	public function unapprove(int $id, string $uid): array {
+	public function unapprove(int $id, string $uid, ?int $revision = null): array {
 		/** @var ?Entry $e */
 		$e = $this->entries->getById($id);
 		if ($e === null || $e->getStatus() !== 'approved') {
 			return ['Only approved entries can be un-approved.'];
+		}
+		// CL-003: optimistic concurrency.
+		if ($revision !== null && $revision !== (int)$e->getRevision()) {
+			return ['This entry was changed since you loaded it. Please reload and try again.'];
 		}
 		[$group, $sheet] = $this->group($e);
 		foreach ($group as $x) {
@@ -483,6 +498,7 @@ class ApprovalService {
 			$x->setStatus('submitted');
 			$x->setReviewedBy(null);
 			$x->setReviewedAt(null);
+			$x->setRevision(((int)$x->getRevision()) + 1);
 			$this->entries->update($x);
 			$this->log('entry', (int)$x->getId(), 'unapprove', $sheet, $uid);
 		}

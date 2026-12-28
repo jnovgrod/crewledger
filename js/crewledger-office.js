@@ -867,16 +867,16 @@
 				h('div', { class: 'clo-actions' },
 					h('button', { class: 'primary', disabled: a.busy, onclick: () => {
 						if (!a.backNote.trim()) { a.err = 'Say what needs fixing before sending it back.'; render(); return }
-						apprDo('/approvals/send-back', { id: e.id, note: a.backNote }, 'Sent back')
+						apprDo('/approvals/send-back', { id: e.id, note: a.backNote, revision: e.revision }, 'Sent back')
 					} }, 'Send back'),
 					h('button', { onclick: () => { a.backId = null; a.backNote = ''; render() } }, 'Cancel')))
 		}
 		const btns = []
-		if (e.status === 'submitted') btns.push(h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/approve', { ids: [e.id] }, 'Approved') }, 'Approve'))
+		if (e.status === 'submitted') btns.push(h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/approve', { ids: [e.id], revisions: { [e.id]: e.revision } }, 'Approved') }, 'Approve'))
 		if (e.status === 'pending_reopen' && e.job) {
 			btns.push(h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/reopen-job', { jobId: e.job.id }, (d) => `Reopened ${e.job.number}; ${d.released} held entries released`) }, 'Reopen job ' + e.job.number))
 		}
-		if (e.status === 'approved') btns.push(h('button', { disabled: a.busy, onclick: () => apprDo('/approvals/unapprove', { id: e.id }, 'Un-approved') }, 'Un-approve'))
+		if (e.status === 'approved') btns.push(h('button', { disabled: a.busy, onclick: () => apprDo('/approvals/unapprove', { id: e.id, revision: e.revision }, 'Un-approved') }, 'Un-approve'))
 		if (e.status !== 'sent_back') btns.push(h('button', { onclick: () => { a.backId = e.id; a.backNote = ''; render(); const t = document.getElementById('clo-backnote'); if (t) t.focus() } }, 'Send back'))
 		return h('div', { class: 'clo-btns' }, btns, fix)
 	}
