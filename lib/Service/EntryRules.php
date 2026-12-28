@@ -44,13 +44,17 @@ class EntryRules {
 		} elseif ($workDate > self::timeOffUntil($today)) {
 			$errors[] = 'Time off can go in through ' . self::timeOffUntil($today) . '.';
 		}
-		if ($hours <= 0 || $hours > self::MAX_HOURS_PER_ENTRY) {
-			$errors[] = 'Hours must be more than 0 and at most 24.';
+		// Time off without pay may be just the day: 0 hours and nothing to explain (0.8.4).
+		$unpaid = PtoService::bucket($job) === 'unpaid';
+		if ($hours < 0 || ($hours <= 0 && !$unpaid) || $hours > self::MAX_HOURS_PER_ENTRY) {
+			$errors[] = $unpaid ? 'Hours must be from 0 to 24.' : 'Hours must be more than 0 and at most 24.';
 		} elseif (fmod($hours * 4, 1.0) !== 0.0) {
 			$errors[] = 'Hours must be in quarter hours.';
 		}
 		if (trim($note) === '') {
-			$errors[] = 'Say what you worked on.';
+			if (!$unpaid) {
+				$errors[] = 'Say what you worked on.';
+			}
 		} elseif (mb_strlen(trim($note)) > self::MAX_NOTE) {
 			$errors[] = 'Keep the note under ' . self::MAX_NOTE . ' characters.';
 		}

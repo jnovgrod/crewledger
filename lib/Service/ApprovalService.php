@@ -301,12 +301,12 @@ class ApprovalService {
 	 *
 	 * @param list<Entry> $entries one person's entries
 	 * @param array<int, Job> $jobs
-	 * @return array{regular: float, overtime: float, vacation: float, holiday: float, total: float, unpaid: float, byState: array<string, array{shop: float, site: float}>}
+	 * @return array{regular: float, overtime: float, vacation: float, holiday: float, total: float, unpaid: float, unpaidDays: int, byState: array<string, array{shop: float, site: float}>}
 	 */
 	public static function payFor(array $entries, array $jobs): array {
 		$weeks = [];
 		$vac = $hol = $unpaid = 0.0;
-		$byState = [];
+		$byState = $dayOff = [];
 		foreach ($entries as $e) {
 			$job = $jobs[$e->getJobId()] ?? null;
 			$h = (float)$e->getHours();
@@ -317,6 +317,9 @@ class ApprovalService {
 					$hol += $h;
 				} elseif ($bucket === 'unpaid') {
 					$unpaid += $h;
+					if ($h == 0.0) {
+						$dayOff[(string)$e->getWorkDate()] = true; // a day off without pay entered with 0 hours
+					}
 				} else {
 					$vac += $h;
 				}
@@ -334,7 +337,7 @@ class ApprovalService {
 			$ot += max(0, $hours - self::OT_WEEK);
 		}
 		ksort($byState);
-		return ['regular' => $reg, 'overtime' => $ot, 'vacation' => $vac, 'holiday' => $hol, 'total' => $reg + $ot + $vac + $hol, 'unpaid' => $unpaid, 'byState' => $byState];
+		return ['regular' => $reg, 'overtime' => $ot, 'vacation' => $vac, 'holiday' => $hol, 'total' => $reg + $ot + $vac + $hol, 'unpaid' => $unpaid, 'unpaidDays' => count($dayOff), 'byState' => $byState];
 	}
 
 	private function editable(Entry $e): ?string {
@@ -696,12 +699,12 @@ class ApprovalService {
 			if (($p['payType'] ?? '') === 'salary') {
 				// Salaried: paid their salary, so no hours (decided 2026-12-20, 0.7.4); time off still shows.
 				$hasSalaried = true;
-				$pay[] = [$p['displayName'], 'Salary', '–', '–', $t['vacation'] ?: '–', $t['holiday'] ?: '–', '–', $t['unpaid'] ?: ''];
+				$pay[] = [$p['displayName'], 'Salary', '–', '–', $t['vacation'] ?: '–', $t['holiday'] ?: '–', '–', self::unpaidText($t)];
 				foreach (['vacation', 'holiday', 'unpaid'] as $k) {
 					$sum[$k] += $t[$k];
 				}
 			} else {
-				$pay[] = [$p['displayName'], $p['payType'] ? ucfirst($p['payType']) : '', $t['regular'], $t['overtime'], $t['vacation'], $t['holiday'], $t['total'], $t['unpaid'] ?: ''];
+				$pay[] = [$p['displayName'], $p['payType'] ? ucfirst($p['payType']) : '', $t['regular'], $t['overtime'], $t['vacation'], $t['holiday'], $t['total'], self::unpaidText($t)];
 				foreach ($sum as $k => $v) {
 					$sum[$k] += $t[$k];
 				}
@@ -762,6 +765,13 @@ class ApprovalService {
 	}
 
 	/** @param array<string, mixed> $c an office change */
+	/** LWOP on the payroll sheet: its hours, and the days entered with 0 hours. @param array<string, mixed> $t */
+	private static function unpaidText(array $t): float|string {
+		$n = (int)($t['unpaidDays'] ?? 0);
+		$days = $n === 0 ? '' : $n . ($n === 1 ? ' day' : ' days');
+		return $t['unpaid'] && $days !== '' ? (float)$t['unpaid'] . ' h + ' . $days : ($t['unpaid'] ?: $days);
+	}
+
 	private static function changeText(array $c): string {
 		$what = ['add' => 'Added', 'change' => 'Changed', 'remove' => 'Removed'][$c['action']] ?? 'Changed';
 		return $what . ' by ' . ($c['changedByName'] ?? $c['changedBy']) . ' ' . date('Y-m-d', (int)$c['changedAt']) . ': ' . $c['reason']

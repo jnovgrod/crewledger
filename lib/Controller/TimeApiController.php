@@ -181,8 +181,10 @@ class TimeApiController extends OCSController {
 		}
 		$o = $this->timeOff->overview($person);
 		// 0.8.1: hours entered from each request
-		$hours = \OCP\Server::get(\OCA\CrewLedger\Service\TimeOffHours::class)->totals(array_map(fn ($r) => (int)$r['id'], $o['mine']));
-		$o['mine'] = array_map(fn ($r) => $r + ['hours' => $hours[(int)$r['id']] ?? 0.0], $o['mine']);
+		$toh = \OCP\Server::get(\OCA\CrewLedger\Service\TimeOffHours::class);
+		$ids = array_map(fn ($r) => (int)$r['id'], $o['mine']);
+		[$hours, $days] = [$toh->totals($ids), $toh->days($ids)];
+		$o['mine'] = array_map(fn ($r) => $r + ['hours' => $hours[(int)$r['id']] ?? 0.0, 'daysIn' => $days[(int)$r['id']] ?? 0], $o['mine']);
 		return new DataResponse($o);
 	}
 

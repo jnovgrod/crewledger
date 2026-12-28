@@ -23,7 +23,7 @@
 		tried: false, errors: [], editingId: null, picker: false, query: '', sections: null, closedPrompt: null, saving: false, flash: '',
 	}
 
-	const { h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode, jobWhat } = window.CrewLedger
+	const { h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode, jobWhat, isLwop } = window.CrewLedger
 
 	const addDays = (iso, n) => {
 		const d = new Date(iso + 'T12:00:00')
@@ -81,11 +81,12 @@
 		render()
 	}
 
+	const hoursOk = () => state.hours > 0 || (isLwop(state.job) && state.hours === 0)
 	async function save() {
 		state.tried = true
 		state.errors = []
 		const hours = state.hours
-		if (!state.job || !(hours > 0) || !state.note.trim() || whereMissing(state.where, state.job)) { render(); return }
+		if (!state.job || !hoursOk() || !(state.note.trim() || isLwop(state.job)) || whereMissing(state.where, state.job)) { render(); return }
 		state.saving = true
 		render()
 		const body = { date: state.date, jobId: state.job.id, hours, note: state.note, tag: state.tag, ...whereBody(state.where) }
@@ -111,7 +112,7 @@
 	function startEdit(e) {
 		Object.assign(state, {
 			editingId: e.id, job: e.job, where: whereFrom(e.location, e.locPlace, e.locState, e.job), hours: Number(e.hours),
-			hoursText: HOURS.includes(Number(e.hours)) ? '' : String(Number(e.hours)),
+			hoursText: HOURS.includes(Number(e.hours)) || Number(e.hours) === 0 ? '' : String(Number(e.hours)),
 			note: e.note, tag: e.tag, tried: false, errors: [],
 		})
 		render()
@@ -203,8 +204,11 @@
 			where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' },
 			tag: held(job) ? state.tag : null,
 		})
+		if (!isLwop(job) && state.hours === 0) { state.hours = null; state.hoursText = '' }
 		if (timeoff) {
-			state.note = job.description || job.number
+			state.note = isLwop(job) ? '' : job.description || job.number
+			// a day off without pay starts at 0 hours; type hours for part of a day
+			if (isLwop(job) && !state.editingId) { state.hours = 0; state.hoursText = '' }
 			if (job.number === 'HOL') { state.hours = 8; state.hoursText = '' }
 			if (job.number === 'VAC') loadPto().then(render)
 		}
@@ -348,7 +352,10 @@
 	const fmtH = (n) => n.toFixed(2).replace(/\.?0+$/, '') || '0'
 	const lineTotal = (l) => Object.values(l.hours).reduce((a, v) => a + (parseFloat(v) || 0), 0)
 	const personTotal = (d, pid) => d.lines.reduce((a, l) => a + (parseFloat(l.hours[pid]) || 0), 0)
-	const lineBad = (l) => !l.job || !l.note.trim() || !(lineTotal(l) > 0) || whereMissing(l.where, l.job)
+	// Time off without pay: a typed 0 counts, and no note is needed.
+	const lineHours = (l) => (isLwop(l.job) ? Object.values(l.hours).some((v) => parseFloat(v) >= 0) : lineTotal(l) > 0)
+	const lineNote = (l) => !!l.note.trim() || isLwop(l.job)
+	const lineBad = (l) => !l.job || !lineNote(l) || !lineHours(l) || whereMissing(l.where, l.job)
 
 	async function saveSheet() {
 		const c = C()
@@ -363,7 +370,7 @@
 				id: d.id, date: state.date, lunch: d.lunch, weatherDelay: d.weatherDelay, extraNote: d.extraNote, equipment: d.equipment,
 				lines: d.lines.map((l) => ({
 					id: l.id, jobId: l.job.id, note: l.note, tag: l.tag, ...whereBody(l.where),
-					members: d.crew.filter((m) => parseFloat(l.hours[m.personId]) > 0)
+					members: d.crew.filter((m) => parseFloat(l.hours[m.personId]) > 0 || (isLwop(l.job) && parseFloat(l.hours[m.personId]) === 0))
 						.map((m) => ({ personId: m.personId, hours: parseFloat(l.hours[m.personId]) })),
 				})),
 			},
@@ -450,17 +457,17 @@
 				job && job.talkToken ? h('a', { class: 'cl-link', href: OC.generateUrl('/call/' + job.talkToken) }, 'Open job chat') : null),
 			job ? whereField(l.where, job, ro, 'Where the crew worked', c.tried) : null,
 			h('label', { class: 'cl-field' },
-				h('span', { class: 'cl-label' }, 'Work done'),
+				h('span', { class: 'cl-label' }, isLwop(job) ? 'Note (optional)' : 'Work done'),
 				h('input', {
-					class: 'cl-input' + (missing(!l.note.trim()) ? ' err' : ''), 'data-spell': 'on', value: l.note, disabled: ro,
-					placeholder: 'e.g. set columns, bolt up line 4', oninput: (e) => { l.note = e.target.value },
+					class: 'cl-input' + (missing(!lineNote(l)) ? ' err' : ''), 'data-spell': 'on', value: l.note, disabled: ro,
+					placeholder: isLwop(job) ? '' : 'e.g. set columns, bolt up line 4', oninput: (e) => { l.note = e.target.value },
 				}),
-				missing(!l.note.trim()) && h('span', { class: 'cl-warn' }, 'Say what the crew worked on.')),
+				missing(!lineNote(l)) && h('span', { class: 'cl-warn' }, 'Say what the crew worked on.')),
 			h('div', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'Hours'),
 				ro ? null : h('div', { class: 'cl-chips' },
 					h('span', { class: 'cl-muted', style: 'align-self:center' }, 'Everyone:'),
-					[2, 4, 8, 10].map((n) => h('button', {
+					(isLwop(job) ? [0, 4, 8, 10] : [2, 4, 8, 10]).map((n) => h('button', {
 						class: 'cl-chip',
 						onclick: () => { d.crew.forEach((m) => { if (!(l.members[m.personId] && l.members[m.personId].status === 'approved')) l.hours[m.personId] = String(n) }); render() },
 					}, n + ' h'))),
@@ -476,7 +483,7 @@
 							onchange: () => render(),
 						}))
 				})),
-				missing(!(lineTotal(l) > 0)) && h('span', { class: 'cl-warn' }, 'Give at least one person hours on this line.')))
+				missing(!lineHours(l)) && h('span', { class: 'cl-warn' }, isLwop(job) ? 'Type the hours for whoever is off (0 for the whole day off).' : 'Give at least one person hours on this line.')))
 	}
 
 	function viewCrewSheet() {
@@ -575,8 +582,9 @@
 	// --- views ---------------------------------------------------------------
 	function viewDay() {
 		const job = state.job
-		const noteMissing = state.tried && !state.note.trim()
-		const hoursMissing = state.tried && !(state.hours > 0)
+		const lwop = isLwop(job)
+		const noteMissing = state.tried && !state.note.trim() && !lwop
+		const hoursMissing = state.tried && !hoursOk()
 		const jobMissing = state.tried && !job
 		const total = sum(state.entries)
 		const sentBack = (state.me.sentBack || []).filter((d) => d !== state.date)
@@ -604,11 +612,11 @@
 				job && job.closingUntil && h('div', { class: 'cl-note info' }, `${job.number} is closed. Time for it still goes in as usual until ${fmtShort(job.closingUntil)}.`),
 				job && job.kind === 'quote' && h('div', { class: 'cl-note info' }, 'Quoting time. It counts as quoting overhead unless this quote is won, then moves to the job.'),
 				job && job.kind === 'timeoff' && job.number === 'VAC' && ptoYear(state.date) ? h('div', { class: 'cl-note info' }, ptoLine(ptoYear(state.date))) : null,
-				job && job.kind === 'timeoff' && job.number === 'UNP' ? h('div', { class: 'cl-note info' }, 'Time off without pay: kept on record, not paid and not taken from your PTO.') : null),
+				job && job.kind === 'timeoff' && job.number === 'UNP' ? h('div', { class: 'cl-note info' }, 'Time off without pay: kept on record, not paid and not taken from your PTO. Hours can be 0, and a note is optional.') : null),
 			job && job.kind !== 'timeoff' ? whereField(state.where, job, false, 'Where', state.tried) : null,
 			h('div', { class: 'cl-field' },
 				h('span', { class: 'cl-label' }, 'Hours'),
-				h('div', { class: 'cl-chips' }, HOURS.map((n) =>
+				h('div', { class: 'cl-chips' }, (lwop ? [0].concat(HOURS) : HOURS).map((n) =>
 					h('button', { class: 'cl-chip' + (state.hours === n && !state.hoursText ? ' on' : ''), onclick: () => { state.hours = n; state.hoursText = ''; render() } }, String(n)))),
 				h('label', { class: 'cl-muted' }, 'Other ',
 					h('input', {
@@ -622,9 +630,9 @@
 					})),
 				hoursMissing && h('span', { class: 'cl-warn' }, 'Enter your hours to save.')),
 			h('label', { class: 'cl-field' },
-				h('span', { class: 'cl-label' }, 'Work done'),
+				h('span', { class: 'cl-label' }, lwop ? 'Note (optional)' : 'Work done'),
 				h('input', {
-					class: 'cl-input' + (noteMissing ? ' err' : ''), 'data-spell': 'on', 'aria-label': 'Work done', value: state.note, placeholder: 'e.g. fit and weld ladder rails',
+					class: 'cl-input' + (noteMissing ? ' err' : ''), 'data-spell': 'on', 'aria-label': lwop ? 'Note' : 'Work done', value: state.note, placeholder: lwop ? '' : 'e.g. fit and weld ladder rails',
 					oninput: (e) => { state.note = e.target.value },
 				}),
 				noteMissing && h('span', { class: 'cl-warn' }, 'Say what you worked on to save.')),
@@ -1098,6 +1106,7 @@
 	}
 
 	// 0.8.1: the hours for a request, entered in one go as PTO or LWOP.
+	const entered = (x) => (x.hours ? fmtHrs(x.hours) : x.daysIn + (x.daysIn === 1 ? ' day' : ' days'))
 	const canEnterOwn = () => state.me.person.entryMode === 'self' || state.me.person.isForeman
 	function hoursDraft(x) {
 		const days = []
@@ -1111,14 +1120,17 @@
 		const d = T.hours
 		const n = Number(d.hours)
 		const pto = ptoYear(d.on[0] || d.days[0])
+		const sizes = d.kind === 'unpaid' ? [0, 4, 8, 10] : [4, 8, 10]
+		const good = d.hours !== '' && (n > 0 || (d.kind === 'unpaid' && n === 0))
+		const daysOn = d.on.length + (d.on.length === 1 ? ' day' : ' days')
 		return h('div', { class: 'cl-note info', style: 'margin:10px 0;display:flex;flex-direction:column;gap:10px' },
 			h('strong', {}, `Enter the hours for ${d.span}?`),
 			h('div', { class: 'cl-chips' }, [['pto', 'PTO'], ['unpaid', 'LWOP (without pay)']].map(([k, l]) =>
-				h('button', { class: 'cl-chip' + (d.kind === k ? ' on' : ''), onclick: () => { d.kind = k; render() } }, l))),
+				h('button', { class: 'cl-chip' + (d.kind === k ? ' on' : ''), onclick: () => { d.kind = k; if (k === 'unpaid' && d.hours === '') d.hours = '0'; else if (k === 'pto' && Number(d.hours) === 0) d.hours = ''; render() } }, l))),
 			d.kind === 'pto' && pto ? h('div', {}, ptoLine(pto)) : null,
 			h('div', {}, h('span', { class: 'cl-label' }, 'Hours a day'),
-				h('div', { class: 'cl-chips' }, [4, 8, 10].map((x) => h('button', { class: 'cl-chip' + (n === x ? ' on' : ''), onclick: () => { d.hours = String(x); render() } }, String(x))),
-					h('input', { class: 'cl-input', style: 'width:90px', inputmode: 'decimal', 'aria-label': 'Hours a day', placeholder: 'Other', value: [4, 8, 10].includes(n) ? '' : d.hours, oninput: (e) => { d.hours = e.target.value }, onchange: render }))),
+				h('div', { class: 'cl-chips' }, sizes.map((x) => h('button', { class: 'cl-chip' + (d.hours !== '' && n === x ? ' on' : ''), onclick: () => { d.hours = String(x); render() } }, String(x))),
+					h('input', { class: 'cl-input', style: 'width:90px', inputmode: 'decimal', 'aria-label': 'Hours a day', placeholder: 'Other', value: sizes.includes(n) ? '' : d.hours, oninput: (e) => { d.hours = e.target.value }, onchange: render }))),
 			h('div', {}, h('span', { class: 'cl-label' }, 'Days'),
 				h('div', { class: 'cl-chips' }, d.days.map((x) => h('button', {
 					class: 'cl-chip' + (d.on.includes(x) ? ' on' : ''), 'aria-pressed': d.on.includes(x) ? 'true' : 'false',
@@ -1128,18 +1140,18 @@
 			h('button', {
 				class: 'cl-save', disabled: T.saving,
 				onclick: async () => {
-					d.errors = [!d.kind && 'Pick PTO or LWOP.', !(n > 0) && 'Enter the hours a day.', !d.on.length && 'Pick at least one day.'].filter(Boolean)
+					d.errors = [!d.kind && 'Pick PTO or LWOP.', !good && 'Enter the hours a day.', !d.on.length && 'Pick at least one day.'].filter(Boolean)
 					if (d.errors.length) { render(); return }
 					T.saving = true; render()
 					const r = await api('POST', '/timeoff-hours', { id: d.id, kind: d.kind, hours: n, dates: d.on })
 					T.saving = false
 					if (!r.ok) { d.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
-					T.flash = `Entered ${fmtHrs(n * d.on.length)} of ${d.kind === 'pto' ? 'PTO' : 'LWOP'} for ${d.span}. ${r.data.notes.join(' ')}`
+					T.flash = `Entered ${n ? fmtHrs(n * d.on.length) : daysOn} of ${d.kind === 'pto' ? 'PTO' : 'LWOP'} for ${d.span}. ${r.data.notes.join(' ')}`
 					T.hours = null
 					await loadTimeOff(); await loadPto()
 					render()
 				},
-			}, T.saving ? 'Saving…' : d.on.length && n > 0 ? `Enter ${fmtHrs(n * d.on.length)}` : 'Enter the hours'),
+			}, T.saving ? 'Saving…' : d.on.length && good ? `Enter ${n ? fmtHrs(n * d.on.length) : daysOn}` : 'Enter the hours'),
 			h('button', { class: 'cl-chip', onclick: () => { T.hours = null; render() } }, 'Not now'))
 	}
 
@@ -1196,13 +1208,13 @@
 				h('span', {},
 					h('div', {}, h('strong', {}, x.span), x.status === 'cancelled' ? h('span', { class: 'cl-muted' }, ' · cancelled') : null),
 					h('div', { class: 'cl-muted' }, x.reason || ''),
-					x.hours ? h('div', { class: 'cl-muted' }, `${fmtHrs(x.hours)} entered`)
+					x.daysIn ? h('div', { class: 'cl-muted' }, `${entered(x)} entered`)
 						: x.status !== 'cancelled' && x.endDate >= today && canEnterOwn() && !(T.hours && T.hours.id === x.id) ? h('button', { class: 'cl-chip', style: 'margin-top:6px', onclick: () => { T.flash = ''; T.hours = hoursDraft(x); render(); window.scrollTo({ top: 0 }) } }, 'Enter the hours') : null),
 				x.status !== 'cancelled' && x.endDate >= today ? h('button', {
 					class: 'cl-chip',
 					onclick: async () => {
 						if (!confirm(`Cancel time off ${x.span}? The chat gets a note that you’re not off after all.`)) return
-						const off = x.hours > 0 && confirm(`Also take off the ${fmtHrs(x.hours)} entered for it?`)
+						const off = x.daysIn > 0 && confirm(`Also take off the ${entered(x)} entered for it?`)
 						const r = await api('POST', '/timeoff-cancel', { id: x.id, removeHours: off })
 						if (!r.ok) { T.flash = ((r.data && r.data.errors) || ['That didn’t work.']).join(' '); render(); return }
 						const hr = r.data.hours

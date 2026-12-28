@@ -101,6 +101,11 @@ class TimeOffHours {
 		return $out;
 	}
 
+	/** Days entered from each request: LWOP can be 0 hours, so the total alone doesn't say. @param list<int> $ids @return array<int, int> */
+	public function days(array $ids): array {
+		return array_combine($ids, array_map(fn (int $id) => count($this->of($id)), $ids));
+	}
+
 	/**
 	 * Take a cancelled request's hours off again. Approved ones (and closed pay periods) stay: the office
 	 * changes those.

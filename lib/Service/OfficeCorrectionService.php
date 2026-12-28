@@ -51,6 +51,9 @@ class OfficeCorrectionService {
 		}
 		$reason = $this->reason($d);
 		$v = $this->values($person, null, $d);
+		if ($reason === null && PtoService::bucket($this->jobs->getById($v['jobId'])) === 'unpaid') {
+			$reason = 'LWOP, no reason given'; // adding time off without pay needs no explanation (0.8.4)
+		}
 		$errors = array_merge($reason === null ? ['Say why the office is adding these hours.'] : [], $v['errors']);
 		if ($errors !== []) {
 			return ['entry' => null, 'errors' => $errors];

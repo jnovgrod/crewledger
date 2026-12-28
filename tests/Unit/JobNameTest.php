@@ -39,4 +39,16 @@ class JobNameTest extends TestCase {
 		$this->assertSame('LWOP Time off without pay', JobName::full($this->job('UNP', 'timeoff', null, 'Time off without pay'), 'AB'));
 		$this->assertSame('', JobName::full(null));
 	}
+
+	/** 0.8.4: time off without pay may be 0 hours with no note; nothing else may. */
+	public function testLwopNeedsNoHoursOrNote(): void {
+		$check = fn (string $number, string $kind, float $hours, string $note) => \OCA\CrewLedger\Service\EntryRules::validate($this->job($number, $kind, null, 'x'), '2026-03-02', $hours, $note, 'shop', null, '2026-03-02', false);
+		$this->assertSame([], $check('UNP', 'timeoff', 0, ''));
+		$this->assertSame([], $check('UNP', 'timeoff', 4, ''));
+		$this->assertSame(['Hours must be from 0 to 24.'], $check('UNP', 'timeoff', -1, ''));
+		$this->assertCount(2, $check('VAC', 'timeoff', 0, ''));
+		$this->assertCount(2, $check('HOL', 'timeoff', 0, ''));
+		$this->assertCount(2, $check('9001', 'standing', 0, ''));
+		$this->assertCount(2, $check('UNP', 'overhead', 0, ''), 'a work code with that number is still work');
+	}
 }

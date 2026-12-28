@@ -219,7 +219,8 @@ class CrewService {
 			foreach ((array)($l['members'] ?? []) as $m) {
 				$pid = (int)($m['personId'] ?? 0);
 				$h = (float)($m['hours'] ?? 0);
-				if ($pid === 0 || $h == 0.0) {
+				// 0 counts only when it's typed on a line for time off without pay.
+				if ($pid === 0 || ($h == 0.0 && !(PtoService::bucket($job) === 'unpaid' && is_numeric($m['hours'] ?? null)))) {
 					continue;
 				}
 				if (isset($members[$pid])) {
@@ -242,7 +243,7 @@ class CrewService {
 				$dayHours[$pid] = ($dayHours[$pid] ?? 0) + $h;
 				$closed = $this->entryService->isPeriodClosed($this->entryService->company(EntryRules::payCompanyId($p, $job, $date)), $date);
 				foreach (EntryRules::validate($job, $date, $h, $note, $location, $tag, $today, $closed, $p->getCompanyId(), (bool)$p->getMultiCompany(), $where['siteState']) as $err) {
-					$errors[] = $label . (in_array($err, ['Hours must be more than 0 and at most 24.', 'Hours must be in quarter hours.', 'That pay period is closed.'], true)
+					$errors[] = $label . (in_array($err, ['Hours must be more than 0 and at most 24.', 'Hours must be from 0 to 24.', 'Hours must be in quarter hours.', 'That pay period is closed.'], true)
 						? $p->getDisplayName() . ': ' . lcfirst($err) : $err);
 				}
 			}

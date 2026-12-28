@@ -7,7 +7,7 @@
 (function () {
 	'use strict'
 
-	const { h: h0, api, prepareFile, uploadFile, stateOptions, shownCode, jobWhat, spell } = window.CrewLedger
+	const { h: h0, api, prepareFile, uploadFile, stateOptions, shownCode, isLwop, jobWhat, spell } = window.CrewLedger
 
 	// Tips (0.6.0): labels, column and section headings that have a tip (TIPS, below) get a "?" right
 	// after their text. Hover, focus or tap it to read the tip; it opens in one floating box so a
@@ -784,6 +784,7 @@
 			&& (person.multiCompany || j.companyId === person.companyId))
 		const job = jobById(Number(d.jobId))
 		const needSite = d.location === 'site' && job && !job.siteState
+		const lwop = isLwop(job)
 		return h('div', { class: 'clo-sendback clo-correct' },
 			h('div', { class: 'clo-hint' }, c.mode === 'add' ? `Add hours for ${person.displayName} (they count as approved by you). PTO, LWOP and holiday can be for a day still to come: pick the code first.` : 'Change these hours (they count as approved by you)'),
 			h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center' },
@@ -791,13 +792,13 @@
 				h('select', { 'aria-label': 'Job', style: 'max-width:min(100%, 560px)', onchange: set('jobId') },
 					h('option', { value: '' }, 'Pick the job or code…'),
 					jobs.map((j) => h('option', { value: j.id, selected: Number(d.jobId) === j.id }, `${shownCode(j.number)} ${jobWhat(j, companyName(j.companyId))}`.trim()))),
-				h('input', { type: 'number', step: '0.25', min: '0.25', max: '24', style: 'width:80px', 'aria-label': 'Hours', placeholder: 'Hours', value: d.hours ?? '', oninput: (ev) => { d.hours = ev.target.value } }),
+				h('input', { type: 'number', step: '0.25', min: lwop ? '0' : '0.25', max: '24', style: 'width:80px', 'aria-label': 'Hours', placeholder: lwop ? '0' : 'Hours', value: d.hours ?? '', oninput: (ev) => { d.hours = ev.target.value } }),
 				h('select', { 'aria-label': 'Where', onchange: set('location') },
 					[['shop', 'Shop'], ['site', 'Job site']].map(([v, l]) => h('option', { value: v, selected: d.location === v }, l))),
 				needSite ? [h('input', { 'aria-label': 'Job site town', placeholder: 'Town', value: d.sitePlace || '', oninput: (ev) => { d.sitePlace = ev.target.value } }),
 					h('select', { 'aria-label': 'Job site state', onchange: set('siteState') }, stateOptions(d.siteState).map(([v, l]) => h('option', { value: v, selected: v === (d.siteState || '') }, l)))] : null),
-			h('input', { 'aria-label': 'Work done', 'data-spell': 'on', placeholder: 'Work done', style: 'width:100%;margin-top:6px', value: d.note || '', oninput: (ev) => { d.note = ev.target.value } }),
-			h('textarea', { id: 'clo-corr-reason', rows: 2, style: 'margin-top:6px', placeholder: 'Why is the office ' + (c.mode === 'add' ? 'adding' : 'changing') + ' these hours? The person sees this on their phone.', oninput: (ev) => { d.reason = ev.target.value } }, d.reason || ''),
+			h('input', { 'aria-label': 'Work done', 'data-spell': 'on', placeholder: lwop ? 'Note (optional)' : 'Work done', style: 'width:100%;margin-top:6px', value: d.note || '', oninput: (ev) => { d.note = ev.target.value } }),
+			h('textarea', { id: 'clo-corr-reason', rows: 2, style: 'margin-top:6px', placeholder: lwop && c.mode === 'add' ? 'Reason (optional for LWOP). The person sees it on their phone.' : 'Why is the office ' + (c.mode === 'add' ? 'adding' : 'changing') + ' these hours? The person sees this on their phone.', oninput: (ev) => { d.reason = ev.target.value } }, d.reason || ''),
 			c.crew && c.mode === 'change' ? h('div', { class: 'clo-hint' }, 'This is a crew sheet line. Changing its date, job or where takes it off the crew sheet; hours and work done stay on it.') : null,
 			h('div', { class: 'clo-actions' },
 				h('button', { class: 'primary', disabled: a.busy, onclick: () => {
@@ -891,8 +892,8 @@
 				h('h3', {}, p.displayName),
 				h('span', { class: 'clo-hint' }, p.payType === 'salary' ? 'Salary' : ''),
 				h('div', { class: 'clo-totals' },
-					[['Regular', t.regular], ['OT', t.overtime], ['PTO', t.vacation], ['HOL', t.holiday], ['Total', t.total]].concat(t.unpaid ? [['LWOP', t.unpaid]] : []).map(([l, v]) =>
-						h('span', { class: l === 'OT' && v > 0 ? 'ot' : '' }, h('small', {}, l), ' ', h('strong', {}, fmtH(v)))))),
+					[['Regular', t.regular], ['OT', t.overtime], ['PTO', t.vacation], ['HOL', t.holiday], ['Total', t.total]].concat(t.unpaid || t.unpaidDays ? [['LWOP', [t.unpaid ? fmtH(t.unpaid) : '', t.unpaidDays ? t.unpaidDays + (t.unpaidDays === 1 ? ' day' : ' days') : ''].filter(Boolean).join(' + ')]] : []).map(([l, v]) =>
+						h('span', { class: l === 'OT' && v > 0 ? 'ot' : '' }, h('small', {}, l), ' ', h('strong', {}, typeof v === 'string' ? v : fmtH(v)))))),
 			row.flags.map((f) => h('div', { class: 'clo-flag' }, f)),
 			row.entries.length ? h('table', { class: 'clo-table clo-entries' },
 				h('thead', {}, h('tr', {}, ['Date', 'Job', 'Hours', 'Where', 'Work done', 'Status', ''].map((c) => h('th', {}, c)))),

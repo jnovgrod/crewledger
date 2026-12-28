@@ -97,5 +97,7 @@
 		if (j.kind === 'timeoff') return d
 		return [String(j.customer || '').trim(), d || String(j.partNumber || '').trim()].filter(Boolean).join(' · ')
 	}
-	window.CrewLedger = { jobWhat, h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode }
+	/** Time off without pay: may go in with 0 hours and no note (0.8.4). */
+	const isLwop = (j) => !!j && j.kind === 'timeoff' && String(j.number || '').toUpperCase() === 'UNP'
+	window.CrewLedger = { isLwop, jobWhat, h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode }
 })()

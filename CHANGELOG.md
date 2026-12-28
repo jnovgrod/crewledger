@@ -3,6 +3,7 @@
 ## 0.8.4 – 2026-12-27
 - **Tell standing jobs apart when entering time.** Every list of jobs shows the job's description beside the customer (its part number when it has no description), so several standing jobs for one customer no longer look the same: the office's Add hours and Change menus, the crew sheets list, office changes and the payroll sheet's Detail tab.
 - **Overhead codes say whose they are:** the company's code comes before the name, like "AB Shop" and "CD Shop", for everyone, on the phone, the office page, receipts, purchasing, reports and payroll. Searching for "AB Shop" on the phone finds it.
+- **LWOP (time off without pay) can go in with 0 hours and no explanation**, on the phone, on crew sheets, from a time-off request and by the office. It starts at 0 hours; type hours for part of a day. Days entered with 0 hours show as "1 day" on Approve time and the payroll sheet. Everything else still needs hours and a note.
 - The payroll sheet's Detail column "Customer" is now "What": the customer and description, or the overhead code's name.
 
 ## 0.8.3 – 2026-12-26
