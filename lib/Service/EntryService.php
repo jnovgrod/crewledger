@@ -220,6 +220,11 @@ class EntryService {
 		$e->setLocState($state);
 		$e->setStatus(EntryRules::initialStatus($job));
 		$e->setTag(EntryRules::isClosedJob($job) ? $tag : null);
+		// CL-002: if the entry moved from a time-off code to a work job, break the
+		// link so cancelling the leave request won't delete working time.
+		if ($e->getTimeoffId() !== null && $job->getKind() !== 'timeoff') {
+			$e->setTimeoffId(null);
+		}
 		$e->setUpdatedAt($this->time->getTime());
 		$e = $this->entries->update($e);
 		$this->log('entry', $e->getId(), 'update', null, $uid, $before);

@@ -51,24 +51,29 @@ class TimeOffHours {
 		if ($dates === []) {
 			return $fail('Pick at least one day.');
 		}
-		$taken = [];
-		foreach ($this->entries->findForPerson((int)$p->getId(), $dates[0], end($dates)) as $e) {
-			if ($this->jobs->getById((int)$e->getJobId())?->getKind() === 'timeoff') {
-				$taken[(string)$e->getWorkDate()] = true;
-			}
-		}
 		foreach ($dates as $d) {
 			if (!EntryRules::isDate($d) || $d < (string)$t->getStartDate() || $d > (string)$t->getEndDate()) {
 				return $fail('Those days aren’t in the request.');
-			}
-			if (isset($taken[$d])) {
-				return $fail("Time off is already entered on {$d}.");
 			}
 		}
 		$note = (string)$t->getReason();
 		$last = null;
 		$this->db->beginTransaction();
 		try {
+			// CL-005: duplicate check moved inside the transaction so two concurrent
+			// requests can’t both pass before either commits.
+			$taken = [];
+			foreach ($this->entries->findForPerson((int)$p->getId(), $dates[0], end($dates)) as $e) {
+				if ($this->jobs->getById((int)$e->getJobId())?->getKind() === 'timeoff') {
+					$taken[(string)$e->getWorkDate()] = true;
+				}
+			}
+			foreach ($dates as $d) {
+				if (isset($taken[$d])) {
+					$this->db->rollBack();
+					return $fail("Time off is already entered on {$d}.");
+				}
+			}
 			foreach ($dates as $d) {
 				$r = $this->entryService->create($p, $uid, $d, (int)$job->getId(), $hours, $note, 'shop', null);
 				if ($r['errors'] !== []) {
@@ -116,6 +121,14 @@ class TimeOffHours {
 		$out = ['removed' => 0.0, 'kept' => 0.0];
 		foreach ($this->of($requestId) as $e) {
 			$h = (float)$e->getHours();
+			// CL-002: if the entry’s job was changed from time-off to a work job,
+			// the timeoff_id link should already be cleared (see EntryService::update).
+			// Guard here too: never delete an entry whose current job is not time-off.
+			$job = $this->jobs->getById((int)$e->getJobId());
+			if ($job !== null && $job->getKind() !== 'timeoff') {
+				$out['kept'] += $h;
+				continue;
+			}
 			$out[$this->entryService->delete($p, (int)$e->getId(), $uid) ? 'removed' : 'kept'] += $h;
 		}
 		return $out;

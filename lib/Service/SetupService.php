@@ -635,6 +635,12 @@ class SetupService {
 			if ($e->getPayPeriodAnchor() !== null && !EntryRules::isDate($e->getPayPeriodAnchor())) {
 				$errors[] = 'Pay period start must be a date.';
 			}
+			if ($e->getPayPeriodAnchor() !== null && EntryRules::isDate($e->getPayPeriodAnchor())) {
+				$dow = (int)(new \DateTimeImmutable($e->getPayPeriodAnchor()))->format('N');
+				if ($dow !== 1) {
+					$errors[] = 'The pay period anchor must fall on a Monday (overtime is calculated per Monday-Sunday week).';
+				}
+			}
 		}
 		if ($e instanceof Person) {
 			if (!$e->getFirstName() || !$e->getLastName()) {
