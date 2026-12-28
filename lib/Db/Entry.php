@@ -42,6 +42,8 @@ use OCP\AppFramework\Db\Entity;
  * @method ?int getReviewedAt()
  * @method void setReviewedAt(?int $reviewedAt)
  * @method void setUpdatedAt(?int $updatedAt)
+ * @method ?int getRevision()
+ * @method void setRevision(?int $revision)
  */
 class Entry extends Entity implements JsonSerializable {
 	protected $personId = null;
@@ -63,6 +65,7 @@ class Entry extends Entity implements JsonSerializable {
 	protected $reviewedAt = null;
 	protected $quoteId = null;
 	protected $timeoffId = null;
+	protected $revision = null;
 
 	public function __construct() {
 		$this->addType('personId', 'integer');
@@ -84,6 +87,7 @@ class Entry extends Entity implements JsonSerializable {
 		$this->addType('reviewedAt', 'integer');
 		$this->addType('quoteId', 'integer');
 		$this->addType('timeoffId', 'integer');
+		$this->addType('revision', 'integer');
 	}
 
 	public function jsonSerialize(): array {
@@ -108,6 +112,7 @@ class Entry extends Entity implements JsonSerializable {
 			'reviewedAt' => $this->reviewedAt,
 			'quoteId' => $this->quoteId,
 			'timeoffId' => $this->timeoffId,
+			'revision' => $this->revision,
 		];
 	}
 }

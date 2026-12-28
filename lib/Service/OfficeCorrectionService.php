@@ -101,6 +101,7 @@ class OfficeCorrectionService {
 		}
 		$now = $this->time->getTime();
 		$this->apply($e, $v, $uid, $now);
+		$e->setRevision(((int)$e->getRevision()) + 1);
 		$e = $this->entries->update($e);
 		$after = $this->snap($e) + ($moved ? ['offCrewSheet' => true] : []);
 		if ($before === $this->snap($e) && !$moved) {

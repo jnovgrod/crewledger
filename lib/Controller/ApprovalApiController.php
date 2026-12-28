@@ -69,30 +69,30 @@ class ApprovalApiController extends OCSController {
 	/** @param list<int> $ids */
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/approve')]
-	public function approve(array $ids): DataResponse {
+	public function approve(array $ids, array $revisions = []): DataResponse {
 		$g = $this->guard();
-		return $g instanceof DataResponse ? $g : new DataResponse($this->approvals->approve(array_map('intval', $ids), (string)$this->userId));
+		return $g instanceof DataResponse ? $g : new DataResponse($this->approvals->approve(array_map('intval', $ids), (string)$this->userId, $revisions));
 	}
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/send-back')]
-	public function sendBack(int $id, string $note = ''): DataResponse {
+	public function sendBack(int $id, string $note = '', ?int $revision = null): DataResponse {
 		$g = $this->guard();
 		if ($g instanceof DataResponse) {
 			return $g;
 		}
-		$errors = $this->approvals->sendBack($id, $note, (string)$this->userId);
+		$errors = $this->approvals->sendBack($id, $note, (string)$this->userId, $revision);
 		return new DataResponse(['errors' => $errors], $errors ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
 	}
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/unapprove')]
-	public function unapprove(int $id): DataResponse {
+	public function unapprove(int $id, ?int $revision = null): DataResponse {
 		$g = $this->guard();
 		if ($g instanceof DataResponse) {
 			return $g;
 		}
-		$errors = $this->approvals->unapprove($id, (string)$this->userId);
+		$errors = $this->approvals->unapprove($id, (string)$this->userId, $revision);
 		return new DataResponse(['errors' => $errors], $errors ? Http::STATUS_UNPROCESSABLE_ENTITY : Http::STATUS_OK);
 	}
 

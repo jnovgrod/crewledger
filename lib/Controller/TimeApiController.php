@@ -100,12 +100,12 @@ class TimeApiController extends OCSController {
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'PUT', url: '/api/v1/entries/{id}')]
-	public function update(int $id, string $date, int $jobId, float $hours, string $note = '', string $location = 'shop', ?string $tag = null, ?int $shopCompanyId = null, ?string $sitePlace = null, ?string $siteState = null, ?string $siteCounty = null): DataResponse {
+	public function update(int $id, string $date, int $jobId, float $hours, string $note = '', string $location = 'shop', ?string $tag = null, ?int $shopCompanyId = null, ?string $sitePlace = null, ?string $siteState = null, ?string $siteCounty = null, ?int $revision = null): DataResponse {
 		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
 		if ($person === null) {
 			return $this->notSetUp();
 		}
-		$result = $this->entries->update($person, $id, $this->userId, $date, $jobId, $hours, $note, $location, $tag, ['shopCompanyId' => $shopCompanyId, 'sitePlace' => $sitePlace, 'siteState' => $siteState, 'siteCounty' => $siteCounty]);
+		$result = $this->entries->update($person, $id, $this->userId, $date, $jobId, $hours, $note, $location, $tag, ['shopCompanyId' => $shopCompanyId, 'sitePlace' => $sitePlace, 'siteState' => $siteState, 'siteCounty' => $siteCounty], $revision);
 		if ($result['errors'] !== []) {
 			return new DataResponse(['errors' => $result['errors']], Http::STATUS_UNPROCESSABLE_ENTITY);
 		}
@@ -114,12 +114,12 @@ class TimeApiController extends OCSController {
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'DELETE', url: '/api/v1/entries/{id}')]
-	public function delete(int $id): DataResponse {
+	public function delete(int $id, ?int $revision = null): DataResponse {
 		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
 		if ($person === null) {
 			return $this->notSetUp();
 		}
-		if (!$this->entries->delete($person, $id, $this->userId)) {
+		if (!$this->entries->delete($person, $id, $this->userId, $revision)) {
 			return new DataResponse(['message' => 'That entry can’t be removed.'], Http::STATUS_FORBIDDEN);
 		}
 		return new DataResponse([]);

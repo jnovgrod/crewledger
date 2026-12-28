@@ -173,6 +173,7 @@ class EntryService {
 		$e->setEnteredBy($enteredBy);
 		$e->setCreatedAt($now);
 		$e->setUpdatedAt($now);
+		$e->setRevision(1);
 		$e = $this->entries->insert($e);
 		$this->log('entry', $e->getId(), 'create', null, $enteredBy);
 		return ['entry' => $e, 'errors' => []];
@@ -183,7 +184,7 @@ class EntryService {
 	 *
 	 * @return array{entry: ?Entry, errors: list<string>}
 	 */
-	public function update(Person $person, int $entryId, string $uid, string $workDate, int $jobId, float $hours, string $note, string $location, ?string $tag, array $where = []): array {
+	public function update(Person $person, int $entryId, string $uid, string $workDate, int $jobId, float $hours, string $note, string $location, ?string $tag, array $where = [], ?int $revision = null): array {
 		/** @var ?Entry $e */
 		$e = $this->entries->getById($entryId);
 		if ($e === null || $e->getPersonId() !== $person->getId()) {
@@ -191,6 +192,10 @@ class EntryService {
 		}
 		if ($e->getStatus() === 'approved') {
 			return ['entry' => null, 'errors' => ['This entry is approved. Ask the office if it needs changing.']];
+		}
+		// CL-003: optimistic concurrency – reject stale writes.
+		if ($revision !== null && $revision !== (int)$e->getRevision()) {
+			return ['entry' => null, 'errors' => ['This entry was changed by someone else. Please reload and try again.'], 'stale' => $e];
 		}
 		if ($e->getCrewDayId() !== null) {
 			return ['entry' => null, 'errors' => ['This came from a foreman’s crew sheet. Ask your foreman to change it.']];
@@ -220,7 +225,13 @@ class EntryService {
 		$e->setLocState($state);
 		$e->setStatus(EntryRules::initialStatus($job));
 		$e->setTag(EntryRules::isClosedJob($job) ? $tag : null);
+		// CL-002: if the entry moved from a time-off code to a work job, break the
+		// link so cancelling the leave request won't delete working time.
+		if ($e->getTimeoffId() !== null && $job->getKind() !== 'timeoff') {
+			$e->setTimeoffId(null);
+		}
 		$e->setUpdatedAt($this->time->getTime());
+		$e->setRevision(((int)$e->getRevision()) + 1);
 		$e = $this->entries->update($e);
 		$this->log('entry', $e->getId(), 'update', null, $uid, $before);
 		return ['entry' => $e, 'errors' => []];
@@ -229,10 +240,14 @@ class EntryService {
 	/**
 	 * Delete an entry the person still controls (not yet approved).
 	 */
-	public function delete(Person $person, int $entryId, string $uid): bool {
+	public function delete(Person $person, int $entryId, string $uid, ?int $revision = null): bool {
 		/** @var ?Entry $e */
 		$e = $this->entries->getById($entryId);
 		if ($e === null || $e->getPersonId() !== $person->getId() || $e->getStatus() === 'approved' || $e->getCrewDayId() !== null) {
+			return false;
+		}
+		// CL-003: optimistic concurrency.
+		if ($revision !== null && $revision !== (int)$e->getRevision()) {
 			return false;
 		}
 		if ($this->isPeriodClosed($this->company(EntryRules::payCompanyId($person, $this->job($e->getJobId()), $e->getWorkDate())), $e->getWorkDate())) {

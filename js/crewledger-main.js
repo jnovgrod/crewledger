@@ -89,19 +89,20 @@
 		if (!state.job || !hoursOk() || !(state.note.trim() || isLwop(state.job)) || whereMissing(state.where, state.job)) { render(); return }
 		state.saving = true
 		render()
-		const body = { date: state.date, jobId: state.job.id, hours, note: state.note, tag: state.tag, ...whereBody(state.where) }
+		const body = { date: state.date, jobId: state.job.id, hours, note: state.note, tag: state.tag, ...whereBody(state.where), revision: state.editingRevision || null }
 		const r = state.editingId
 			? await api('PUT', '/entries/' + state.editingId, body)
 			: await api('POST', '/entries', body)
 		state.saving = false
 		if (!r.ok) {
 			state.errors = (r.data && (r.data.errors || [r.data.message])) || ['Could not save. Check your connection and try again.']
+			if (r.data && r.data.stale) { state.editingRevision = r.data.stale.revision }
 			render()
 			return
 		}
 		// PTO hours come back with how many are left this year (0.4.6).
 		const notes = (r.data && r.data.notes) || []
-		Object.assign(state, { job: null, where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' }, hours: null, hoursText: '', note: '', tag: null, tried: false, editingId: null, flash: ['Saved.'].concat(notes).join(' ') })
+		Object.assign(state, { job: null, where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' }, hours: null, hoursText: '', note: '', tag: null, tried: false, editingId: null, editingRevision: null, flash: ['Saved.'].concat(notes).join(' ') })
 		if (notes.length) state.pto = null
 		await loadDay()
 		await refreshMe()
@@ -111,7 +112,7 @@
 
 	function startEdit(e) {
 		Object.assign(state, {
-			editingId: e.id, job: e.job, where: whereFrom(e.location, e.locPlace, e.locState, e.job), hours: Number(e.hours),
+			editingId: e.id, editingRevision: e.revision, job: e.job, where: whereFrom(e.location, e.locPlace, e.locState, e.job), hours: Number(e.hours),
 			hoursText: HOURS.includes(Number(e.hours)) || Number(e.hours) === 0 ? '' : String(Number(e.hours)),
 			note: e.note, tag: e.tag, tried: false, errors: [],
 		})
@@ -120,7 +121,7 @@
 	}
 
 	function cancelEdit() {
-		Object.assign(state, { editingId: null, job: null, where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' }, hours: null, hoursText: '', note: '', tag: null, tried: false, errors: [] })
+		Object.assign(state, { editingId: null, editingRevision: null, job: null, where: { location: 'shop', shopCompanyId: null, sitePlace: '', siteState: '' }, hours: null, hoursText: '', note: '', tag: null, tried: false, errors: [] })
 		render()
 	}
 
@@ -158,7 +159,8 @@
 	const changeFor = (entryId) => (state.officeChanges || []).filter((c) => c.entryId === entryId && c.action !== 'remove').pop()
 
 	async function remove(id) {
-		const r = await api('DELETE', '/entries/' + id)
+		const entry = Object.values(state.sections).flat().find(e => e.id === id)
+		const r = await api('DELETE', '/entries/' + id + (entry && entry.revision ? '?revision=' + entry.revision : ''))
 		if (!r.ok) state.errors = [(r.data && r.data.message) || 'Could not remove that entry.']
 		if (state.editingId === id) cancelEdit()
 		await loadDay()
