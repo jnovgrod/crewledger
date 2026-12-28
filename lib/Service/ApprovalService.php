@@ -22,6 +22,8 @@ use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\Files\NotFoundException;
 use OCP\Files\NotPermittedException;
+use OCP\Lock\ILockingProvider;
+use OCP\Lock\LockedException;
 
 /**
  * Reviewing time for a pay period, approving it, and closing the period into a payroll sheet.
@@ -49,6 +51,7 @@ class ApprovalService {
 		private PayRateService $rates,
 		private ReportSheets $sheets,
 		private OfficeCorrectionService $corrections,
+		private ILockingProvider $locks,
 	) {
 	}
 
@@ -545,9 +548,23 @@ class ApprovalService {
 			return ['errors' => ['That isn’t the first day of one of this company’s pay periods.'], 'filePath' => null];
 		}
 		if ($start > $this->entryService->today()) {
-			// time off can be entered ahead (0.8.1), but a pay period that hasn't started can't be closed
 			return ['errors' => ['That pay period hasn’t started yet.'], 'filePath' => null];
 		}
+		$lock = 'crewledger/close/' . $c->getId() . '/' . $start;
+		try {
+			$this->locks->acquireLock($lock, ILockingProvider::LOCK_EXCLUSIVE);
+		} catch (LockedException) {
+			return ['errors' => ['This pay period is already being closed.'], 'filePath' => null];
+		}
+		try {
+			return $this->doClose($c, $start, $uid, $early);
+		} finally {
+			$this->locks->releaseLock($lock, ILockingProvider::LOCK_EXCLUSIVE);
+		}
+	}
+
+	/** Period close, under exclusive lock. */
+	private function doClose(Company $c, string $start, string $uid, bool $early): array {
 		$review = $this->review($c, $start);
 		if ($review['status'] === 'closed') {
 			return ['errors' => ['This pay period is already closed.'], 'filePath' => null];
