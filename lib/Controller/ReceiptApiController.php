@@ -10,6 +10,7 @@ use OCA\CrewLedger\Db\EntryMapper;
 use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Db\JobMapper;
 use OCA\CrewLedger\Service\EntryService;
+use OCA\CrewLedger\Service\JobName;
 use OCA\CrewLedger\Service\PurchasingService;
 use OCA\CrewLedger\Service\ReceiptService;
 use OCA\CrewLedger\Service\SetupService;
@@ -67,10 +68,11 @@ class ReceiptApiController extends OCSController {
 			$cos[] = ['id' => (int)$c->getId(), 'code' => $c->getCode(), 'cards' => ReceiptService::cards($c)];
 		}
 		$own = ($office || $p?->getMultiCompany()) ? null : $p?->getCompanyId();
+		$codes = array_column($cos, 'code', 'id');
 		$jobs = [];
 		foreach ($this->jobs->findWhere(['status' => 'open'], 'number') as $j) {
 			if (in_array($j->getKind(), ['job', 'standing', 'overhead'], true) && ($own === null || $j->getCompanyId() === $own)) {
-				$jobs[] = self::option($j);
+				$jobs[] = self::option($j, $codes[(int)$j->getCompanyId()] ?? null);
 			}
 		}
 		// Today's job on their time sheet comes first.
@@ -97,9 +99,9 @@ class ReceiptApiController extends OCSController {
 	}
 
 	/** @return array<string, mixed> */
-	private static function option(Job $j): array {
+	private static function option(Job $j, ?string $code): array {
 		return ['id' => (int)$j->getId(), 'companyId' => $j->getCompanyId(), 'number' => $j->getNumber(), 'kind' => $j->getKind(),
-			'label' => trim($j->getNumber() . ' ' . ($j->getKind() === 'overhead' ? (string)$j->getDescription() : trim($j->getCustomer() . ' ' . $j->getDescription())))];
+			'label' => JobName::full($j, $code)];
 	}
 
 	/** One piece of a photo or scan being uploaded (pieces of up to 1 MB, base64). */

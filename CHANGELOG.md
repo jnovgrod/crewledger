@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.4 – 2026-12-27
+- **Tell standing jobs apart when entering time.** Every list of jobs shows the job's description beside the customer (its part number when it has no description), so several standing jobs for one customer no longer look the same: the office's Add hours and Change menus, the crew sheets list, office changes and the payroll sheet's Detail tab.
+- **Overhead codes say whose they are:** the company's code comes before the name, like "AB Shop" and "CD Shop", for everyone, on the phone, the office page, receipts, purchasing, reports and payroll. Searching for "AB Shop" on the phone finds it.
+- The payroll sheet's Detail column "Customer" is now "What": the customer and description, or the overhead code's name.
+
 ## 0.8.3 – 2026-12-26
 - **The material list comes from the job's estimate (.ods).** Its Material and Outside lines and the hardware list are offered with quantities for all the units; one click adds them. A **Material** tab in the file (Shape, Size, Grade, Length, Qty / unit, Unit, Weight, Parts, Note, Supplier type), when it's filled in, takes the place of the build-up's material lines. The file doesn't have to be called "estimate"; with several spreadsheets in the folder the office picks one.
 - **Change the .ods and the list follows:** the job shows what's new, different or gone, and **Update the list** brings in the ticked ones. A wording or quantity changed in CrewLedger stays until the estimate changes that same thing. A line already on a PO never changes; it gets a flag. CrewLedger only reads the file.

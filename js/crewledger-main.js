@@ -23,7 +23,7 @@
 		tried: false, errors: [], editingId: null, picker: false, query: '', sections: null, closedPrompt: null, saving: false, flash: '',
 	}
 
-	const { h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode } = window.CrewLedger
+	const { h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode, jobWhat } = window.CrewLedger
 
 	const addDays = (iso, n) => {
 		const d = new Date(iso + 'T12:00:00')
@@ -36,10 +36,13 @@
 	const otherCo = (j) => (j.companyCode && state.me && state.me.company && j.companyCode !== state.me.company.code ? j.companyCode : null)
 	// 0.8.0: people who work for both companies see the company on every job and code (an overhead number can be the same length in both).
 	const bothCos = () => !!(state.me && state.me.person && state.me.person.multiCompany)
-	const coTag = (j) => (j && j.companyCode && (bothCos() || otherCo(j)) ? j.companyCode : null)
-	const jobLabel = (j) => [coTag(j), j.jobCode, j.customer, j.description].filter(Boolean).join(' · ')
+	// An overhead code says its company in its name ("AB Shop") for everyone since 0.8.4.
+	const coTag = (j) => (j && j.kind !== 'overhead' && j.companyCode && (bothCos() || otherCo(j)) ? j.companyCode : null)
+	const jobLabel = (j) => [coTag(j), j.jobCode, jobWhat(j)].filter(Boolean).join(' · ')
+	// On saved time the customer is left out when the description already tells the job.
+	const jobShort = (j) => (j.kind === 'overhead' ? jobWhat(j) : j.description || jobWhat(j))
 	// The job as one short line: company (when it matters), number and what it is.
-	const jobLine = (j) => (j ? [coTag(j), shownCode(j.number)].filter(Boolean).join(' ') + (j.description ? ' · ' + j.description : '') : '?')
+	const jobLine = (j) => (j ? [coTag(j), shownCode(j.number)].filter(Boolean).join(' ') + (jobShort(j) ? ' · ' + jobShort(j) : '') : '?')
 	// The job number as crews write it. The job code, state and locality are kept on the job (and searchable) but not shown in the number.
 	const jobNum = (j) => shownCode(j.number)
 	// 0.8.1: time off can go in for days still to come; nothing else can.
@@ -416,7 +419,7 @@
 					const total = sh.lines.reduce((a, l) => a + l.members.reduce((b, m) => b + Number(m.hours), 0), 0)
 					return h('button', { class: 'cl-row', style: 'width:100%;text-align:left;cursor:pointer', onclick: () => openSheet(sh) },
 						h('span', {},
-							h('div', {}, h('strong', {}, nums.join(' · ')), sh.lines.length === 1 && sh.lines[0].job ? [' ', h('span', { class: 'cl-muted' }, jobLabel(sh.lines[0].job))] : null),
+							h('div', {}, h('strong', {}, nums.join(', ')), sh.lines.length === 1 && sh.lines[0].job ? [' ', h('span', { class: 'cl-muted' }, jobLabel(sh.lines[0].job))] : null),
 							h('div', { class: 'cl-muted' }, `${sh.crew.length} ${sh.crew.length === 1 ? 'person' : 'people'} · ${sh.lines.length} ${sh.lines.length === 1 ? 'line' : 'lines'}${sh.locked ? ' · approved' : ''}`),
 							back.length ? h('div', { class: 'cl-review' }, `Sent back: ${[...new Set(back)].join(', ')} · tap to fix`) : null),
 						h('strong', {}, total.toFixed(1)))
@@ -644,7 +647,7 @@
 						'aria-label': can ? 'Change this entry' : null,
 						onclick: () => { if (can) startEdit(e) },
 					},
-						h('div', {}, h('strong', {}, e.job ? [coTag(e.job), shownCode(e.job.number)].filter(Boolean).join(' ') : '?'), e.job && e.job.description ? h('span', {}, ' · ' + e.job.description) : null, h('div', { class: 'cl-muted' }, e.note)),
+						h('div', {}, h('strong', {}, e.job ? [coTag(e.job), shownCode(e.job.number)].filter(Boolean).join(' ') : '?'), e.job && jobShort(e.job) ? h('span', {}, ' · ' + jobShort(e.job)) : null, h('div', { class: 'cl-muted' }, e.note)),
 						h('div', { class: 'cl-status ' + e.status }, statusText(e)),
 						e.crewDayId ? h('div', { class: 'cl-muted' }, 'From a foreman’s crew sheet') : null,
 						e.status === 'sent_back' && e.reviewNote && !e.crewDayId ? h('div', { class: 'cl-review' }, 'Office: ' + e.reviewNote + ' · tap to fix') : null,
@@ -681,7 +684,7 @@
 					class: 'cl-row', style: 'width:100%;text-align:left;cursor:pointer', disabled: future && !canAhead && !list.length,
 					onclick: () => { state.tab = 'day'; return goDay(d, loadDay) },
 				},
-				h('span', {}, h('div', {}, h('strong', {}, fmtDay(d))), h('div', { class: 'cl-muted' }, list.length ? [...new Set(list.map((e) => jobLine(e.job)))].join(' · ') : future ? (canAhead ? 'Add time off' : '') : 'No time')),
+				h('span', {}, h('div', {}, h('strong', {}, fmtDay(d))), h('div', { class: 'cl-muted' }, list.length ? [...new Set(list.map((e) => jobLine(e.job)))].join(', ') : future ? (canAhead ? 'Add time off' : '') : 'No time')),
 				h('strong', {}, list.length ? sum(list).toFixed(1) : future ? '' : '—'))
 			})),
 		]
@@ -695,7 +698,7 @@
 			s = { overhead: off }
 		}
 		const row = (j) => h('button', { class: 'cl-pick', onclick: () => pick(j) },
-			h('span', {}, h('div', { class: 'cl-jobnum' }, (coTag(j) ? coTag(j) + ' ' : '') + jobNum(j)), h('div', { class: 'cl-muted' }, [j.jobCode, j.customer, j.description].filter(Boolean).join(' · '))),
+			h('span', {}, h('div', { class: 'cl-jobnum' }, (coTag(j) ? coTag(j) + ' ' : '') + jobNum(j)), h('div', { class: 'cl-muted' }, [j.jobCode, jobWhat(j)].filter(Boolean).join(' · '))),
 			h('span', { class: 'cl-muted' }, j.closingUntil ? 'Closing ' + fmtShort(j.closingUntil) : j.status === 'closed' ? 'Closed' : (j.kind === 'quote' ? 'Quote' : '')))
 		const sec = (title, list, cls) => list && list.length ? [h('div', { class: 'cl-sec' + (cls ? ' ' + cls : '') }, title), ...list.map(row)] : []
 		let timer = null
@@ -710,7 +713,7 @@
 						oninput: (e) => { state.query = e.target.value; clearTimeout(timer); timer = setTimeout(loadPicker, 250) },
 					})),
 				h('div', { class: 'cl-sheet-body' },
-					h('div', { class: 'cl-sec' }, `${jobNum(qf)} ${qf.description || 'Quoting'}: which quote?`),
+					h('div', { class: 'cl-sec' }, `${jobNum(qf)} ${jobWhat(qf) || 'Quoting'}: which quote?`),
 					quotes.map(row),
 					s && !quotes.length ? h('p', { class: 'cl-muted' }, state.query ? 'No open quote matches that search.' : 'No open quotes.') : null,
 					h('button', { class: 'cl-pick', onclick: () => pick(qf) },
@@ -726,7 +729,7 @@
 			h('div', { class: 'cl-sheet-body' },
 				s === null ? h('p', { class: 'cl-muted' }, 'Loading…') : [
 					s.pinned && s.pinned.length ? h('div', { class: 'cl-pinned' }, s.pinned.map((j) =>
-						h('button', { class: 'cl-pick', onclick: () => pick(j) }, h('div', { class: 'cl-jobnum' }, (coTag(j) ? coTag(j) + ' ' : '') + jobNum(j)), h('div', { class: 'cl-muted' }, j.description || '')))) : null,
+						h('button', { class: 'cl-pick', onclick: () => pick(j) }, h('div', { class: 'cl-jobnum' }, (coTag(j) ? coTag(j) + ' ' : '') + jobNum(j)), h('div', { class: 'cl-muted' }, jobWhat(j))))) : null,
 					sec('My recent', s.recent),
 					sec('Active jobs', s.active),
 					sec(state.pickerFor !== 'crew' && isAhead(state.date) ? 'Time off' : 'Other overhead', s.overhead),

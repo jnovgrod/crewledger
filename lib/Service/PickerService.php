@@ -52,9 +52,20 @@ class PickerService {
 		if (strcasecmp($query, 'LWOP') === 0) {
 			$query = PtoService::UNPAID_CODE; // shown as LWOP since 0.8.1
 		}
+		// "AB Shop", as overhead codes are shown since 0.8.4: that company's Shop.
+		$ofCompany = null;
+		foreach ($cos as $c) {
+			if (preg_match('/^' . preg_quote((string)$c->getCode(), '/') . '\s+(\S.*)$/i', $query, $m)) {
+				[$ofCompany, $words] = [(int)$c->getId(), $m[1]];
+			}
+		}
 		if ($query !== '') {
 			$open = $this->jobs->search($query, ['open'], 60);
 			$closed = $this->jobs->search($query, ['closed'], 20);
+			if ($ofCompany !== null && $open === [] && $closed === []) {
+				$its = fn (string $status) => array_values(array_filter($this->jobs->search($words, [$status], 60), fn (Job $j) => (int)$j->getCompanyId() === $ofCompany));
+				[$open, $closed] = [$its('open'), $its('closed')];
+			}
 			if ($open === [] && $closed === [] && JobCode::stripReference($query) !== $query) {
 				// A full reference typed as crews write it (99-095-PM-12) finds its job.
 				$open = $this->jobs->search(JobCode::stripReference($query), ['open'], 60);

@@ -424,8 +424,7 @@ class ReportService {
 		if ($j === null) {
 			return '';
 		}
-		$c = $j->getKind() === 'overhead' || $j->getKind() === 'timeoff' ? (string)$j->getDescription() : trim((string)$j->getCustomer() . ' · ' . (string)$j->getDescription(), ' ·');
-		return trim($j->getNumber() . ' ' . $c);
+		return JobName::full($j, ($this->companyMap()[(int)$j->getCompanyId()] ?? null)?->getCode());
 	}
 
 	// ---- 1. job profit -----------------------------------------------------------------------

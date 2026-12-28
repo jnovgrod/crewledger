@@ -277,7 +277,7 @@ class OfficeCorrectionService {
 		$job = $this->jobs->getById((int)$e->getJobId());
 		return [
 			'workDate' => $e->getWorkDate(),
-			'job' => $job === null ? null : trim(PtoService::shown($job->getNumber()) . ' ' . ($job->getCustomer() ?? $job->getDescription() ?? '')),
+			'job' => $job === null ? null : JobName::full($job, $this->es->company((int)$job->getCompanyId())?->getCode()),
 			'hours' => (float)$e->getHours(),
 			'location' => $e->getLocation(),
 			'place' => trim(($e->getLocPlace() ?? '') . ', ' . ($e->getLocState() ?? ''), ' ,'),

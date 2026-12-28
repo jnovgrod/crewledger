@@ -536,7 +536,7 @@ class ReceiptService {
 		return $r->jsonSerialize() + [
 			'jobNumber' => $job?->getNumber(),
 			// 0.8.0: the description too, so standing jobs of one customer can be told apart
-			'jobLabel' => $job ? trim($job->getNumber() . ' ' . ($job->getKind() === 'overhead' ? $job->getDescription() : trim($job->getCustomer() . ($job->getDescription() ? ' · ' . $job->getDescription() : '')))) : null,
+			'jobLabel' => $job ? JobName::full($job, $this->companies->getById((int)$job->getCompanyId())?->getCode()) : null,
 			'personName' => $person?->getDisplayName(),
 			'poNumber' => $r->getPoId() ? $this->pos->getById((int)$r->getPoId())?->getNumber() : null,
 			'open' => in_array($r->getPaidHow(), ['personal', 'invoice'], true) && $r->getSettledAt() === null,

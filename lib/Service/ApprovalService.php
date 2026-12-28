@@ -163,6 +163,7 @@ class ApprovalService {
 				$job = $jobs[$e->getJobId()] ?? null;
 				$row = $e->jsonSerialize();
 				$row['job'] = $job?->jsonSerialize();
+				$row['jobWhat'] = JobName::what($job, $job ? $this->entryService->company((int)$job->getCompanyId())?->getCode() : null);
 				$quote = $e->getQuoteId() !== null ? $this->jobs->getById((int)$e->getQuoteId()) : null;
 				$row['quoteNumber'] = $quote?->getNumber();
 				$key = $e->getPersonId() . '|' . $e->getWorkDate();
@@ -201,9 +202,10 @@ class ApprovalService {
 					continue;
 				}
 				$k = (string)$row['crew']['sheetId'];
-				$sheets[$k] ??= ['sheetId' => (int)$k, 'foreman' => $row['crew']['foreman'], 'date' => $row['workDate'], 'jobs' => [], 'people' => [],
+				$sheets[$k] ??= ['sheetId' => (int)$k, 'foreman' => $row['crew']['foreman'], 'date' => $row['workDate'], 'jobs' => [], 'jobLabels' => [], 'people' => [],
 					'hours' => 0.0, 'entryIds' => [], 'statuses' => [], 'flags' => [], 'reviewNote' => null];
 				$sheets[$k]['jobs'][$row['job']['number'] ?? '?'] = true;
+				$sheets[$k]['jobLabels'][trim(($row['job']['number'] ?? '?') . ' ' . $row['jobWhat'])] = true;
 				$sheets[$k]['people'][$r['person']['displayName'] ?? '?'] = true;
 				$sheets[$k]['hours'] += (float)$row['hours'];
 				$sheets[$k]['entryIds'][] = (int)$row['id'];
@@ -218,6 +220,7 @@ class ApprovalService {
 			$st = array_keys($x['statuses']);
 			$x['status'] = count($st) === 1 ? $st[0] : (in_array('sent_back', $st, true) ? 'sent_back' : (in_array('pending_reopen', $st, true) ? 'pending_reopen' : 'submitted'));
 			$x['jobs'] = array_keys($x['jobs']);
+			$x['jobLabels'] = array_map('strval', array_keys($x['jobLabels']));
 			$x['people'] = array_keys($x['people']);
 			$x['flags'] = array_keys($x['flags']);
 			$x['hours'] = round($x['hours'], 2);
@@ -680,7 +683,7 @@ class ApprovalService {
 		$title = "{$c->getName()} payroll · {$review['start']} to {$review['end']}";
 		$pay = [[$b($title)], [], array_map($b, ['Name', 'Pay type', 'Regular', 'Overtime', 'PTO', 'Holiday', 'Total', 'LWOP (unpaid)'])];
 		$state = [[$b($title)], [], array_map($b, ['Name', 'State', 'Shop hours', 'Site hours', 'Total'])];
-		$detail = [array_map($b, ['Name', 'Date', 'Job', 'Customer', 'Hours', 'Where', 'Town', 'State', 'Work done', 'Approved by', 'Office change'])];
+		$detail = [array_map($b, ['Name', 'Date', 'Job', 'What', 'Hours', 'Where', 'Town', 'State', 'Work done', 'Approved by', 'Office change'])];
 		$removedRows = [];
 		$hasSalaried = false;
 		$sum = ['regular' => 0.0, 'overtime' => 0.0, 'vacation' => 0.0, 'holiday' => 0.0, 'total' => 0.0, 'unpaid' => 0.0];
@@ -707,7 +710,7 @@ class ApprovalService {
 				$state[] = [$p['displayName'], $st, $h['shop'], $h['site'], $h['shop'] + $h['site']];
 			}
 			foreach ($row['entries'] as $e) {
-				$detail[] = [$p['displayName'], $e['workDate'], trim(PtoService::shown($e['job']['number'] ?? '') . (($e['quoteNumber'] ?? null) && ($e['job']['kind'] ?? '') === 'overhead' ? ' · ' . $e['quoteNumber'] : '')), $e['job']['customer'] ?? '', (float)$e['hours'],
+				$detail[] = [$p['displayName'], $e['workDate'], trim(PtoService::shown($e['job']['number'] ?? '') . (($e['quoteNumber'] ?? null) && ($e['job']['kind'] ?? '') === 'overhead' ? ' · ' . $e['quoteNumber'] : '')), $e['jobWhat'], (float)$e['hours'],
 					$e['location'], $e['locPlace'], $e['locState'], $e['note'], $e['reviewedBy'],
 					($e['officeChange'] ?? null) ? self::changeText($e['officeChange']) : ''];
 			}

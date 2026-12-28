@@ -84,5 +84,18 @@
 	}
 	// 0.8.1: the code for time off without pay stays UNP; people see LWOP.
 	const shownCode = (n) => (String(n || '').toUpperCase() === 'UNP' ? 'LWOP' : n)
-	window.CrewLedger = { h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode }
+	/**
+	 * What a job or code is, in words, so two of them can be told apart in any list (0.8.4): "Customer ·
+	 * description" (the part number without one), overhead with its company ("AB Shop"), time off as
+	 * described. The same as lib/Service/JobName.php.
+	 */
+	const jobWhat = (j, code) => {
+		if (!j) return ''
+		const d = String(j.description || '').trim()
+		const c = String(code || j.companyCode || '').trim()
+		if (j.kind === 'overhead') return !c || (d + ' ').toLowerCase().startsWith(c.toLowerCase() + ' ') ? d : (c + ' ' + d).trim()
+		if (j.kind === 'timeoff') return d
+		return [String(j.customer || '').trim(), d || String(j.partNumber || '').trim()].filter(Boolean).join(' · ')
+	}
+	window.CrewLedger = { jobWhat, h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode }
 })()

@@ -509,7 +509,7 @@ class PurchasingService {
 			}
 			$lines[] = $row;
 		}
-		$label = $job ? trim($job->getNumber() . ' ' . ($job->getKind() === 'overhead' ? (string)$job->getDescription() : trim((string)$job->getCustomer() . ' ' . (string)$job->getDescription()))) : '';
+		$label = JobName::full($job, $job ? $this->companies->getById((int)$job->getCompanyId())?->getCode() : null);
 		$base = [
 			'id' => (int)$po->getId(), 'number' => $po->getNumber(), 'companyId' => $po->getCompanyId(), 'jobId' => $po->getJobId(), 'jobNumber' => $job?->getNumber(),
 			'jobLabel' => $label, 'supplierId' => $po->getSupplierId(), 'supplierName' => $s?->getName(), 'status' => $po->getStatus(),

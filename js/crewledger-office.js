@@ -7,7 +7,7 @@
 (function () {
 	'use strict'
 
-	const { h: h0, api, prepareFile, uploadFile, stateOptions, shownCode, spell } = window.CrewLedger
+	const { h: h0, api, prepareFile, uploadFile, stateOptions, shownCode, jobWhat, spell } = window.CrewLedger
 
 	// Tips (0.6.0): labels, column and section headings that have a tip (TIPS, below) get a "?" right
 	// after their text. Hover, focus or tap it to read the tip; it opens in one floating box so a
@@ -174,7 +174,7 @@
 			// 0.8.0: closed (invoiced) jobs too, after the open ones, for supplier invoices that come in late
 			const jobs = state.data.jobs.filter((j) => ['job', 'standing', 'overhead'].includes(j.kind))
 				.sort((a, b) => ((a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1)) || (a.companyId - b.companyId) || String(a.number).localeCompare(String(b.number), undefined, { numeric: true }))
-			const jobText = (j) => `${companyName(j.companyId)} ${j.number} ` + (j.kind === 'overhead' ? j.description || '' : [j.customer, j.description].filter(Boolean).join(' · ')) + (j.status === 'open' ? '' : ' (closed)')
+			const jobText = (j) => `${companyName(j.companyId)} ${j.number} ` + jobWhat(j, companyName(j.companyId)) + (j.status === 'open' ? '' : ' (closed)')
 			return [
 				['jobId', 'Job or overhead code', 'select', [['', 'Pick one…']].concat(jobs.map((j) => [j.id, jobText(j)]))],
 				job && job.status !== 'open' ? ['_closedNote', '', 'note', 'This job is closed. The receipt still counts toward its cost (job profit includes it).'] : null,
@@ -758,7 +758,7 @@
 				h('tbody', {}, rv.sheets.map((sh) => h('tr', { class: sh.flags.length ? 'flag' : '' },
 					h('td', {}, fmtDate(sh.date)),
 					h('td', {}, h('strong', {}, sh.foreman || '?')),
-					h('td', {}, sh.jobs.join(', ')),
+					h('td', {}, sh.jobLabels.map((x) => h('div', {}, x))),
 					h('td', {}, sh.people.join(', ')),
 					h('td', {}, fmtH(sh.hours)),
 					h('td', {}, h('span', { class: 'clo-st ' + sh.status }, STATUS[sh.status] || sh.status), sh.flags.map((f) => h('div', { class: 'clo-flag' }, f)),
@@ -788,9 +788,9 @@
 			h('div', { class: 'clo-hint' }, c.mode === 'add' ? `Add hours for ${person.displayName} (they count as approved by you). PTO, LWOP and holiday can be for a day still to come: pick the code first.` : 'Change these hours (they count as approved by you)'),
 			h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;align-items:center' },
 				h('input', { type: 'date', 'aria-label': 'Date', value: d.workDate || '', max: job && job.kind === 'timeoff' ? `${new Date().getFullYear() + 1}-12-31` : today(), onchange: set('workDate') }),
-				h('select', { 'aria-label': 'Job', style: 'max-width:340px', onchange: set('jobId') },
+				h('select', { 'aria-label': 'Job', style: 'max-width:min(100%, 560px)', onchange: set('jobId') },
 					h('option', { value: '' }, 'Pick the job or code…'),
-					jobs.map((j) => h('option', { value: j.id, selected: Number(d.jobId) === j.id }, `${shownCode(j.number)} ${j.customer || j.description || ''}`.trim()))),
+					jobs.map((j) => h('option', { value: j.id, selected: Number(d.jobId) === j.id }, `${shownCode(j.number)} ${jobWhat(j, companyName(j.companyId))}`.trim()))),
 				h('input', { type: 'number', step: '0.25', min: '0.25', max: '24', style: 'width:80px', 'aria-label': 'Hours', placeholder: 'Hours', value: d.hours ?? '', oninput: (ev) => { d.hours = ev.target.value } }),
 				h('select', { 'aria-label': 'Where', onchange: set('location') },
 					[['shop', 'Shop'], ['site', 'Job site']].map(([v, l]) => h('option', { value: v, selected: d.location === v }, l))),
@@ -843,7 +843,7 @@
 			h('table', { class: 'clo-table clo-entries' },
 				h('thead', {}, h('tr', {}, ['Date', 'Person', 'Time off', 'Hours', 'Reason', 'Status', ''].map((c) => h('th', {}, c)))),
 				h('tbody', {}, rv.ahead.map((e) => h('tr', {},
-					h('td', {}, fmtDate(e.workDate)), h('td', {}, h('strong', {}, e.person.displayName)), h('td', {}, e.job ? shownCode(e.job.number) : '?'), h('td', {}, fmtH(e.hours)), h('td', {}, e.note),
+					h('td', {}, fmtDate(e.workDate)), h('td', {}, h('strong', {}, e.person.displayName)), h('td', {}, e.job ? `${shownCode(e.job.number)} ${jobWhat(e.job)}` : '?'), h('td', {}, fmtH(e.hours)), h('td', {}, e.note),
 					h('td', {}, h('span', { class: 'clo-st ' + e.status }, e.status === 'submitted' ? 'Entered' : STATUS[e.status] || e.status)),
 					h('td', {}, A().corr && A().corr.entryId === e.id ? correctionForm(e.person) : h('div', { class: 'clo-btns' },
 						h('button', { onclick: () => corrStart('change', e, e) }, 'Change'), h('button', { onclick: () => corrStart('remove', e, e) }, 'Remove'))))))))
@@ -898,7 +898,7 @@
 				h('thead', {}, h('tr', {}, ['Date', 'Job', 'Hours', 'Where', 'Work done', 'Status', ''].map((c) => h('th', {}, c)))),
 				h('tbody', {}, row.entries.map((e) => h('tr', { class: e.flags.length ? 'flag' : '' },
 					h('td', {}, fmtDate(e.workDate)),
-					h('td', {}, h('strong', {}, e.job ? shownCode(e.job.number) : '?'), e.quoteNumber && e.job && e.job.kind === 'overhead' ? h('span', {}, ' · ', e.quoteNumber) : null, h('div', { class: 'clo-hint' }, e.job ? [e.job.customer, e.job.description].filter(Boolean).join(' · ') : '')),
+					h('td', {}, h('strong', {}, e.job ? shownCode(e.job.number) : '?'), e.quoteNumber && e.job && e.job.kind === 'overhead' ? h('span', {}, ' · ', e.quoteNumber) : null, h('div', { class: 'clo-hint' }, e.job ? jobWhat(e.job, companyName(e.job.companyId)) : '')),
 					h('td', {}, fmtH(e.hours)),
 					h('td', {}, (e.location === 'site' ? 'Site' : 'Shop') + (e.locState ? ` · ${e.locPlace || ''}, ${e.locState}` : '')),
 					h('td', {}, e.note,
