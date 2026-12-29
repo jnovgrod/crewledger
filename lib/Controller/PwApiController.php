@@ -78,8 +78,8 @@ class PwApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/office-pw-check')]
 	public function check(int $jobId, string $from, string $to): DataResponse {
-		if (!$this->setup->canManage($this->userId) || !$this->rates->canSee($this->userId)) {
-			return new DataResponse(['message' => 'Only people ticked “Sees pay rates” can check pay against prevailing-wage rates.'], Http::STATUS_FORBIDDEN);
+		if (!$this->setup->canPayroll($this->userId) || !$this->rates->canSee($this->userId)) {
+			return new DataResponse(['message' => 'Only payroll managers who see pay rates can check pay against prevailing-wage rates.'], Http::STATUS_FORBIDDEN);
 		}
 		if (!EntryRules::isDate($from) || !EntryRules::isDate($to) || $from > $to) {
 			return new DataResponse(['message' => 'Pick a date range.'], Http::STATUS_BAD_REQUEST);

@@ -171,7 +171,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office/{kind}')]
 	public function save(string $kind, array $data): DataResponse {
-		if (!($kind === 'job' ? $this->setup->canOffice($this->userId) : $this->setup->canManage($this->userId))) {
+		if (!($kind === 'job' ? $this->setup->canOffice($this->userId) : $this->setup->canAdmin($this->userId))) {
 			return $this->denied();
 		}
 		if ($kind === 'job' && ($data['status'] ?? null) === 'won') {
@@ -200,7 +200,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-import')]
 	public function import(array $file, bool $overwrite = false): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canAdmin($this->userId)) {
 			return $this->denied();
 		}
 		$r = $this->setup->import($file, (string)$this->userId, $overwrite);
@@ -217,7 +217,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-people-merge')]
 	public function mergePeople(int $fromId, int $intoId): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canAdmin($this->userId)) {
 			return $this->denied();
 		}
 		$r = $this->merge->merge($fromId, $intoId, (string)$this->userId);
@@ -230,7 +230,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/office-export')]
 	public function export(): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canAdmin($this->userId)) {
 			return $this->denied();
 		}
 		return new DataResponse($this->export->all($this->rates->canSee($this->userId)));
@@ -303,7 +303,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-chat-sync')]
 	public function chatSync(int $companyId): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canAdmin($this->userId)) {
 			return $this->denied();
 		}
 		$made = 0;
@@ -328,7 +328,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-crew-groups')]
 	public function crewGroups(): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canAdmin($this->userId)) {
 			return $this->denied();
 		}
 		$out = [];
@@ -391,7 +391,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-quote-counter')]
 	public function quoteCounter(int $companyId, int $next): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canAdmin($this->userId)) {
 			return $this->denied();
 		}
 		$c = $this->companies->getById($companyId);
@@ -538,7 +538,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-job-counter')]
 	public function jobCounter(int $companyId, int $next): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canAdmin($this->userId)) {
 			return $this->denied();
 		}
 		$c = $this->companies->getById($companyId);
@@ -582,7 +582,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/office-site-hours')]
 	public function siteHours(): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canAdmin($this->userId)) {
 			return $this->denied();
 		}
 		return new DataResponse($this->setup->siteMismatches());
@@ -592,7 +592,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-site-hours/fix')]
 	public function fixSiteHours(array $jobIds = []): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canAdmin($this->userId)) {
 			return $this->denied();
 		}
 		$r = $this->setup->fixSiteHours(array_values(array_filter($jobIds, 'is_numeric')), (string)$this->userId);

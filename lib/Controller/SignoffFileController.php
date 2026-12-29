@@ -41,8 +41,8 @@ class SignoffFileController extends Controller {
 	#[NoCSRFRequired]
 	#[FrontpageRoute(verb: 'GET', url: '/signoff/{companyId}/{start}')]
 	public function sheet(int $companyId, string $start, int $scan = 0): Response {
-		if (!$this->setup->canManage($this->userId)) {
-			return new DataDisplayResponse('Office only.', Http::STATUS_FORBIDDEN);
+		if (!$this->setup->canPayroll($this->userId)) {
+			return new DataDisplayResponse('Only payroll managers can view signoff sheets.', Http::STATUS_FORBIDDEN);
 		}
 		$c = $this->companies->getById($companyId);
 		if ($c === null || !EntryRules::isPeriodStart($start, $c)) {

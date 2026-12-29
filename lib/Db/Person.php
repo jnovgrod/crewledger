@@ -46,6 +46,12 @@ use OCP\AppFramework\Db\Entity;
  * @method void setCanBeCrew(?bool $canBeCrew)
  * @method ?bool getIsApprover()
  * @method void setIsApprover(?bool $isApprover)
+ * @method ?bool getIsTcApprover()
+ * @method void setIsTcApprover(?bool $isTcApprover)
+ * @method ?bool getIsPayrollMgr()
+ * @method void setIsPayrollMgr(?bool $isPayrollMgr)
+ * @method ?bool getIsAdministrator()
+ * @method void setIsAdministrator(?bool $isAdministrator)
  * @method ?bool getActive()
  * @method void setActive(?bool $active)
  * @method ?string getPwClass()
@@ -81,6 +87,9 @@ class Person extends Entity implements JsonSerializable {
 	protected $entryMode = null;
 	protected $canBeCrew = null;
 	protected $isApprover = null;
+	protected $isTcApprover = null;
+	protected $isPayrollMgr = null;
+	protected $isAdministrator = null;
 	protected $active = null;
 	protected $quoteFollowup = null;
 	protected $multiCompany = null;
@@ -112,6 +121,9 @@ class Person extends Entity implements JsonSerializable {
 		$this->addType('entryMode', 'string');
 		$this->addType('canBeCrew', 'boolean');
 		$this->addType('isApprover', 'boolean');
+		$this->addType('isTcApprover', 'boolean');
+		$this->addType('isPayrollMgr', 'boolean');
+		$this->addType('isAdministrator', 'boolean');
 		$this->addType('active', 'boolean');
 		$this->addType('quoteFollowup', 'boolean');
 		$this->addType('multiCompanyFrom', 'string');
@@ -143,6 +155,9 @@ class Person extends Entity implements JsonSerializable {
 			'entryMode' => $this->entryMode,
 			'canBeCrew' => $this->canBeCrew,
 			'isApprover' => $this->isApprover,
+			'isTcApprover' => $this->isTcApprover,
+			'isPayrollMgr' => $this->isPayrollMgr,
+			'isAdministrator' => $this->isAdministrator,
 			'active' => $this->active,
 			'quoteFollowup' => $this->quoteFollowup,
 			'multiCompany' => $this->multiCompany,

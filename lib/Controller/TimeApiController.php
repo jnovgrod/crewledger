@@ -183,7 +183,8 @@ class TimeApiController extends OCSController {
 		// 0.8.1: hours entered from each request
 		$toh = \OCP\Server::get(\OCA\CrewLedger\Service\TimeOffHours::class);
 		$ids = array_map(fn ($r) => (int)$r['id'], $o['mine']);
-		[$hours, $days] = [$toh->totals($ids), $toh->days($ids)];
+		$s = $toh->summary($ids);
+		[$hours, $days] = [$s['hours'], $s['days']];
 		$o['mine'] = array_map(fn ($r) => $r + ['hours' => $hours[(int)$r['id']] ?? 0.0, 'daysIn' => $days[(int)$r['id']] ?? 0], $o['mine']);
 		return new DataResponse($o);
 	}
@@ -204,7 +205,7 @@ class TimeApiController extends OCSController {
 	#[ApiRoute(verb: 'POST', url: '/api/v1/timeoff-cancel')]
 	public function cancelTimeOff(int $id, bool $removeHours = false): DataResponse {
 		$person = $this->userId === null ? null : $this->entries->personForUser($this->userId);
-		$errors = $this->timeOff->cancel($id, $person, (string)$this->userId, $this->setup->canManage($this->userId));
+		$errors = $this->timeOff->cancel($id, $person, (string)$this->userId, $this->setup->canApproveTime($this->userId));
 		$hours = $errors === [] && $removeHours && $person !== null
 			? \OCP\Server::get(\OCA\CrewLedger\Service\TimeOffHours::class)->remove($person, $id, (string)$this->userId) : null;
 		return new DataResponse(['errors' => $errors, 'hours' => $hours], $errors === [] ? Http::STATUS_OK : Http::STATUS_UNPROCESSABLE_ENTITY);

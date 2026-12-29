@@ -214,10 +214,10 @@ class PayRateService {
 			$anyone = array_filter($this->seers(), fn (Person $p) => (bool)$p->getActive());
 			/** @var ?Person $self */
 			$self = $this->people->findOneWhere(['uid' => $uid, 'active' => true]);
-			$first = $anyone === [] && $on && $self !== null && $self->getIsApprover() && (int)$self->getId() === $personId;
+			$first = $anyone === [] && $on && $self !== null && $self->getIsAdministrator() && (int)$self->getId() === $personId;
 			if (!$first) {
 				return [$anyone === []
-					? 'Nobody sees pay rates yet. An approver turns them on for themselves first (their own name on the list).'
+					? 'Nobody sees pay rates yet. An administrator turns them on for themselves first (their own name on the list).'
 					: 'Only someone who sees pay rates can change who sees them.'];
 			}
 		}
