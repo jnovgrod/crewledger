@@ -43,7 +43,7 @@ class PtoRatesApiController extends OCSController {
 	}
 
 	private function office(): ?DataResponse {
-		return $this->setup->canManage($this->userId) ? null : new DataResponse(['message' => 'Only the office can see PTO hours.'], Http::STATUS_FORBIDDEN);
+		return $this->setup->canPayroll($this->userId) ? null : new DataResponse(['message' => 'Only payroll managers can see PTO hours.'], Http::STATUS_FORBIDDEN);
 	}
 
 	private function ratesDenied(): DataResponse {
@@ -97,14 +97,14 @@ class PtoRatesApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/office-rates')]
 	public function rates(): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canPayroll($this->userId)) {
 			return $this->ratesDenied();
 		}
 		if (!$this->rates->canSee($this->userId)) {
 			$nobody = array_filter($this->rates->seers(), fn ($p) => (bool)$p->getActive()) === [];
 			$me = $this->setup->personForUid((string)$this->userId);
 			return new DataResponse(['sees' => false, 'nobodyYet' => $nobody,
-				'canStart' => $nobody && $me !== null && (bool)$me->getIsApprover(), 'myPersonId' => $me?->getId()]);
+				'canStart' => $nobody && $me !== null && (bool)$me->getIsAdministrator(), 'myPersonId' => $me?->getId()]);
 		}
 		$o = $this->rates->overview($this->today());
 		// 0.4.8: the worked-out fringe credit for each person with benefit lines or a plan (0.4.9).
@@ -207,7 +207,7 @@ class PtoRatesApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-rates-access')]
 	public function access(int $personId, bool $on): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canPayroll($this->userId)) {
 			return $this->ratesDenied();
 		}
 		$errors = $this->rates->setAccess($personId, $on, (string)$this->userId);

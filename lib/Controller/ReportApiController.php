@@ -218,7 +218,7 @@ class ReportApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-report-commission')]
 	public function commissionPct(int $companyId, string $pct = ''): DataResponse {
-		if (!$this->setup->canManage($this->userId) || !$this->rates->canSee($this->userId)) {
+		if (!$this->setup->canPayroll($this->userId) || !$this->rates->canSee($this->userId)) {
 			return $this->denied('Only people ticked “Sees pay rates” can set the commission.');
 		}
 		$r = $this->qboReports->saveCommissionPct($companyId, $pct);
@@ -229,7 +229,7 @@ class ReportApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-report-ot')]
 	public function overtime(int $personId, string $week, ?int $jobId = null): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canPayroll($this->userId)) {
 			return $this->denied();
 		}
 		$errors = $this->reports->setOtChoice($personId, $week, $jobId ?: null, (string)$this->userId);
@@ -240,7 +240,7 @@ class ReportApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-report-folders')]
 	public function folders(?string $reports = null, ?string $payroll = null, ?string $combined = null): DataResponse {
-		if (!$this->setup->canManage($this->userId)) {
+		if (!$this->setup->canAdmin($this->userId)) {
 			return $this->denied();
 		}
 		if ($payroll !== null && !$this->rates->canSee($this->userId)) {

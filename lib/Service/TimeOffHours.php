@@ -97,28 +97,46 @@ class TimeOffHours {
 		return $this->entries->findWhere(['timeoff_id' => $requestId], 'work_date');
 	}
 
-	/** Hours entered from each request, for the phone's list. @param list<int> $ids @return array<int, float> */
-	public function totals(array $ids): array {
-		$out = [];
-		foreach ($ids as $id) {
-			$out[$id] = round(array_sum(array_map(fn (Entry $e) => (float)$e->getHours(), $this->of($id))), 2);
+	/**
+	 * CL-009: hours and day counts for a batch of request IDs in one grouped query.
+	 * Replaces the per-ID totals() and days() methods that issued 2N queries for N requests.
+	 *
+	 * @param list<int> $ids
+	 * @return array{hours: array<int, float>, days: array<int, int>}
+	 */
+	public function summary(array $ids): array {
+		$hours = array_fill_keys($ids, 0.0);
+		$days  = array_fill_keys($ids, 0);
+		if ($ids === []) {
+			return ['hours' => $hours, 'days' => $days];
 		}
-		return $out;
-	}
-
-	/** Days entered from each request: LWOP can be 0 hours, so the total alone doesn't say. @param list<int> $ids @return array<int, int> */
-	public function days(array $ids): array {
-		return array_combine($ids, array_map(fn (int $id) => count($this->of($id)), $ids));
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('timeoff_id')
+			->selectAlias($qb->func()->sum('hours'), 'total_hours')
+			->selectAlias($qb->func()->count('*'), 'day_count')
+			->from('cl_entries')
+			->where($qb->expr()->in('timeoff_id', $qb->createNamedParameter($ids, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT_ARRAY)))
+			->groupBy('timeoff_id');
+		$rows = $qb->executeQuery();
+		while ($row = $rows->fetch()) {
+			$tid = (int)$row['timeoff_id'];
+			$hours[$tid] = round((float)$row['total_hours'], 2);
+			$days[$tid]  = (int)$row['day_count'];
+		}
+		$rows->closeCursor();
+		return ['hours' => $hours, 'days' => $days];
 	}
 
 	/**
 	 * Take a cancelled request's hours off again. Approved ones (and closed pay periods) stay: the office
 	 * changes those.
 	 *
-	 * @return array{removed: float, kept: float}
+	 * CL-006: returns day counts alongside hours so zero-hour LWOP cancellations are visible.
+	 *
+	 * @return array{removed: float, kept: float, daysRemoved: int, daysKept: int}
 	 */
 	public function remove(Person $p, int $requestId, string $uid): array {
-		$out = ['removed' => 0.0, 'kept' => 0.0];
+		$out = ['removed' => 0.0, 'kept' => 0.0, 'daysRemoved' => 0, 'daysKept' => 0];
 		foreach ($this->of($requestId) as $e) {
 			$h = (float)$e->getHours();
 			// CL-002: if the entry’s job was changed from time-off to a work job,
@@ -127,9 +145,16 @@ class TimeOffHours {
 			$job = $this->jobs->getById((int)$e->getJobId());
 			if ($job !== null && $job->getKind() !== 'timeoff') {
 				$out['kept'] += $h;
+				$out['daysKept']++;
 				continue;
 			}
-			$out[$this->entryService->delete($p, (int)$e->getId(), $uid) ? 'removed' : 'kept'] += $h;
+			if ($this->entryService->delete($p, (int)$e->getId(), $uid)) {
+				$out['removed'] += $h;
+				$out['daysRemoved']++;
+			} else {
+				$out['kept'] += $h;
+				$out['daysKept']++;
+			}
 		}
 		return $out;
 	}

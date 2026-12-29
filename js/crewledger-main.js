@@ -1220,7 +1220,7 @@
 						const r = await api('POST', '/timeoff-cancel', { id: x.id, removeHours: off })
 						if (!r.ok) { T.flash = ((r.data && r.data.errors) || ['That didn’t work.']).join(' '); render(); return }
 						const hr = r.data.hours
-						T.flash = 'Cancelled.' + (hr && hr.removed ? ` ${fmtHrs(hr.removed)} taken off.` : '') + (hr && hr.kept ? ` ${fmtHrs(hr.kept)} already approved stay; ask the office to change them.` : '')
+						T.flash = 'Cancelled.' + (hr && hr.removed ? ` ${fmtHrs(hr.removed)} taken off.` : hr && hr.daysRemoved ? ` ${hr.daysRemoved} day${hr.daysRemoved === 1 ? '' : 's'} taken off.` : '') + (hr && hr.kept ? ` ${fmtHrs(hr.kept)} already approved stay; ask the office to change them.` : hr && hr.daysKept ? ` ${hr.daysKept} day${hr.daysKept === 1 ? '' : 's'} already approved stay; ask the office to change them.` : '')
 						if (T.hours && T.hours.id === x.id) T.hours = null
 						await loadTimeOff(); await loadPto()
 						render()

@@ -26,7 +26,7 @@ class PeopleMerge {
 	private const FILL = ['uid', 'email', 'firstName', 'lastName', 'displayName', 'tag', 'companyId', 'role', 'payType', 'entryMode', 'multiCompanyFrom'];
 
 	/** Settings where "yes" on either wins. */
-	private const EITHER = ['isForeman', 'canBeCrew', 'isApprover', 'onPayroll', 'active', 'quoteFollowup', 'multiCompany', 'startQuotes'];
+	private const EITHER = ['isForeman', 'canBeCrew', 'isApprover', 'isTcApprover', 'isPayrollMgr', 'isAdministrator', 'onPayroll', 'active', 'quoteFollowup', 'multiCompany', 'startQuotes'];
 
 	public function __construct(
 		private IDBConnection $db,

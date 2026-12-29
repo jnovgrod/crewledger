@@ -40,7 +40,7 @@ class SetupService {
 		'person' => [
 			'uid' => 's', 'email' => 's', 'firstName' => 's', 'lastName' => 's', 'displayName' => 's', 'tag' => 's',
 			'companyId' => 'i', 'role' => 's', 'isForeman' => 'b', 'payType' => 's', 'onPayroll' => 'b',
-			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'active' => 'b', 'quoteFollowup' => 'b', 'multiCompany' => 'b', 'multiCompanyFrom' => 's', 'startQuotes' => 'b', 'officeStaff' => 'b', 'pwClass' => 's',
+			'entryMode' => 's', 'canBeCrew' => 'b', 'isApprover' => 'b', 'isTcApprover' => 'b', 'isPayrollMgr' => 'b', 'isAdministrator' => 'b', 'active' => 'b', 'quoteFollowup' => 'b', 'multiCompany' => 'b', 'multiCompanyFrom' => 's', 'startQuotes' => 'b', 'officeStaff' => 'b', 'pwClass' => 's',
 			'expectedHours' => 's', 'supervisor' => 'b', 'compShop' => 's', 'compField' => 's', 'siteShare' => 's',
 		],
 		'job' => [
@@ -93,7 +93,7 @@ class SetupService {
 	}
 
 	/**
-	 * Office access: anyone marked approver, or a Nextcloud admin (needed before any people exist).
+	 * Office access: anyone with any of the three roles, or a Nextcloud admin (needed before any people exist).
 	 */
 	public function canManage(?string $uid): bool {
 		if ($uid === null) {
@@ -103,7 +103,43 @@ class SetupService {
 			return true;
 		}
 		$p = $this->people->findOneWhere(['uid' => $uid, 'active' => true]);
-		return $p !== null && (bool)$p->getIsApprover();
+		return $p !== null && ((bool)$p->getIsTcApprover() || (bool)$p->getIsPayrollMgr() || (bool)$p->getIsAdministrator());
+	}
+
+	/** Approves timecards: review, approve, send back, office corrections. */
+	public function canApproveTime(?string $uid): bool {
+		if ($uid === null) {
+			return false;
+		}
+		if ($this->groups->isAdmin($uid)) {
+			return true;
+		}
+		$p = $this->people->findOneWhere(['uid' => $uid, 'active' => true]);
+		return $p !== null && (bool)$p->getIsTcApprover();
+	}
+
+	/** Manages payroll: close/reopen periods, signoffs, PTO rates, pay reports. */
+	public function canPayroll(?string $uid): bool {
+		if ($uid === null) {
+			return false;
+		}
+		if ($this->groups->isAdmin($uid)) {
+			return true;
+		}
+		$p = $this->people->findOneWhere(['uid' => $uid, 'active' => true]);
+		return $p !== null && (bool)$p->getIsPayrollMgr();
+	}
+
+	/** Administers people, companies, import/export, counters, chat sync. */
+	public function canAdmin(?string $uid): bool {
+		if ($uid === null) {
+			return false;
+		}
+		if ($this->groups->isAdmin($uid)) {
+			return true;
+		}
+		$p = $this->people->findOneWhere(['uid' => $uid, 'active' => true]);
+		return $p !== null && (bool)$p->getIsAdministrator();
 	}
 
 	/**
@@ -874,7 +910,7 @@ class SetupService {
 			if ($a === null || $a === '') {
 				continue; // filling a blank is fine
 			}
-			if ($a === false && $b === true && !in_array($f, ['active', 'isApprover'], true)) {
+			if ($a === false && $b === true && !in_array($f, ['active', 'isApprover', 'isTcApprover', 'isPayrollMgr', 'isAdministrator'], true)) {
 				continue; // an unticked setting is a blank too (0.4.2 kept “no” and lost “works for both companies”)
 			}
 			$show = fn ($v) => is_bool($v) ? ($v ? 'yes' : 'no') : ($v === null || $v === '' ? '(empty)' : '“' . mb_strimwidth((string)$v, 0, 60, '…') . '”');

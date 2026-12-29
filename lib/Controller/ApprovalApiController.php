@@ -34,9 +34,23 @@ class ApprovalApiController extends OCSController {
 		parent::__construct(Application::APP_ID, $request);
 	}
 
-	private function guard(?int $companyId = null): DataResponse|Company|true {
-		if (!$this->setup->canManage($this->userId)) {
-			return new DataResponse(['message' => 'Only approvers can do this.'], Http::STATUS_FORBIDDEN);
+	/** Timecard operations: approve, send back, office corrections. */
+	private function guardTimecard(?int $companyId = null): DataResponse|Company|true {
+		if (!$this->setup->canApproveTime($this->userId)) {
+			return new DataResponse(['message' => 'Only timecard approvers can do this.'], Http::STATUS_FORBIDDEN);
+		}
+		if ($companyId === null) {
+			return true;
+		}
+		/** @var ?Company $c */
+		$c = $this->companies->getById($companyId);
+		return $c ?? new DataResponse(['message' => 'Unknown company.'], Http::STATUS_NOT_FOUND);
+	}
+
+	/** Payroll operations: close/reopen periods, signoffs. */
+	private function guardPayroll(?int $companyId = null): DataResponse|Company|true {
+		if (!$this->setup->canPayroll($this->userId)) {
+			return new DataResponse(['message' => 'Only payroll managers can do this.'], Http::STATUS_FORBIDDEN);
 		}
 		if ($companyId === null) {
 			return true;
@@ -49,14 +63,14 @@ class ApprovalApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/periods/{companyId}')]
 	public function periods(int $companyId): DataResponse {
-		$c = $this->guard($companyId);
+		$c = $this->guardTimecard($companyId);
 		return $c instanceof DataResponse ? $c : new DataResponse($this->approvals->periodList($c));
 	}
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/approvals/{companyId}/{start}')]
 	public function review(int $companyId, string $start): DataResponse {
-		$c = $this->guard($companyId);
+		$c = $this->guardTimecard($companyId);
 		if ($c instanceof DataResponse) {
 			return $c;
 		}
@@ -70,14 +84,14 @@ class ApprovalApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/approve')]
 	public function approve(array $ids, array $revisions = []): DataResponse {
-		$g = $this->guard();
+		$g = $this->guardTimecard();
 		return $g instanceof DataResponse ? $g : new DataResponse($this->approvals->approve(array_map('intval', $ids), (string)$this->userId, $revisions));
 	}
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/send-back')]
 	public function sendBack(int $id, string $note = '', ?int $revision = null): DataResponse {
-		$g = $this->guard();
+		$g = $this->guardTimecard();
 		if ($g instanceof DataResponse) {
 			return $g;
 		}
@@ -88,7 +102,7 @@ class ApprovalApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/unapprove')]
 	public function unapprove(int $id, ?int $revision = null): DataResponse {
-		$g = $this->guard();
+		$g = $this->guardTimecard();
 		if ($g instanceof DataResponse) {
 			return $g;
 		}
@@ -99,14 +113,14 @@ class ApprovalApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/reopen-job')]
 	public function reopenJob(int $jobId): DataResponse {
-		$g = $this->guard();
+		$g = $this->guardTimecard();
 		return $g instanceof DataResponse ? $g : new DataResponse(['released' => $this->approvals->reopenJob($jobId, (string)$this->userId)]);
 	}
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/close')]
 	public function close(int $companyId, string $start, bool $early = false): DataResponse {
-		$c = $this->guard($companyId);
+		$c = $this->guardPayroll($companyId);
 		if ($c instanceof DataResponse) {
 			return $c;
 		}
@@ -117,7 +131,7 @@ class ApprovalApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/reopen')]
 	public function reopen(int $companyId, string $start, string $reason = ''): DataResponse {
-		$c = $this->guard($companyId);
+		$c = $this->guardPayroll($companyId);
 		if ($c instanceof DataResponse) {
 			return $c;
 		}
@@ -129,7 +143,7 @@ class ApprovalApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/signoff-signed')]
 	public function signoffSigned(int $companyId, string $start, ?string $token = null, ?string $fileName = null): DataResponse {
-		$c = $this->guard($companyId);
+		$c = $this->guardPayroll($companyId);
 		if ($c instanceof DataResponse) {
 			return $c;
 		}
@@ -141,7 +155,7 @@ class ApprovalApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/approvals/signoff-unsigned')]
 	public function signoffUnsigned(int $companyId, string $start): DataResponse {
-		$c = $this->guard($companyId);
+		$c = $this->guardPayroll($companyId);
 		if ($c instanceof DataResponse) {
 			return $c;
 		}
@@ -155,7 +169,7 @@ class ApprovalApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-hours')]
 	public function officeAdd(int $personId, array $entry = []): DataResponse {
-		$g = $this->guard();
+		$g = $this->guardTimecard();
 		if ($g instanceof DataResponse) {
 			return $g;
 		}
@@ -167,7 +181,7 @@ class ApprovalApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-hours/{id}')]
 	public function officeChange(int $id, array $entry = []): DataResponse {
-		$g = $this->guard();
+		$g = $this->guardTimecard();
 		if ($g instanceof DataResponse) {
 			return $g;
 		}
@@ -178,7 +192,7 @@ class ApprovalApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-hours/{id}/remove')]
 	public function officeRemove(int $id, string $reason = ''): DataResponse {
-		$g = $this->guard();
+		$g = $this->guardTimecard();
 		if ($g instanceof DataResponse) {
 			return $g;
 		}
