@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\CrewLedger\Tests\Unit;
 
+use OCA\CrewLedger\Controller\ReportApiController;
 use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Service\ReportService;
 use OCA\CrewLedger\Service\ReportSheets;
@@ -136,5 +137,41 @@ class ReportTest extends TestCase {
 	public function testFileNamePart(): void {
 		$this->assertSame('AB', ReportSheets::namePart('A/B'));
 		$this->assertSame('report', ReportSheets::namePart('#?!'));
+	}
+
+	/** 0.8.8: dashboard report is in the staff-visible list and report registry. */
+	public function testDashboardInStaffConstant(): void {
+		$this->assertContains('dashboard', ReportApiController::STAFF);
+		$this->assertContains('profit', ReportApiController::STAFF);
+		$this->assertNotContains('labor', ReportApiController::STAFF, 'labor cost stays manager-only');
+		$this->assertNotContains('comp', ReportApiController::STAFF, 'workers comp stays manager-only');
+	}
+
+	public function testDashboardReportMetadata(): void {
+		$r = new \ReflectionClass(ReportApiController::class);
+		$reports = $r->getConstant('REPORTS');
+		$this->assertArrayHasKey('dashboard', $reports);
+		[$needsRates, $folder, $title] = $reports['dashboard'];
+		$this->assertFalse($needsRates, 'dashboard does not need pay rates');
+		$this->assertNull($folder, 'dashboard has no export folder');
+		$this->assertSame('Job dashboard', $title);
+	}
+
+	/** 0.8.8: profit() edge cases relevant to the dashboard progress bars. */
+	public function testProfitZeroBudgetHours(): void {
+		$p = ReportService::profit(['sold' => 5000.0, 'budgetHours' => 0.0, 'targetMargin' => null, 'hours' => 10.0, 'labor' => 400.0, 'ot' => 0.0, 'materials' => 200.0, 'committed' => 0.0]);
+		$this->assertSame(10.0, $p['hoursOver'], 'hours over is total hours when budget is zero');
+		$this->assertSame(600.0, $p['cost']);
+		$this->assertSame(4400.0, $p['contribution']);
+	}
+
+	public function testProfitNoLabor(): void {
+		$p = ReportService::profit(['sold' => 8000.0, 'budgetHours' => 20.0, 'targetMargin' => 0.30, 'hours' => 0.0, 'labor' => 0.0, 'ot' => 0.0, 'materials' => 3000.0, 'committed' => 1000.0]);
+		$this->assertSame(3000.0, $p['cost']);
+		$this->assertSame(5000.0, $p['contribution']);
+		$this->assertSame(0.625, $p['margin']);
+		$this->assertSame(0.325, $p['marginVsTarget']);
+		$this->assertSame(-20.0, $p['hoursOver'], 'negative: 20 hours under budget');
+		$this->assertSame(4000.0, $p['contributionAfterCommitted']);
 	}
 }

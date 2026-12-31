@@ -41,10 +41,12 @@ class ReportApiController extends OCSController {
 		// 0.7.0, from QuickBooks. One company at a time.
 		'month' => [true, 'payroll', 'Company month'],
 		'commission' => [true, 'payroll', 'Sales rep commission'],
+		// 0.8.8. Visual dashboard, no export.
+		'dashboard' => [false, null, 'Job dashboard'],
 	];
 
 	/** 0.7.1: the reports office staff may run (no one's time, no pay). Job profit shows them no labor. */
-	public const STAFF = ['profit', 'winrate', 'pipeline', 'purchasing'];
+	public const STAFF = ['profit', 'winrate', 'pipeline', 'purchasing', 'dashboard'];
 
 	public function __construct(
 		IRequest $request,
@@ -157,6 +159,7 @@ class ReportApiController extends OCSController {
 			'locality' => $this->more->locality($cid, $from, $to, $seer),
 			'cross' => $this->more->crossCompany($from, $to, $seer),
 			'pto' => $this->more->pto($cid, (int)substr($to, 0, 4)),
+			'dashboard' => $this->reports->jobProfit($cid, $from, $to, $which, $seer),
 		};
 		if ($report === 'cross') {
 			$cid = null; // always both ways
@@ -168,6 +171,9 @@ class ReportApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-report-export')]
 	public function export(string $report, string $company = '', string $from = '', string $to = '', string $which = 'closed'): DataResponse {
+		if ($report === 'dashboard') {
+			return new DataResponse(['message' => 'The job dashboard is a visual report and cannot be saved as a file.'], Http::STATUS_UNPROCESSABLE_ENTITY);
+		}
 		$r = $this->build($report, $company, $from, $to, $which);
 		if ($r instanceof DataResponse) {
 			return $r;

@@ -101,6 +101,10 @@
 	const isOffice = () => state.data && state.data.role !== 'followup'
 	// Office staff (0.7.1): jobs, quotes, purchasing, receipts, reports without pay, QuickBooks; no time or people.
 	const isStaff = () => !!state.data && state.data.role === 'staff'
+	// Granular manager roles (0.8.8): gate tabs and sections by specific role.
+	const canApprove = () => state.data && state.data.myRoles && state.data.myRoles.isTcApprover
+	const canPayroll = () => state.data && state.data.myRoles && state.data.myRoles.isPayrollMgr
+	const canAdmin = () => state.data && state.data.myRoles && state.data.myRoles.isAdministrator
 	const today = () => {
 		const d = new Date()
 		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
@@ -357,6 +361,9 @@
 			'Prevailing-wage classification': 'Their trade on prevailing-wage jobs, e.g. Ironworker. It must match a classification in the job’s rates for the pay check to find their required rate.',
 			'On payroll': 'Untick for people who aren’t paid through payroll (e.g. an owner or a helper paid another way). They’re left out of PTO lists and planned costs.',
 			'Both companies pay from': 'For someone paid by both companies: from this date each company pays for the hours on its own jobs. Before it, the main company pays for everything (and bills the other on the cross-company report).',
+			'Approves timecards': 'Can approve and send back time entries and crew sheets on the Approve tab. Does not include closing pay periods or managing PTO.',
+			'Manages payroll and pay periods': 'Can close and reopen pay periods, manage PTO balances, and see the payroll sheet. Does not include approving individual time entries.',
+			'Administers people, companies and system setup': 'Can add and edit people, companies, number counters, and use backup and load. The only role that can change system settings.',
 		},
 		companies: {
 			'Short code': 'A few letters for the company, e.g. LT. Shown in lists and used in file names.',
@@ -498,6 +505,10 @@
 		},
 		approve: {
 			'Crew sheets': 'A foreman’s sheet for one day is approved or sent back whole, with every line and everyone on it. A sheet with a flagged line is left out of “Approve all without flags”.',
+			'Time off ahead': 'PTO and holidays entered for future pay periods. They come up for approval with their own pay period, not this one.',
+			'Prevailing-wage rates': 'The trade classifications and hourly rates required on this prevailing-wage job, loaded from the job’s rate table.',
+			'Prevailing-wage rates on this job': 'Base and fringe rates by classification. Pay above the base counts toward the fringe obligation; any shortfall is extra cash owed to the worker.',
+			'Check pay against these rates': 'Compares what each worker was actually paid against the required prevailing-wage rates, counting site hours only. Shop hours are excluded.',
 		},
 	}
 
@@ -1061,7 +1072,7 @@
 			closeBar = h('div', { class: 'clo-closebar closed' },
 				h('strong', {}, 'This pay period is closed.'),
 				rv.filePath ? [' Payroll sheet: ', h('a', { class: 'clo-back', href: OC.generateUrl('/apps/files/?dir=/' + encodeURIComponent(rv.filePath.split('/').slice(0, -1).join('/')).replace(/%2F/g, '/')) }, rv.filePath)] : null,
-				a.confirm === 'reopen'
+				canPayroll() ? (a.confirm === 'reopen'
 					? h('div', { class: 'clo-sendback' },
 						h('p', {}, h('strong', {}, 'Are you sure? '), 'Reopening lets you change approved time. The current payroll sheet is renamed “replaced”, and a new one is made when you close again. This is logged.'),
 						h('textarea', { id: 'clo-reason', rows: 2, placeholder: 'Reason for reopening (required)', oninput: (ev) => { a.reason = ev.target.value } }, a.reason),
@@ -1071,23 +1082,24 @@
 								apprDo('/approvals/reopen', { companyId: a.companyId, start: a.start, reason: a.reason }, 'Pay period reopened')
 							} }, 'Yes, reopen it'),
 							h('button', { onclick: () => { a.confirm = null; render() } }, 'Cancel')))
-					: h('button', { onclick: () => { a.confirm = 'reopen'; a.reason = ''; render() } }, 'Reopen pay period…'))
+					: h('button', { onclick: () => { a.confirm = 'reopen'; a.reason = ''; render() } }, 'Reopen pay period…')) : null)
 		} else {
 			// Closing before the last day of the period has to be confirmed (0.7.4).
 			const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 			const early = todayIso <= rv.end
 			const earlyDays = early ? Math.round((new Date(rv.end + 'T12:00') - new Date(todayIso + 'T12:00')) / 86400000) + 1 : 0
 			closeBar = h('div', { class: 'clo-closebar' },
-				h('button', { class: 'primary', disabled: a.busy || clean.length === 0, onclick: () => apprDo('/approvals/approve', { ids: clean.map((e) => e.id) }, (d) => `Approved ${d.approved}`) },
-					`Approve all without flags (${clean.length})`),
-				a.confirm === 'close'
+				canApprove() ? h('button', { class: 'primary', disabled: a.busy || clean.length === 0, onclick: () => apprDo('/approvals/approve', { ids: clean.map((e) => e.id) }, (d) => `Approved ${d.approved}`) },
+					`Approve all without flags (${clean.length})`) : null,
+				canPayroll() ? (a.confirm === 'close'
 					? [h('span', { class: early ? 'clo-warn' : '' }, early ? ` This pay period runs until ${fmtDay(rv.end)}, ${earlyDays === 1 ? 'today' : earlyDays + ' more days counting today'}. ${(rv.toCome || []).length ? 'Time off still to come will be on this payroll sheet: ' + rv.toCome.join('; ') + '. ' : ''}Close it anyway? ` : ' Close and make the payroll sheet? '),
 						h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/close', { companyId: a.companyId, start: a.start, early }, (d) => 'Closed. Sheet saved to ' + d.filePath + (d.note ? ' — ' + d.note : '')) }, early ? 'Yes, close it early' : 'Yes, close it'),
 						h('button', { onclick: () => { a.confirm = null; render() } }, 'Cancel')]
-					: h('button', { disabled: a.busy || remaining > 0, title: remaining > 0 ? 'Approve or resolve every entry first' : '', onclick: () => { a.confirm = 'close'; render() } }, 'Close pay period'),
-				remaining > 0 ? h('span', { class: 'clo-hint' }, `${remaining} left to approve or resolve before closing`) : null)
+					: h('button', { disabled: a.busy || remaining > 0, title: remaining > 0 ? 'Approve or resolve every entry first' : '', onclick: () => { a.confirm = 'close'; render() } }, 'Close pay period')) : null,
+				canApprove() && remaining > 0 ? h('span', { class: 'clo-hint' }, `${remaining} left to approve or resolve before closing`) : null)
 		}
-		return [toolbar, siteHoursBlock(), closeBar, signoffBar(rv, closed), a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null, sheetsBlock(rv, closed), people.map((r) => personCard(r, closed)), aheadBlock(rv)]
+		return [toolbar, siteHoursBlock(), closeBar, signoffBar(rv, closed), a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null,
+			canApprove() ? sheetsBlock(rv, closed) : null, canApprove() ? people.map((r) => personCard(r, closed)) : null, canApprove() ? aheadBlock(rv) : null]
 	}
 
 	// --- views -----------------------------------------------------------------
@@ -3121,7 +3133,16 @@
 				['Time entry', (p) => ENTRY_LABEL[p.entryMode] || p.entryMode],
 				['Foreman', (p) => yesNo(p.isForeman)],
 				['Crew', (p) => yesNo(p.canBeCrew)],
-				['Roles', (p) => [p.isTcApprover && 'TC', p.isPayrollMgr && 'Pay', p.isAdministrator && 'Admin'].filter(Boolean).join(', ') || '\u2014'],
+				['Roles', (p) => {
+					const tags = [
+						p.isTcApprover && 'Approver',
+						p.isPayrollMgr && 'Payroll',
+						p.isAdministrator && 'Admin',
+						p.officeStaff && 'Office staff',
+						p.seesRates && 'Sees rates',
+					].filter(Boolean)
+					return tags.length ? tags.join(', ') : '\u2014'
+				}],
 				['Quote follow-up', (p) => yesNo(p.quoteFollowup)],
 				['Payroll', (p) => (p.onPayroll ? 'Yes' : 'No')],
 				['Active', (p) => (p.active ? 'Yes' : 'No')],
@@ -3274,7 +3295,7 @@
 		if (!T.meta) return [h('div', { class: 'clo-err', role: 'alert' }, T.err)]
 		const seer = T.meta.seesRates
 		const views = [['profit', 'Job profit'], ...(seer ? [['labor', 'Labor by job and person']] : []), ['utilization', 'Overhead and utilization'], ...(seer ? [['comp', 'Workers’ comp']] : []), ['purchasing', 'Open POs and spend'],
-			['winrate', 'Quote win rate'], ['pipeline', 'Quote pipeline'], ['overtime', 'Overtime'], ['locality', 'Hours by state and locality'], ['cross', 'Cross-company'], ['pto', 'PTO'],
+			['winrate', 'Quote win rate'], ['pipeline', 'Quote pipeline'], ['overtime', 'Overtime'], ['locality', 'Hours by state and locality'], ['cross', 'Cross-company'], ['pto', 'PTO'], ['dashboard', 'Job dashboard'],
 			...(seer && T.meta.qbo ? [['month', 'Company month (QuickBooks)'], ['commission', 'Sales rep commission']] : [])]
 			.filter(([k]) => !T.meta.staffOnly || (T.meta.staffReports || []).includes(k))
 		if (!views.some(([k]) => k === T.view)) T.view = views[0][0]
@@ -3283,8 +3304,8 @@
 		const go = (k) => { T.view = k; if ((k === 'month' || k === 'commission') && T.company === 'all' && T.meta.companies.length) T.company = String(T.meta.companies[0].id); T.data = null; T.err = ''; T.msg = null; rpLoad() }
 		const set = (k, v) => { T[k] = v; rpLoad() }
 		const periods = T.view === 'comp' ? (T.meta.periods[T.company] || T.meta.periods.all || []) : []
-		const body = T.loading && !T.data ? [h('p', {}, 'Working it out…')] : !T.data ? [] : ({ profit: rpProfit, labor: rpLabor, utilization: rpUtil, comp: rpComp, purchasing: rpPurch, winrate: rpWin, pipeline: rpPipe, overtime: rpOtReport, locality: rpLocal, cross: rpCross, pto: rpPto, month: rpMonth, commission: rpCommission })[T.view]()
-		const noDates = T.view === 'pipeline' || T.view === 'pto' || (T.view === 'profit' && T.which === 'open')
+		const body = T.loading && !T.data ? [h('p', {}, 'Working it out…')] : !T.data ? [] : ({ profit: rpProfit, labor: rpLabor, utilization: rpUtil, comp: rpComp, purchasing: rpPurch, winrate: rpWin, pipeline: rpPipe, overtime: rpOtReport, locality: rpLocal, cross: rpCross, pto: rpPto, month: rpMonth, commission: rpCommission, dashboard: rpDashboard })[T.view]()
+		const noDates = T.view === 'pipeline' || T.view === 'pto' || ((T.view === 'profit' || T.view === 'dashboard') && T.which === 'open')
 		return [
 			h('div', { class: 'clo-toolbar', role: 'tablist', 'aria-label': 'Reports' }, views.map(([k, l]) =>
 				h('button', { class: T.view === k ? 'primary' : '', role: 'tab', 'aria-selected': T.view === k ? 'true' : 'false', onclick: () => go(k) }, l))),
@@ -3292,7 +3313,7 @@
 				T.view === 'cross' ? h('span', { class: 'clo-hint' }, 'Both companies, each way') : h('select', { 'aria-label': 'Company', onchange: (e) => set('company', e.target.value) },
 					(oneCo ? [] : [h('option', { value: 'all', selected: T.company === 'all' }, T.meta.combinedName + ' (combined)')]).concat(T.meta.companies.map((c) =>
 						h('option', { value: String(c.id), selected: T.company === String(c.id) }, `${c.code} · ${c.name}`)))),
-				T.view === 'profit' ? h('select', { 'aria-label': 'Which jobs', onchange: (e) => set('which', e.target.value) },
+				T.view === 'profit' || T.view === 'dashboard' ? h('select', { 'aria-label': 'Which jobs', onchange: (e) => set('which', e.target.value) },
 					h('option', { value: 'closed', selected: T.which === 'closed' }, 'Jobs closed between'),
 					h('option', { value: 'open', selected: T.which === 'open' }, 'Open jobs, to date')) : null,
 				T.view === 'pto' ? h('select', { 'aria-label': 'Year', onchange: (e) => { T.to = e.target.value + '-12-31'; T.from = e.target.value + '-01-01'; rpLoad() } },
@@ -3304,7 +3325,7 @@
 						h('input', { type: 'date', 'aria-label': 'To', value: T.to, style: 'margin:0', onchange: (e) => set('to', e.target.value) }))],
 				periods.length ? h('select', { 'aria-label': 'Quarter or policy year', onchange: (e) => { const p = periods[Number(e.target.value)]; if (p) { T.from = p.from; T.to = p.to; rpLoad() } } },
 					[h('option', { value: '' }, 'Quarter or policy year…')].concat(periods.map((p, i) => h('option', { value: String(i), selected: T.from === p.from && T.to === p.to }, p.label)))) : null,
-				h('button', { style: 'margin-left:auto', disabled: state.saving || !T.data, onclick: rpExport }, state.saving ? 'Saving…' : 'Save as .ods')),
+				T.view === 'dashboard' ? null : h('button', { style: 'margin-left:auto', disabled: state.saving || !T.data, onclick: rpExport }, state.saving ? 'Saving…' : 'Save as .ods')),
 			T.err ? h('div', { class: 'clo-err', role: 'alert' }, T.err) : null,
 			T.msg ? h('div', { class: T.msg.fallback ? 'clo-err' : 'clo-note', role: 'status' }, 'Saved: ',
 				h('a', { class: 'clo-back', href: filesUrl(T.msg.path.split('/').slice(0, -1).join('/')), target: '_blank', rel: 'noopener' }, T.msg.path + ' ↗'),
@@ -3932,6 +3953,80 @@
 		]
 	}
 
+	function rpDashboard() {
+		const d = RP().data
+		const L = d.withLabor
+		const jobFolder = (jobId) => { const j = state.data && state.data.jobs ? state.data.jobs.find((x) => x.id === jobId) : null; return j ? j.folderPath : null }
+		function bar(label, value, budget, fmt, overLabel) {
+			if (budget === null || budget === undefined || budget === 0) {
+				return h('div', { class: 'clo-dash-metric' },
+					h('div', { class: 'clo-dash-label' }, label),
+					h('div', { class: 'clo-dash-value' }, fmt(value)),
+					h('div', { class: 'clo-hint' }, 'no budget set'))
+			}
+			const pct = Math.min(value / budget, 2)
+			const over = value > budget
+			return h('div', { class: 'clo-dash-metric' },
+				h('div', { class: 'clo-dash-label' }, label, h('span', { class: 'clo-hint', style: 'margin-left:6px' }, fmt(value) + ' / ' + fmt(budget))),
+				h('div', { class: 'clo-dash-bar-bg' },
+					h('div', { class: 'clo-dash-bar' + (over ? ' clo-dash-over' : ''), style: 'width:' + Math.round(Math.min(pct, 1) * 100) + '%' })),
+				over ? h('div', { class: 'clo-warn', style: 'font-size:0.85em' }, overLabel || ('+' + fmt(value - budget) + ' over budget')) : null)
+		}
+		function card(r) {
+			const fp = jobFolder(r.jobId)
+			const sold = r.sold !== null ? money(r.sold) : null
+			const totalCost = r.materials + (L ? r.labor + r.otCost : 0)
+			return h('div', { class: 'clo-dash-card' },
+				h('div', { class: 'clo-dash-head' },
+					h('strong', {}, r.number),
+					h('span', { class: 'clo-hint', style: 'margin-left:6px' }, [r.company, r.customer, r.description].filter(Boolean).join(' \u00b7 ')),
+					fp ? h('a', { class: 'clo-back', href: filesUrl(fp), target: '_blank', rel: 'noopener', style: 'margin-left:auto', onclick: (e) => e.stopPropagation() }, 'Files \u2197') : null),
+				h('div', { class: 'clo-dash-body' },
+					h('div', { class: 'clo-dash-col' },
+						h('div', { class: 'clo-dash-metric' },
+							h('div', { class: 'clo-dash-label' }, 'Sold'),
+							h('div', { class: 'clo-dash-value' + (sold === null ? ' clo-warn' : '') }, sold || 'not set')),
+						bar('Hours', r.hours, r.budgetHours, hTxt, r.hoursOver > 0 ? '+' + hTxt(r.hoursOver) + ' h over budget' : null),
+						r.pendingHours > 0 ? h('div', { class: 'clo-hint', style: 'font-size:0.85em' }, hTxt(r.pendingHours) + ' h not yet approved') : null),
+					h('div', { class: 'clo-dash-col' },
+						h('div', { class: 'clo-dash-metric' },
+							h('div', { class: 'clo-dash-label' }, 'Materials and receipts'),
+							h('div', { class: 'clo-dash-value' }, money(r.materials)),
+							r.committed > 0 ? h('div', { class: 'clo-hint', style: 'font-size:0.85em' }, money(r.committed) + ' on open POs') : null),
+						L ? h('div', { class: 'clo-dash-metric' },
+							h('div', { class: 'clo-dash-label' }, 'Labor cost'),
+							h('div', { class: 'clo-dash-value' }, money(r.labor + r.otCost))) : null,
+						sold !== null ? h('div', { class: 'clo-dash-metric' },
+							h('div', { class: 'clo-dash-label' }, L ? 'Remaining' : 'Sold less materials'),
+							h('div', { class: 'clo-dash-value' + (r.sold - totalCost < 0 ? ' clo-warn' : '') }, money(r.sold - totalCost)),
+							r.sold > 0 ? h('div', { class: 'clo-dash-bar-bg' },
+								h('div', { class: 'clo-dash-bar' + (totalCost > r.sold ? ' clo-dash-over' : ''), style: 'width:' + Math.round(Math.min(totalCost / r.sold, 1) * 100) + '%' })) : null) : null),
+				),
+				L && r.margin !== null ? h('div', { class: 'clo-dash-foot' },
+					h('span', {}, 'Margin: ', h('strong', { class: r.marginVsTarget < 0 ? 'clo-warn' : '' }, pctTxt(r.margin)),
+						r.targetMargin !== null ? h('span', { class: 'clo-hint', style: 'margin-left:6px' }, 'target ' + pctTxt(r.targetMargin)) : null),
+					r.perHour !== null ? h('span', { style: 'margin-left:auto' }, usd(r.perHour) + '/h') : null) : null)
+		}
+		return [
+			h('style', {}, `
+.clo-dash-card { border: 1px solid var(--color-border); border-radius: 8px; padding: 12px; margin-bottom: 10px; }
+.clo-dash-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.clo-dash-body { display: flex; gap: 16px; flex-wrap: wrap; }
+.clo-dash-col { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 8px; }
+.clo-dash-metric { }
+.clo-dash-label { font-size: 0.85em; color: var(--color-text-maxcontrast); }
+.clo-dash-value { font-size: 1.1em; font-weight: 600; }
+.clo-dash-value.clo-warn { color: var(--color-warning); }
+.clo-dash-bar-bg { height: 6px; background: var(--color-background-dark); border-radius: 3px; margin-top: 2px; }
+.clo-dash-bar { height: 100%; background: var(--color-primary); border-radius: 3px; transition: width 0.3s; }
+.clo-dash-bar.clo-dash-over { background: var(--color-warning); }
+.clo-dash-foot { display: flex; align-items: center; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--color-border); font-size: 0.9em; }
+`),
+			L ? null : h('p', { class: 'clo-hint' }, 'Labor cost and margin are only shown to people ticked "Sees pay rates".'),
+			d.rows.length === 0 ? h('p', { class: 'clo-hint' }, 'No jobs in this range.') : d.rows.map((r) => card(r)),
+		]
+	}
+
 	function render() {
 		const root = document.getElementById('crewledger-office')
 		if (!root) return
@@ -3954,11 +4049,17 @@
 		const tabs = isStaff()
 			? [['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['reports', 'Reports'], ['qbo', 'QuickBooks']]
 			: !state.data || isOffice()
-			? [['approve', 'Approve time'], ['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['reports', 'Reports'], ['people', 'People'], ['pto', 'PTO']]
+			? []
+				.concat(canApprove() || canPayroll() ? [['approve', 'Approve time']] : [])
+				.concat([['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['reports', 'Reports']])
+				.concat(canAdmin() ? [['people', 'People']] : [])
+				.concat(canPayroll() ? [['pto', 'PTO']] : [])
 				.concat(state.data && (state.data.seesRates || state.data.ratesNobodyYet) ? [['rates', 'Pay rates']] : [])
 				.concat(state.data && state.data.seesRates ? [['labor', 'Labor cost']] : [])
-				.concat([['qbo', 'QuickBooks'], ['companies', 'Companies'], ['load', 'Back up and load']])
+				.concat([['qbo', 'QuickBooks']])
+				.concat(canAdmin() ? [['companies', 'Companies'], ['load', 'Back up and load']] : [])
 			: [['quotes', 'Quotes']]
+		if (tabs.length && !tabs.some(([k]) => k === state.tab)) state.tab = tabs[0][0]
 		hideTip()
 		root.replaceChildren(...[
 			h('header', { class: 'clo-head' },
