@@ -72,6 +72,11 @@ class OfficeApiController extends OCSController {
 		}
 		return new DataResponse($this->setup->all() + [
 			'role' => 'office',
+			'myRoles' => [
+				'isTcApprover' => $this->setup->canApproveTime($this->userId),
+				'isPayrollMgr' => $this->setup->canPayroll($this->userId),
+				'isAdministrator' => $this->setup->canAdmin($this->userId),
+			],
 			'accounts' => $this->setup->accounts($this->userId),
 			'talk' => $this->talk->available(),
 			'deck' => $this->deck->available(),
