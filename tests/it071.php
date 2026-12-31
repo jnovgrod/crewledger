@@ -18,23 +18,25 @@ $co = ['code' => 'R' . $run, 'name' => 'Roles ' . $run, 'shopPlace' => 'Rolestow
 $r = $setup->import(['companies' => [$co]], 'office'); ok($r['errors'] === [], 'company loaded ' . json_encode($r['errors']));
 $cid = (int)$cm->findOneWhere(['code' => 'R' . $run])->getId();
 
-$mkPerson = function (string $name, string $uid, array $roles) use ($pm, $cid): Person {
+$mkPerson = function (string $name, ?string $uid, array $roles) use ($pm, $cid): Person {
 	$p = new Person(); $p->setDisplayName($name); $p->setCompanyId($cid); $p->setActive(true); $p->setOnPayroll(true);
 	$p->setEntryMode('self'); $p->setPayType('hourly'); $p->setFirstName($name); $p->setLastName('Test');
-	$p->setUid($uid);
+	if ($uid !== null) { $p->setUid($uid); }
 	$p->setIsTcApprover(!empty($roles['tcApprover']));
 	$p->setIsPayrollMgr(!empty($roles['payrollMgr']));
 	$p->setIsAdministrator(!empty($roles['administrator']));
 	$p->setOfficeStaff(!empty($roles['officeStaff']));
 	// If uid already exists, update instead of insert
-	$existing = $pm->findOneWhere(['uid' => $uid]);
-	if ($existing !== null) {
-		$existing->setIsTcApprover($p->getIsTcApprover());
-		$existing->setIsPayrollMgr($p->getIsPayrollMgr());
-		$existing->setIsAdministrator($p->getIsAdministrator());
-		$existing->setOfficeStaff($p->getOfficeStaff());
-		$existing->setActive(true);
-		return $pm->update($existing);
+	if ($uid !== null) {
+		$existing = $pm->findOneWhere(['uid' => $uid]);
+		if ($existing !== null) {
+			$existing->setIsTcApprover($p->getIsTcApprover());
+			$existing->setIsPayrollMgr($p->getIsPayrollMgr());
+			$existing->setIsAdministrator($p->getIsAdministrator());
+			$existing->setOfficeStaff($p->getOfficeStaff());
+			$existing->setActive(true);
+			return $pm->update($existing);
+		}
 	}
 	return $pm->insert($p);
 };
@@ -49,8 +51,8 @@ $adminOnly = $mkPerson('Admin ' . $run, 'admin' . $run, ['administrator' => true
 $allThree = $mkPerson('AllRoles ' . $run, 'allroles' . $run, ['tcApprover' => true, 'payrollMgr' => true, 'administrator' => true]);
 // staffPerson: officeStaff only (no manager roles)
 $staffPerson = $mkPerson('Staff ' . $run, 'staff' . $run, ['officeStaff' => true]);
-// noPerson: a worker with no roles
-$noPerson = $mkPerson('Worker ' . $run, 'worker' . $run, []);
+// noPerson: a worker with no roles and no NC account (save-target only)
+$noPerson = $mkPerson('Worker ' . $run, null, []);
 
 echo "== Feature 1: myRoles in setup() response ==\n";
 
