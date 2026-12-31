@@ -920,6 +920,23 @@ class SetupService {
 		return $data;
 	}
 
+	/** A setup-file person with only the old "isApprover": true gets the three roles it stood for (0.8.9). */
+	public static function approverRoles(array $p): array {
+		$roles = ['isTcApprover', 'isPayrollMgr', 'isAdministrator'];
+		if (!array_key_exists('isApprover', $p) || !filter_var($p['isApprover'], FILTER_VALIDATE_BOOLEAN)) {
+			return $p;
+		}
+		foreach ($roles as $r) {
+			if (array_key_exists($r, $p)) {
+				return $p;
+			}
+		}
+		foreach ($roles as $r) {
+			$p[$r] = true;
+		}
+		return $p;
+	}
+
 	/**
 	 * Load a setup file. Companies are matched by code, people by email or name, jobs and quotes by
 	 * company + number, so loading the same file again updates rows instead of adding them.
@@ -989,6 +1006,10 @@ class SetupService {
 					$p['uid'] = $fileUid;
 				}
 			}
+			// 0.8.9: a file from before the 0.8.7 role split ticks only "isApprover". Its approver had all
+			// three of today's roles (the 0.8.7 upgrade gave them the same), so give all three. A file that
+			// names any of the three (a backup download) is taken as it is, and "false" takes nothing away.
+			$p = self::approverRoles($p);
 			$p = $this->keepExisting('person', $row, $p, $name, $overwrite, $res['changes']);
 			$r = $this->save('person', ['id' => $row?->getId()] + $p, $byUid);
 			if ($r['errors']) {

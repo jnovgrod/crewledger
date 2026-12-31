@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.9 – 2026-12-31
+- **Setup files from before 0.8.7 give approvers their roles again.** A person marked `"isApprover": true` in a setup file gets all three office roles (approves time, payroll, administrator), the same as the 0.8.7 upgrade gave existing approvers. Since 0.8.7 such a person got no office access at all.
+- A file that names any of the three roles (a backup download does) is taken as it is, and `"isApprover": false` takes no roles away. Without Overwrite, someone already in CrewLedger keeps their roles and the file's are listed as kept.
+
 ## 0.8.4 – 2026-12-27
 - **Tell standing jobs apart when entering time.** Every list of jobs shows the job's description beside the customer (its part number when it has no description), so several standing jobs for one customer no longer look the same: the office's Add hours and Change menus, the crew sheets list, office changes and the payroll sheet's Detail tab.
 - **Overhead codes say whose they are:** the company's code comes before the name, like "AB Shop" and "CD Shop", for everyone, on the phone, the office page, receipts, purchasing, reports and payroll. Searching for "AB Shop" on the phone finds it.
