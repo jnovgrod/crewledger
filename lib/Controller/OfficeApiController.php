@@ -582,12 +582,13 @@ class OfficeApiController extends OCSController {
 
 	/**
 	 * Site hours that don't match their job's site, and jobs whose state isn't a US state (0.7.2).
-	 * Approvers only: it's about time and payroll.
+	 * Any of the three office roles (0.8.10; 0.8.7 had left it to administrators,
+	 * but it sits on Approve time, where approvers and payroll see it).
 	 */
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/office-site-hours')]
 	public function siteHours(): DataResponse {
-		if (!$this->setup->canAdmin($this->userId)) {
+		if (!$this->setup->canManage($this->userId)) {
 			return $this->denied();
 		}
 		return new DataResponse($this->setup->siteMismatches());
@@ -597,7 +598,7 @@ class OfficeApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'POST', url: '/api/v1/office-site-hours/fix')]
 	public function fixSiteHours(array $jobIds = []): DataResponse {
-		if (!$this->setup->canAdmin($this->userId)) {
+		if (!$this->setup->canManage($this->userId)) {
 			return $this->denied();
 		}
 		$r = $this->setup->fixSiteHours(array_values(array_filter($jobIds, 'is_numeric')), (string)$this->userId);

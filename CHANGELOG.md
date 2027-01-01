@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.10 – 2026-12-31
+- **People who only do payroll can use Approve time.** Since 0.8.7 the tab showed for them but stayed on "Loading…", so they couldn't see, close or reopen a pay period. They now see the period and its time; approving and sending back stay with timecard approvers, closing and reopening with payroll. When time is still waiting, they see how many entries are left before the period can close.
+- **"Hours with an old job site" shows again** for approvers and payroll on Approve time (since 0.8.7 only administrators could read it, and they don't have that tab). Any of the three office roles can use Fix all.
+- The Jobs tab's button for making job chats and the Reports tab's "Where reports are saved" show only for administrators, the only people allowed to use them since 0.8.7. Before, others saw them and got an error.
+
 ## 0.8.9 – 2026-12-31
 - **Setup files from before 0.8.7 give approvers their roles again.** A person marked `"isApprover": true` in a setup file gets all three office roles (approves time, payroll, administrator), the same as the 0.8.7 upgrade gave existing approvers. Since 0.8.7 such a person got no office access at all.
 - A file that names any of the three roles (a backup download does) is taken as it is, and `"isApprover": false` takes no roles away. Without Overwrite, someone already in CrewLedger keeps their roles and the file's are listed as kept.

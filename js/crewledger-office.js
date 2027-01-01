@@ -1096,7 +1096,7 @@
 						h('button', { class: 'primary', disabled: a.busy, onclick: () => apprDo('/approvals/close', { companyId: a.companyId, start: a.start, early }, (d) => 'Closed. Sheet saved to ' + d.filePath + (d.note ? ' — ' + d.note : '')) }, early ? 'Yes, close it early' : 'Yes, close it'),
 						h('button', { onclick: () => { a.confirm = null; render() } }, 'Cancel')]
 					: h('button', { disabled: a.busy || remaining > 0, title: remaining > 0 ? 'Approve or resolve every entry first' : '', onclick: () => { a.confirm = 'close'; render() } }, 'Close pay period')) : null,
-				canApprove() && remaining > 0 ? h('span', { class: 'clo-hint' }, `${remaining} left to approve or resolve before closing`) : null)
+				(canApprove() || canPayroll()) && remaining > 0 ? h('span', { class: 'clo-hint' }, `${remaining} left to approve or resolve before closing`) : null)
 		}
 		return [toolbar, siteHoursBlock(), closeBar, signoffBar(rv, closed), a.err ? h('div', { class: 'clo-err', role: 'alert' }, a.err) : null,
 			canApprove() ? sheetsBlock(rv, closed) : null, canApprove() ? people.map((r) => personCard(r, closed)) : null, canApprove() ? aheadBlock(rv) : null]
@@ -2061,7 +2061,7 @@
 					[['open', 'Open'], ['done', 'Closed, won or lost'], ['all', 'All']].map(([v, l]) => h('option', { value: v, selected: f.status === v }, l))),
 				h('input', { type: 'search', placeholder: 'Search number, customer, part', value: f.q, 'aria-label': 'Search jobs', oninput: (e) => { f.q = e.target.value; render() } }),
 				h('span', { class: 'clo-count' }, `${rows.length} shown`),
-				state.data.talk && f.company ? h('button', {
+				state.data.talk && f.company && canAdmin() ? h('button', {
 					disabled: state.saving,
 					onclick: async () => {
 						state.saving = true
@@ -3332,7 +3332,7 @@
 				T.msg.note ? h('div', {}, T.msg.note) : null) : null,
 			T.data && T.data.notes && T.data.notes.length ? h('div', { class: 'clo-hint' }, T.data.notes.map((n) => h('p', { style: 'margin:2px 0' }, n))) : null,
 			body,
-			T.meta.staffOnly ? null : rpFolders(),
+			T.meta.staffOnly || !canAdmin() ? null : rpFolders(),
 		]
 	}
 

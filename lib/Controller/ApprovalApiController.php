@@ -47,6 +47,20 @@ class ApprovalApiController extends OCSController {
 		return $c ?? new DataResponse(['message' => 'Unknown company.'], Http::STATUS_NOT_FOUND);
 	}
 
+	/**
+	 * Seeing the pay periods and a period's time: approvers and payroll (0.8.10).
+	 * Payroll closes and reopens periods, so it needs the list and the sheets too;
+	 * approving and sending back stay with approvers.
+	 */
+	private function guardPeriods(int $companyId): DataResponse|Company {
+		if (!$this->setup->canApproveTime($this->userId) && !$this->setup->canPayroll($this->userId)) {
+			return new DataResponse(['message' => 'Only timecard approvers and payroll can see this.'], Http::STATUS_FORBIDDEN);
+		}
+		/** @var ?Company $c */
+		$c = $this->companies->getById($companyId);
+		return $c ?? new DataResponse(['message' => 'Unknown company.'], Http::STATUS_NOT_FOUND);
+	}
+
 	/** Payroll operations: close/reopen periods, signoffs. */
 	private function guardPayroll(?int $companyId = null): DataResponse|Company|true {
 		if (!$this->setup->canPayroll($this->userId)) {
@@ -63,14 +77,14 @@ class ApprovalApiController extends OCSController {
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/periods/{companyId}')]
 	public function periods(int $companyId): DataResponse {
-		$c = $this->guardTimecard($companyId);
+		$c = $this->guardPeriods($companyId);
 		return $c instanceof DataResponse ? $c : new DataResponse($this->approvals->periodList($c));
 	}
 
 	#[NoAdminRequired]
 	#[ApiRoute(verb: 'GET', url: '/api/v1/approvals/{companyId}/{start}')]
 	public function review(int $companyId, string $start): DataResponse {
-		$c = $this->guardTimecard($companyId);
+		$c = $this->guardPeriods($companyId);
 		if ($c instanceof DataResponse) {
 			return $c;
 		}
