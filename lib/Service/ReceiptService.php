@@ -214,12 +214,18 @@ class ReceiptService {
 		if (array_key_exists('poId', $d)) {
 			$poId = $d['poId'] === null || $d['poId'] === '' ? null : (int)$d['poId'];
 			$po = $poId ? $this->pos->getById($poId) : null;
+			// 0.8.10: a link the receipt already has, to a PO that is cancelled or gone, doesn't stop other
+			// changes from saving; it stays as it was and no longer sets the job. Only picking such a PO is refused.
+			$kept = $poId !== null && $r->getPoId() !== null && $poId === (int)$r->getPoId();
 			if ($poId !== null && ($po === null || $po->getStatus() === 'cancelled')) {
-				$errors[] = 'That PO isn’t open or doesn’t exist.';
+				if (!$kept) {
+					$errors[] = 'That PO isn’t open or doesn’t exist.';
+				}
+				$po = null;
 			} elseif ($po !== null) {
 				$d['jobId'] = (int)$po->getJobId();
 			}
-			$r->setPoId($po === null ? null : (int)$po->getId());
+			$r->setPoId($po !== null ? (int)$po->getId() : ($kept ? $poId : null));
 		}
 		$job = isset($d['jobId']) ? $this->jobs->getById((int)$d['jobId']) : ($r->getJobId() ? $this->jobs->getById((int)$r->getJobId()) : null);
 		if ($job === null || in_array($job->getKind(), ['quote', 'timeoff'], true)) {
@@ -539,6 +545,8 @@ class ReceiptService {
 			'jobLabel' => $job ? JobName::full($job, $this->companies->getById((int)$job->getCompanyId())?->getCode()) : null,
 			'personName' => $person?->getDisplayName(),
 			'poNumber' => $r->getPoId() ? $this->pos->getById((int)$r->getPoId())?->getNumber() : null,
+			// 0.8.10: so the office form can say a linked PO was cancelled or is gone
+			'poStatus' => $r->getPoId() ? ($this->pos->getById((int)$r->getPoId())?->getStatus() ?? 'missing') : null,
 			'open' => in_array($r->getPaidHow(), ['personal', 'invoice'], true) && $r->getSettledAt() === null,
 			// 0.7.3: bought on terms, the supplier's invoice not entered yet (the office adds its number)
 			'invoiceToCome' => self::invoiceToCome($r),

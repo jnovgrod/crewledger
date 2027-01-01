@@ -191,7 +191,7 @@
 				['invoiceNumber', 'Invoice number', 'text'],
 				state.draft.paidHow === 'invoice' ? ['dueDate', 'Due', 'date'] : null,
 				['poId', 'PO it’s for (optional)', 'select', [['', '— none —']].concat((state.openPos || []).filter((p) => !job || p.companyId === job.companyId || String(p.id) === String(state.draft.poId))
-					.concat(state.draft.poId && !(state.openPos || []).some((p) => String(p.id) === String(state.draft.poId)) ? [{ id: state.draft.poId, number: state.draft.poNumber || 'PO', supplierName: '' }] : [])
+					.concat(state.draft.poId && !(state.openPos || []).some((p) => String(p.id) === String(state.draft.poId)) ? [{ id: state.draft.poId, number: (state.draft.poNumber || 'PO') + ({ cancelled: ' (cancelled)', missing: ' (no longer there)' }[state.draft.poStatus] || ''), supplierName: '' }] : [])
 					.map((p) => [p.id, `${p.number} ${p.supplierName || ''}`])), 'Links the invoice to its purchase order (the job becomes the PO’s job), so it’s checked against what was ordered.'],
 				['personId', 'Who bought it / added it', 'select', [['', '—']].concat(state.data.people.map((p) => [p.id, p.displayName]))],
 				['note', 'Note', 'textarea'],
