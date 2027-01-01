@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.12 – 2027-01-01
+- **Job and quote numbers open what they name.** On the job dashboard the job number opens the job beside the cards, in the same panel as on the Jobs tab. On the Jobs tab the quote number opens the quote, and on the Quotes tab the job number opens the job. The browser's Back button returns to the list.
+- **Every quote and job that belong together are linked.** A job that two quotes were won as shows both, and a quote that became several jobs shows each of them (before, only one). The search boxes find them by any of those numbers.
+- **Jobs have a Folder column**, as quotes do: "Open" opens the office folder in Files in a new tab, "none" means no folder is linked. If a job's quote is no longer in CrewLedger, the Quote column links to the folder instead.
+- A job saved from a report (the dashboard or job profit) shows its new values there at once.
+- Who can open or change what is unchanged. People who only follow up quotes see the job number as plain text, as before.
+
 ## 0.8.11 – 2027-01-01
 - **Receipts and supplier invoices are tied to the supplier on the list.** On the office form and on the phone, suppliers are suggested as the vendor is typed, and picking one ties the receipt to it. A store that isn't on the list can still be typed for anything paid by card, cash or personally.
 - **An invoice to pay needs a supplier from the list** (office). If the name typed isn't one, the form offers "Same as …" the likeliest suppliers, any other supplier, or adding it as a new one. Invoices saved earlier with another name can still be changed.

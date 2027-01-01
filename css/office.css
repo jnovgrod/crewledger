@@ -117,6 +117,8 @@ button.clo-tip{flex:none;align-self:center;width:18px!important;height:18px!impo
 .clo-est.changed{border:1px solid var(--color-primary-element);border-radius:var(--border-radius-large);padding:12px 16px}
 .clo-est h4{margin:12px 0 4px;font-size:15px}
 .clo-type{min-width:120px;max-width:190px;margin:0}
+/* 0.8.12: a number in a list that opens what it names */
+.clo-table button.clo-link,.clo-dash-head button.clo-link{font-size:inherit;font-weight:inherit;line-height:inherit;margin:0;min-width:0;width:auto;height:auto;text-align:left;border-radius:2px}
 /* 0.8.11: suppliers suggested under a receipt's vendor */
 .clo-vendor:empty{display:none}
 .clo-vendor h4,.clo-aka h4{margin:10px 0 2px;font-size:14px}

@@ -348,6 +348,7 @@
 			'Job costs in QuickBooks': 'Bill, check and card-charge lines tagged with this job in QuickBooks. Compare with the receipts in CrewLedger.',
 			'Sold value and budget': 'What the job sold for, the hours it was priced at, and the margin aimed for. Normally read from the estimate when the quote is won; type them for jobs without an estimate or after a change order. Every change is logged.',
 			'Note (e.g. change order)': 'Why the figures were typed or changed, e.g. “CO #2 added handrail”. Kept in the log with the change.',
+			'Folder': 'The office folder in Files: the quote’s in Estimating, or the job’s once it’s won. “none” means no folder is linked; open the quote or job to see or set it. Opening a folder needs access to it in Nextcloud.',
 			// receipts
 			'How it was paid': 'Company card: nothing to pay back. Paid personally: the person is paid back (tracked until marked paid back). Invoice to pay: a supplier bill, tracked until paid. Company check or cash: already paid.',
 			'PO it’s for (optional)': 'If this is the supplier’s invoice (or a receipt) for a purchase order, pick the PO. The receipt then takes the PO’s job, and the PO shows what’s been invoiced against what was ordered.',
@@ -677,6 +678,7 @@
 		}
 		if (kind === 'company') refreshNext()
 		state.flash = 'Saved ' + (row.number || row.displayName || row.code)
+		if (kind === 'job' && state.tab === 'reports') rpLoad() // opened from a report: show the change there (0.8.12)
 		if (saveNotes.length) {
 			// Keep the panel open so what the save changed elsewhere is read.
 			state.draft = { ...row }
@@ -2164,6 +2166,25 @@
 				h('button', { onclick: () => { state.editing = null; render() } }, 'Cancel')))
 	}
 
+	// 0.8.12: job and quote numbers that open what they name. Editing is the office's (office staff and the
+	// three roles); the follow-up role sees plain numbers, as it has no job panel.
+	const openJob = (id, tab) => { const j = jobById(id); if (!j) return; if (tab) state.tab = tab; edit('job', j) }
+	const openQuote = (id) => { const q = jobById(id); if (q) { state.tab = 'quotes'; edit('quote', { ...q, estimatorId: q.estimatorId ?? '', workType: q.workType ?? '' }) } }
+	const numberLink = (text, label, open) => h('button', { type: 'button', class: 'clo-link', 'aria-label': label, onclick: (e) => { e.stopPropagation(); open() } }, text)
+	const listed = (links) => links.flatMap((l, i) => (i ? [', ', l] : [l]))
+	/** A job's quotes: the one it was won from, and any other won as this job. */
+	const quotesOf = (j) => state.data.jobs.filter((q) => q.kind === 'quote' && (q.id === j.quoteId || q.wonJobId === j.id))
+	/** A quote's jobs: the one it became, and any others of the same order. */
+	const jobsOf = (q) => state.data.jobs.filter((j) => j.kind !== 'quote' && (j.id === q.wonJobId || j.quoteId === q.id))
+	const folderCell = (j, missing = 'clo-warn') => (j.folderPath ? h('a', { class: 'clo-back', href: filesUrl(j.folderPath), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : h('span', { class: missing }, 'none'))
+	function quoteCell(j) {
+		const qs = quotesOf(j)
+		if (qs.length) return listed(qs.map((q) => numberLink(q.number, 'Open quote ' + q.number, () => openQuote(q.id))))
+		// its quote is no longer in CrewLedger: the won quote's folder became the job's
+		return j.quoteId && j.folderPath ? h('a', { class: 'clo-back', href: filesUrl(j.folderPath), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'folder') : ''
+	}
+	const jobCell = (q) => listed(jobsOf(q).map((j) => (isOffice() ? numberLink(shownCode(j.number), 'Open job ' + j.number, () => openJob(j.id, 'jobs')) : j.number)))
+
 	function table(cols, rows, onRow, selectedId) {
 		return h('table', { class: 'clo-table' },
 			h('thead', {}, h('tr', {}, cols.map(([label]) => h('th', {}, label)))),
@@ -2171,7 +2192,7 @@
 				? h('tr', {}, h('td', { colspan: cols.length, class: 'clo-empty' }, 'Nothing here yet.'))
 				: rows.map((r) => h('tr', {
 					class: r.id === selectedId ? 'sel' : '', tabindex: 0,
-					onclick: () => onRow(r), onkeydown: (e) => { if (e.key === 'Enter') onRow(r) },
+					onclick: () => onRow(r), onkeydown: (e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onRow(r) }, // not for a link in the row
 				}, cols.map(([, get]) => h('td', {}, get(r)))))))
 	}
 
@@ -2181,7 +2202,7 @@
 		const rows = state.data.jobs.filter((j) => j.kind !== 'quote'
 			&& (!f.company || String(j.companyId) === f.company)
 			&& (f.status === 'all' || (f.status === 'open' ? j.status === 'open' : j.status !== 'open'))
-			&& (!q || [j.number, j.customer, j.description, (jobById(j.quoteId) || {}).number].some((s) => s && s.toLowerCase().includes(q))))
+			&& (!q || [j.number, j.customer, j.description, ...quotesOf(j).map((x) => x.number)].some((s) => s && s.toLowerCase().includes(q))))
 		return [
 			h('div', { class: 'clo-toolbar' },
 				h('select', { 'aria-label': 'Company', onchange: (e) => { f.company = e.target.value; render() } },
@@ -2208,7 +2229,7 @@
 				['Co', (j) => companyName(j.companyId)],
 				['Number', (j) => h('strong', {}, shownCode(j.number))],
 				['Type', (j) => KIND_LABEL[j.kind] || j.kind],
-				['Quote', (j) => (jobById(j.quoteId) || {}).number || ''],
+				['Quote', quoteCell],
 				['Customer', (j) => j.customer || ''],
 				['Customer PO', (j) => j.customerPo || (j.kind === 'job' && j.status === 'open' ? h('span', { class: 'clo-warn' }, 'no PO yet') : '')],
 				['Code', (j) => j.jobCode || ''],
@@ -2217,6 +2238,8 @@
 				['PW', (j) => yesNo(j.prevailing)],
 				['Status', (j) => j.status],
 				['Chat', (j) => (j.talkToken ? h('a', { class: 'clo-back', href: chatUrl(j.talkToken), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : '')],
+				// codes (overhead, time off) have no folder of their own, so "none" isn't a warning there
+				['Folder', (j) => folderCell(j, ['job', 'standing'].includes(j.kind) ? 'clo-warn' : 'clo-hint')],
 			], rows, (j) => edit('job', j), state.editing === 'job' && state.draft.id),
 		]
 	}
@@ -3208,7 +3231,7 @@
 		const rows = state.data.jobs.filter((j) => j.kind === 'quote'
 			&& (!f.company || String(j.companyId) === f.company)
 			&& (f.status === 'all' || (f.status === 'due' ? followUpDue(j) : j.status === f.status))
-			&& (!q || [j.number, j.customer, j.description, j.salesRef, j.jobCode, (jobById(j.wonJobId) || {}).number].some((s) => s && s.toLowerCase().includes(q))))
+			&& (!q || [j.number, j.customer, j.description, j.salesRef, j.jobCode, ...jobsOf(j).map((x) => x.number)].some((s) => s && s.toLowerCase().includes(q))))
 			.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || (b.number || '').localeCompare(a.number || ''))
 		const day = today()
 		const due = state.data.jobs.filter((j) => followUpDue(j) && (!f.company || String(j.companyId) === f.company)).length
@@ -3245,8 +3268,8 @@
 				['Due', (j) => (j.dueDate ? h('span', { class: j.status === 'open' && j.dueDate < day ? 'clo-warn' : '' }, fmtDay(j.dueDate)) : '')],
 				['Follow up', (j) => (j.followupDate ? h('span', { class: followUpDue(j) ? 'clo-warn' : '' }, fmtDay(j.followupDate)) : '')],
 				['Status', (j) => [QUOTE_STATUS[j.status] || j.status, j.status === 'open' && parseSteps(j).cardIn ? h('span', { class: 'clo-warn' }, ` (card in ${parseSteps(j).cardIn})`) : null]],
-				['Job', (j) => (jobById(j.wonJobId) || {}).number || ''],
-				['Folder', (j) => (j.folderPath ? h('a', { class: 'clo-back', href: filesUrl(j.folderPath), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : h('span', { class: 'clo-warn' }, 'none'))],
+				['Job', jobCell],
+				['Folder', (j) => folderCell(j)],
 			], rows, (j) => edit('quote', { ...j, estimatorId: j.estimatorId ?? '', workType: j.workType ?? '' }), state.editing === 'quote' && state.draft.id),
 		]
 	}
@@ -3494,7 +3517,6 @@
 	function rpProfit() {
 		const d = RP().data
 		const L = d.withLabor
-		const openJob = (r) => { const j = state.data.jobs.find((x) => x.id === r.jobId); if (j) edit('job', j); render() }
 		const cols = [
 			['Job', (r) => [h('strong', {}, r.number), ' ', h('span', { class: 'clo-hint' }, r.company), h('div', { class: 'clo-hint' }, [r.customer, r.description].filter(Boolean).join(' · '))]],
 			...(d.which === 'closed' ? [['Closed', (r) => [fmtDay(r.closed), r.closedGuess ? h('div', { class: 'clo-hint' }, 'last activity') : null]]] : []),
@@ -3519,7 +3541,7 @@
 			L ? null : h('p', { class: 'clo-hint' }, 'Labor cost and profit are only shown to people ticked “Sees pay rates”.'),
 			h('p', { class: 'clo-hint' }, 'Click a job to type or change its sold value, hour budget and target margin.'),
 			// With a job open beside the list, keep the list to what fits.
-			table(state.editing ? cols.filter(([l]) => ['Job', 'Sold', 'Hours / budget', 'Contribution', 'Margin', 'Paid'].includes(l)) : cols, d.rows.map((r) => ({ ...r, id: r.jobId })), openJob, state.editing === 'job' ? state.draft.id : null),
+			table(state.editing ? cols.filter(([l]) => ['Job', 'Sold', 'Hours / budget', 'Contribution', 'Margin', 'Paid'].includes(l)) : cols, d.rows.map((r) => ({ ...r, id: r.jobId })), (r) => openJob(r.jobId), state.editing === 'job' ? state.draft.id : null),
 			d.totals.length ? h('div', { style: 'margin-top:12px' }, table(tcols, d.totals.map((t, i) => ({ ...t, id: 't' + i })), () => {})) : null,
 			L ? rpOvertime(d.overtime, true) : null,
 		]
@@ -3592,8 +3614,6 @@
 	// --- 0.6.0 reports ---
 	const SOURCE_TXT = { job: 'job’s sold value', typed: 'typed', estimate: 'estimate', none: '' }
 	const valueCell = (r) => (r.value === null ? h('span', { class: 'clo-hint' }, 'no value') : [usd(r.value, 0), h('div', { class: 'clo-hint' }, SOURCE_TXT[r.source])])
-	const openQuote = (id) => { const q = jobById(id); if (q) { state.tab = 'quotes'; edit('quote', { ...q, estimatorId: q.estimatorId ?? '', workType: q.workType ?? '' }) } }
-
 	function rpWin() {
 		const T = RP()
 		const d = T.data
@@ -4115,7 +4135,7 @@
 			const totalCost = r.materials + (L ? r.labor + r.otCost : 0)
 			return h('div', { class: 'clo-dash-card' },
 				h('div', { class: 'clo-dash-head' },
-					h('strong', {}, r.number),
+					h('strong', {}, jobById(r.jobId) ? numberLink(r.number, 'Open job ' + r.number, () => openJob(r.jobId)) : r.number),
 					h('span', { class: 'clo-hint', style: 'margin-left:6px' }, [r.company, r.customer, r.description].filter(Boolean).join(' \u00b7 ')),
 					fp ? h('a', { class: 'clo-back', href: filesUrl(fp), target: '_blank', rel: 'noopener', style: 'margin-left:auto', onclick: (e) => e.stopPropagation() }, 'Files \u2197') : null),
 				h('div', { class: 'clo-dash-body' },
