@@ -212,7 +212,9 @@ class ReceiptService {
 		// 0.4.7: a supplier invoice (or a card receipt for material ordered ahead) linked to its PO
 		// takes the PO's job.
 		if (array_key_exists('poId', $d)) {
-			$poId = $d['poId'] === null || $d['poId'] === '' ? null : (int)$d['poId'];
+			// 0.8.10: 0 is no PO too. The office form sent 0 for a receipt without a PO (since 0.4.7), so saving
+			// any change to such a receipt said "That PO isn't open or doesn't exist."
+			$poId = (int)($d['poId'] ?? 0) > 0 ? (int)$d['poId'] : null;
 			$po = $poId ? $this->pos->getById($poId) : null;
 			// 0.8.10: a link the receipt already has, to a PO that is cancelled or gone, doesn't stop other
 			// changes from saving; it stays as it was and no longer sets the job. Only picking such a PO is refused.

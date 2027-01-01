@@ -608,7 +608,7 @@
 					uploads.push({ token, name: f.name })
 				}
 			}
-			const body = { jobId: d.jobId ? Number(d.jobId) : null, kind: d.kind, paidHow: d.paidHow, card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, invoiceNumber: d.invoiceNumber, dueDate: d.dueDate, note: d.note, personId: d.personId === '' ? null : d.personId, poId: d.poId === '' || d.poId === undefined ? null : Number(d.poId) }
+			const body = { jobId: d.jobId ? Number(d.jobId) : null, kind: d.kind, paidHow: d.paidHow, card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, invoiceNumber: d.invoiceNumber, dueDate: d.dueDate, note: d.note, personId: d.personId === '' ? null : d.personId, poId: d.poId ? Number(d.poId) : null }
 			if (d.id && d.paidHow === 'invoice') body.qboAccount = d.qboAccount || ''
 			const r = d.id ? await api('POST', '/receipt-update', { id: d.id, data: body }) : await api('POST', '/receipts', { data: Object.assign(body, { uploads }) })
 			state.saving = false
