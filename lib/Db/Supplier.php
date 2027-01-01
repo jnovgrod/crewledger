@@ -30,6 +30,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setActive(?bool $active)
  * @method ?string getTypes()
  * @method void setTypes(?string $types)
+ * @method ?string getAliases()
+ * @method void setAliases(?string $aliases)
  * @method ?string getCreatedBy()
  * @method void setCreatedBy(?string $createdBy)
  * @method ?int getCreatedAt()
@@ -48,6 +50,7 @@ class Supplier extends Entity implements JsonSerializable {
 	protected $notes = null;
 	protected $active = null;
 	protected $types = null;
+	protected $aliases = null;
 	protected $createdBy = null;
 	protected $createdAt = null;
 	protected $updatedAt = null;
@@ -63,6 +66,7 @@ class Supplier extends Entity implements JsonSerializable {
 		$this->addType('notes', 'string');
 		$this->addType('active', 'boolean');
 		$this->addType('types', 'string');
+		$this->addType('aliases', 'string');
 		$this->addType('createdBy', 'string');
 		$this->addType('createdAt', 'integer');
 		$this->addType('updatedAt', 'integer');
@@ -81,6 +85,7 @@ class Supplier extends Entity implements JsonSerializable {
 			'notes' => $this->notes,
 			'active' => $this->active,
 			'types' => $this->types,
+			'aliases' => $this->aliases,
 			'createdBy' => $this->createdBy,
 			'createdAt' => $this->createdAt,
 			'updatedAt' => $this->updatedAt,

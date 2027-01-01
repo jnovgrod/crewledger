@@ -295,15 +295,15 @@ class QboPurchases {
 		}
 		$from = self::plus((string)$r->getDocDate(), -5);
 		$to = self::plus((string)$r->getDocDate(), self::PAY_DAYS);
-		$name = QboService::norm((string)$r->getVendor());
-		return array_values(array_filter($purchases, function ($p) use ($r, $vendorId, $from, $to, $name, $taken, $payeeNeeded) {
+		$names = $this->payeeNames($r);
+		return array_values(array_filter($purchases, function ($p) use ($r, $vendorId, $from, $to, $names, $taken, $payeeNeeded) {
 			if (isset($taken[$p['id']]) || $p['date'] < $from || $p['date'] > $to || !self::sameMoney($p['total'], (float)$r->getAmount())) {
 				return false;
 			}
 			if ($p['party'] === '' && $p['partyId'] === '') {
 				return !$payeeNeeded;
 			}
-			return ($vendorId !== null && $p['partyId'] === $vendorId) || ($name !== '' && QboService::norm($p['party']) === $name);
+			return ($vendorId !== null && $p['partyId'] === $vendorId) || in_array(QboService::norm($p['party']), $names, true);
 		}));
 	}
 
@@ -319,9 +319,14 @@ class QboPurchases {
 				}
 			}
 		}
-		$name = QboService::norm((string)$r->getVendor());
-		$hit = array_values(array_filter($mine, fn ($s) => $name !== '' && QboService::norm((string)$s->getName()) === $name));
-		return count($hit) === 1 ? $hit[0] : null;
+		// 0.8.11: by its name on the list or another name learned for it
+		return SupplierNames::match((string)$r->getVendor(), $mine);
+	}
+
+	/** Every name the receipt's vendor goes by, ready to compare with a payee (0.8.11). @return list<string> */
+	private function payeeNames(Receipt $r): array {
+		$s = $this->supplierOf($r, (int)$r->getCompanyId());
+		return array_values(array_unique(array_filter(array_merge([QboService::norm((string)$r->getVendor())], $s !== null ? SupplierNames::keys($s) : []), fn ($n) => $n !== '')));
 	}
 
 	/** @return array{id: ?string, supplier: ?Supplier, add: bool, error: ?string} the QuickBooks vendor for a receipt */
@@ -338,6 +343,11 @@ class QboPurchases {
 			return ['id' => null, 'supplier' => null, 'add' => false, 'error' => 'Type the supplier’s name first.'];
 		}
 		$hits = array_values(array_filter($this->qbo->names($cid, 'vendor'), fn ($v) => QboService::norm((string)$v['name']) === QboService::norm($name)));
+		if ($hits === [] && $s !== null) {
+			// 0.8.11: the vendor may be in QuickBooks under another name learned for the supplier
+			$keys = SupplierNames::keys($s);
+			$hits = array_values(array_filter($this->qbo->names($cid, 'vendor'), fn ($v) => in_array(QboService::norm((string)$v['name']), $keys, true)));
+		}
 		if (count($hits) > 1) {
 			return ['id' => null, 'supplier' => $s, 'add' => false, 'error' => "QuickBooks has more than one vendor named like “{$name}”. Link the right one on the QuickBooks tab › Names and jobs › Suppliers."];
 		}
@@ -347,7 +357,7 @@ class QboPurchases {
 		if ($s !== null) {
 			return ['id' => null, 'supplier' => $s, 'add' => true, 'error' => null];
 		}
-		return ['id' => null, 'supplier' => null, 'add' => false, 'error' => "“{$name}” isn’t a vendor in QuickBooks or a supplier for this company. Add it on Purchasing › Suppliers."];
+		return ['id' => null, 'supplier' => null, 'add' => false, 'error' => "“{$name}” isn’t a vendor in QuickBooks or a supplier for this company. Pick the supplier on the receipt, or add it on Purchasing › Suppliers."];
 	}
 
 	/**
@@ -831,6 +841,12 @@ class QboPurchases {
 			foreach ($c as $x) {
 				$fits[$x['id']][] = $rid;
 			}
+			if (count($c) > 1) {
+				// 0.8.11: of several that fit, those paid to the receipt's vendor come first (the office still picks)
+				$names = $this->payeeNames($r);
+				$same = fn (array $x) => in_array(QboService::norm($x['party']), $names, true);
+				usort($c, fn ($a, $b) => $same($b) <=> $same($a));
+			}
 			$rows[$rid] = ['receipt' => $r, 'why' => $r->getAmount() === null ? 'amount' : ($acct === null ? 'card' : ($c === [] ? 'none' : 'fits')), 'charges' => $c,
 				'state' => $docs[$rid]['state'] ?? null, 'note' => $docs[$rid]['note'] ?? null];
 		}
@@ -1050,6 +1066,7 @@ class QboPurchases {
 		$look = [];
 		$bills = [];
 		$allTaken = $m['taken'];
+		$mine = $this->qbo->companySuppliers($cid);
 		foreach ($this->receipts->findWhere(['company_id' => $cid], 'doc_date') as $r) {
 			$d = $docs[(int)$r->getId()] ?? null;
 			if (self::live($d) && $d['kind'] === 'charge' && $in($r->getDocDate())) {
@@ -1069,6 +1086,12 @@ class QboPurchases {
 			}
 			if ($r->getPaidHow() === 'invoice' && $r->getSettledAt() === null && ($d === null || $d['state'] === 'off')) {
 				$p = $this->plan($r);
+				// 0.8.11: a name that fits no supplier: "Same as …?"
+				if ($p['vendor']['supplier'] === null && $p['vendor']['id'] === null && trim((string)$r->getVendor()) !== '') {
+					$same = SupplierNames::suggest((string)$r->getVendor(), $mine);
+					$look[] = $receiptRow($r) + ['text' => '“' . $r->getVendor() . '” isn’t on the supplier list, so its bill can’t go to QuickBooks.' . ($same === [] ? ' Open it to pick the supplier.' : ''),
+						'sameAs' => array_map(fn ($s) => ['id' => (int)$s->getId(), 'name' => (string)$s->getName()], $same)];
+				}
 				$pay = $p['errors'] === [] ? $this->paymentsFor($r, $p['vendor']['id'], $m['purchases'], $allTaken) : [];
 				$bills[] = $receiptRow($r) + ['errors' => $p['errors'], 'account' => $p['account']['name'], 'expenses' => $this->expenseRows($cid, $pay)];
 			}

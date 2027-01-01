@@ -95,6 +95,8 @@ class ReceiptApiController extends OCSController {
 			'office' => $office,
 			// 0.7.3: suppliers each company has terms with (names and terms only), for "Invoiced"
 			'terms' => $this->supplierService->termsForPhone(),
+			// 0.8.11: suppliers suggested as the vendor is typed (names only), for the companies they see jobs of
+			'suppliers' => (object)$this->supplierService->namesForPhone($own),
 		]);
 	}
 

@@ -79,7 +79,7 @@ class SupplierService {
 
 	/** @return array<string, mixed> */
 	public function row(Supplier $s): array {
-		return ['buysFor' => self::companiesOf($s), 'termsFor' => self::termsOf($s), 'types' => $this->types->of($s->getTypes()), 'active' => $s->getActive() !== false] + $s->jsonSerialize();
+		return ['buysFor' => self::companiesOf($s), 'termsFor' => self::termsOf($s), 'types' => $this->types->of($s->getTypes()), 'aliases' => SupplierNames::others($s), 'active' => $s->getActive() !== false] + $s->jsonSerialize();
 	}
 
 	/**
@@ -102,6 +102,106 @@ class SupplierService {
 			usort($list, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
 		}
 		return $out;
+	}
+
+	/** @return list<Supplier> active suppliers the company buys from */
+	public function forCompany(int $companyId): array {
+		return array_values(array_filter($this->suppliers->findWhere([], 'name'), fn ($s) => $s->getActive() !== false && $this->buysFor($s, $companyId)));
+	}
+
+	/**
+	 * Suppliers to suggest on the phone as a vendor is typed (0.8.11), per company: names only, no
+	 * account numbers, terms or contacts.
+	 *
+	 * @param ?int $only just this company's
+	 * @return array<string, list<array{id: int, name: string, also: list<string>}>> company id => suppliers
+	 */
+	public function namesForPhone(?int $only): array {
+		$out = [];
+		foreach ($this->suppliers->findWhere([], 'name') as $s) {
+			if ($s->getActive() === false) {
+				continue;
+			}
+			foreach (array_keys(self::companiesOf($s)) as $cid) {
+				if ($only === null || (int)$cid === $only) {
+					$out[(string)$cid][] = ['id' => (int)$s->getId(), 'name' => (string)$s->getName(), 'also' => SupplierNames::others($s)];
+				}
+			}
+		}
+		foreach ($out as &$list) {
+			usort($list, fn ($a, $b) => strcasecmp($a['name'], $b['name']));
+		}
+		return $out;
+	}
+
+	/**
+	 * What a typed vendor means for a company: the supplier it matches, or the ones it may be another
+	 * name for (0.8.11).
+	 *
+	 * @return array{supplier: ?array{id: int, name: string}, suggestions: list<array{id: int, name: string}>}
+	 */
+	public function lookUp(string $name, int $companyId, ?int $poSupplierId = null): array {
+		$mine = $this->forCompany($companyId);
+		$short = fn (Supplier $s) => ['id' => (int)$s->getId(), 'name' => (string)$s->getName()];
+		$hit = SupplierNames::match($name, $mine);
+		return ['supplier' => $hit === null ? null : $short($hit),
+			'suggestions' => $hit !== null ? [] : array_map($short, SupplierNames::suggest($name, $mine, $poSupplierId))];
+	}
+
+	/**
+	 * Remember another name for a supplier (0.8.11), so a receipt typed that way finds it. A name that
+	 * already means another supplier is refused.
+	 *
+	 * @return array{supplier: ?array<string, mixed>, errors: list<string>}
+	 */
+	public function learnName(int $id, string $name, string $uid): array {
+		$s = $this->suppliers->getById($id);
+		if ($s === null) {
+			return ['supplier' => null, 'errors' => ['Unknown supplier.']];
+		}
+		$name = EntryRules::cleanText($name, 100000) ?? '';
+		$key = QboService::norm($name);
+		if ($key === '') {
+			return ['supplier' => null, 'errors' => ['Type the name first.']];
+		}
+		if (mb_strlen($name) > SupplierNames::MAX_LENGTH) {
+			return ['supplier' => null, 'errors' => ['That name is too long (at most ' . SupplierNames::MAX_LENGTH . ' characters).']];
+		}
+		foreach ($this->suppliers->findWhere([]) as $x) {
+			if ((int)$x->getId() !== $id && in_array($key, SupplierNames::keys($x), true)) {
+				return ['supplier' => null, 'errors' => ['“' . $name . '” already means ' . $x->getName() . ' on the supplier list.']];
+			}
+		}
+		if (!in_array($key, SupplierNames::keys($s), true)) {
+			$before = $s->jsonSerialize();
+			$s->setAliases((string)json_encode(array_merge(SupplierNames::others($s), [$name])));
+			$s->setUpdatedAt($this->time->getTime());
+			$s = $this->suppliers->update($s);
+			$this->log($id, 'update', $uid, $before);
+		}
+		return ['supplier' => $this->row($s), 'errors' => []];
+	}
+
+	/**
+	 * Take a learned name off. Receipts already tied to the supplier stay tied.
+	 *
+	 * @return array{supplier: ?array<string, mixed>, errors: list<string>}
+	 */
+	public function forgetName(int $id, string $name, string $uid): array {
+		$s = $this->suppliers->getById($id);
+		if ($s === null) {
+			return ['supplier' => null, 'errors' => ['Unknown supplier.']];
+		}
+		$have = SupplierNames::others($s);
+		$keep = array_values(array_filter($have, fn ($x) => $x !== $name));
+		if (count($keep) !== count($have)) {
+			$before = $s->jsonSerialize();
+			$s->setAliases($keep === [] ? null : (string)json_encode($keep));
+			$s->setUpdatedAt($this->time->getTime());
+			$s = $this->suppliers->update($s);
+			$this->log($id, 'update', $uid, $before);
+		}
+		return ['supplier' => $this->row($s), 'errors' => []];
 	}
 
 	/** @return list<array<string, mixed>> */
@@ -144,6 +244,14 @@ class SupplierService {
 				return $s;
 			}
 		}
+		// 0.8.11: a name learned for a supplier is that supplier (a list loaded again fills it in
+		// instead of adding it a second time)
+		$key = QboService::norm($name);
+		foreach ($key === '' ? [] : $this->suppliers->findWhere([]) as $s) {
+			if (in_array($key, array_map([QboService::class, 'norm'], SupplierNames::others($s)), true)) {
+				return $s;
+			}
+		}
 		return null;
 	}
 
@@ -177,7 +285,8 @@ class SupplierService {
 		} else {
 			$same = $this->byName((string)$s->getName());
 			if ($same !== null && $same->getId() !== $s->getId()) {
-				$errors[] = '“' . $s->getName() . '” is already on the supplier list.';
+				$errors[] = mb_strtolower(trim((string)$same->getName())) === mb_strtolower(trim((string)$s->getName())) ? '“' . $s->getName() . '” is already on the supplier list.'
+					: '“' . $s->getName() . '” is another name for ' . $same->getName() . ' on the supplier list. Take it off there first if it’s a different supplier.';
 			}
 		}
 		if ($s->getEmail() !== null && !filter_var($s->getEmail(), FILTER_VALIDATE_EMAIL)) {
@@ -387,7 +496,7 @@ class SupplierService {
 				$buys[(string)$cid] = $acct;
 			}
 			$row = $this->byName($name);
-			$d = ['name' => $name];
+			$d = ['name' => $row !== null ? (string)$row->getName() : $name];
 			foreach (['contact', 'email', 'phone', 'address', 'notes'] as $f) {
 				if (isset($x[$f]) && is_scalar($x[$f]) && trim((string)$x[$f]) !== '') {
 					$v = trim((string)$x[$f]);
@@ -430,6 +539,13 @@ class SupplierService {
 			if ($r['errors'] !== []) {
 				$res['errors'][] = $name . ': ' . implode(' ', $r['errors']);
 				continue;
+			}
+			// 0.8.11: "otherNames": ["Acme Trading Co LLC"]; added, never taken away
+			foreach (is_array($x['otherNames'] ?? null) ? $x['otherNames'] : [] as $o) {
+				$l = $this->learnName((int)$r['supplier']['id'], is_scalar($o) ? (string)$o : '', $uid);
+				foreach ($l['errors'] as $e) {
+					$res['errors'][] = $name . ': ' . $e;
+				}
 			}
 			$res['count']++;
 		}

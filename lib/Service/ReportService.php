@@ -228,7 +228,7 @@ class ReportService {
 			return [];
 		}
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('id', 'company_id', 'job_id', 'kind', 'vendor', 'doc_date', 'amount', 'po_id', 'invoice_number')->from('cl_receipts');
+		$qb->select('id', 'company_id', 'job_id', 'kind', 'vendor', 'doc_date', 'amount', 'po_id', 'invoice_number', 'supplier_id')->from('cl_receipts');
 		if ($from !== null) {
 			$qb->andWhere($qb->expr()->gte('doc_date', $qb->createNamedParameter($from)));
 		}
@@ -244,7 +244,7 @@ class ReportService {
 		while ($row = $r->fetch()) {
 			$out[] = ['id' => (int)$row['id'], 'company' => (int)$row['company_id'], 'job' => $row['job_id'] === null ? null : (int)$row['job_id'], 'kind' => $row['kind'],
 				'vendor' => trim((string)$row['vendor']), 'date' => $row['doc_date'], 'amount' => (float)$row['amount'], 'po' => $row['po_id'] === null ? null : (int)$row['po_id'],
-				'invoice' => $row['invoice_number']];
+				'invoice' => $row['invoice_number'], 'supplier' => (int)$row['supplier_id']];
 		}
 		$r->closeCursor();
 		return $out;
@@ -960,8 +960,9 @@ class ReportService {
 				'balance' => round(max(0.0, $r['total'] - $r['invoiced']), 2), 'received' => $ordered > 0 ? round($got / $ordered, 4) : null, 'allReceived' => $r['allReceived'], 'flag' => $r['flag'] ?? null];
 		}
 		$suppliers = [];
-		foreach ($this->suppliers->findWhere([], 'name') as $s) {
-			$suppliers[mb_strtolower(trim((string)$s->getName()))] = (string)$s->getName();
+		$listed = $this->suppliers->findWhere([], 'name');
+		foreach ($listed as $s) {
+			$suppliers[(int)$s->getId()] = (string)$s->getName();
 		}
 		$poSupplier = [];
 		$cnames = $this->companyNames();
@@ -982,7 +983,8 @@ class ReportService {
 				$how = 'po';
 			}
 			if ($name === null) {
-				$name = $suppliers[mb_strtolower($rc['vendor'])] ?? null;
+				// 0.8.11: the supplier it's tied to, else the one the typed name means
+				$name = $suppliers[$rc['supplier']] ?? SupplierNames::match($rc['vendor'], $listed)?->getName();
 				$how = $name === null ? 'typed' : 'name';
 			}
 			$name ??= $rc['vendor'] !== '' ? $rc['vendor'] : '(no vendor typed)';

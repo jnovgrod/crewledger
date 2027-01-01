@@ -99,5 +99,16 @@
 	}
 	/** Time off without pay: may go in with 0 hours and no note (0.8.4). */
 	const isLwop = (j) => !!j && j.kind === 'timeoff' && String(j.number || '').toUpperCase() === 'UNP'
-	window.CrewLedger = { isLwop, jobWhat, h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode }
+	/**
+	 * Names from a list that fit what's typed (0.8.11): those that start with it first, then those with a
+	 * word that does, by the name or another name it's known by.
+	 */
+	const nameHits = (list, typed, max = 6) => {
+		const clean = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+		const q = clean(typed)
+		if (!q) return []
+		const rank = (x) => Math.min(...[x.name].concat(x.also || []).map(clean).map((n) => (n.startsWith(q) ? 0 : (' ' + n).includes(' ' + q) ? 1 : 9)))
+		return list.map((x) => [rank(x), x]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0] || a[1].name.localeCompare(b[1].name)).slice(0, max).map(([, x]) => x)
+	}
+	window.CrewLedger = { nameHits, isLwop, jobWhat, h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode }
 })()

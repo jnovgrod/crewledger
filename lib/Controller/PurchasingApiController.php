@@ -79,6 +79,38 @@ class PurchasingApiController extends OCSController {
 		return self::reply($this->suppliers->save($data, (string)$this->userId));
 	}
 
+	/** Which supplier a typed vendor means, or may be another name for (0.8.11). */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'GET', url: '/api/v1/office-supplier-match')]
+	public function matchSupplier(string $name, int $companyId, ?int $poId = null): DataResponse {
+		if (!$this->office()) {
+			return $this->denied();
+		}
+		$po = $poId ? $this->purchasing->getPo($poId) : null;
+		return new DataResponse($this->suppliers->lookUp($name, $companyId, $po === null ? null : (int)$po->getSupplierId()));
+	}
+
+	/** "Same as …?" (0.8.11): remember $name for the supplier, or with a receipt the name typed on it, and tie that receipt. */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-supplier-name')]
+	public function learnName(int $supplierId, string $name = '', ?int $receiptId = null): DataResponse {
+		if (!$this->office()) {
+			return $this->denied();
+		}
+		return self::reply($receiptId ? $this->receipts->sameAs($receiptId, $supplierId, (string)$this->userId)
+			: $this->suppliers->learnName($supplierId, $name, (string)$this->userId));
+	}
+
+	/** Take a learned name off a supplier (0.8.11). */
+	#[NoAdminRequired]
+	#[ApiRoute(verb: 'POST', url: '/api/v1/office-supplier-name-remove')]
+	public function forgetName(int $supplierId, string $name): DataResponse {
+		if (!$this->office()) {
+			return $this->denied();
+		}
+		return self::reply($this->suppliers->forgetName($supplierId, $name, (string)$this->userId));
+	}
+
 	/**
 	 * Load suppliers from a spreadsheet (.csv, .ods, .xlsx) sent in pieces like a receipt photo.
 	 *

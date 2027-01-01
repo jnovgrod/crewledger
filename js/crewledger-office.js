@@ -7,7 +7,7 @@
 (function () {
 	'use strict'
 
-	const { h: h0, api, prepareFile, uploadFile, stateOptions, shownCode, isLwop, jobWhat, spell } = window.CrewLedger
+	const { h: h0, api, prepareFile, uploadFile, stateOptions, shownCode, isLwop, jobWhat, nameHits, spell } = window.CrewLedger
 
 	// Tips (0.6.0): labels, column and section headings that have a tip (TIPS, below) get a "?" right
 	// after their text. Hover, focus or tap it to read the tip; it opens in one floating box so a
@@ -185,7 +185,7 @@
 				['kind', 'Type', 'select', Object.entries(RK)],
 				['paidHow', 'How it was paid', 'select', Object.entries(RP)],
 				state.draft.paidHow === 'card' ? ['card', 'Card', 'text', co && co.cards ? 'This company’s cards: ' + co.cards : 'Last 4 digits or the card’s name'] : null,
-				['vendor', 'Vendor', 'text'],
+				['vendor', 'Vendor', 'vendor', co ? co.id : null],
 				['amount', 'Amount', 'text', 'e.g. 123.45'],
 				['docDate', 'Date on it', 'date'],
 				['invoiceNumber', 'Invoice number', 'text'],
@@ -352,6 +352,10 @@
 			'How it was paid': 'Company card: nothing to pay back. Paid personally: the person is paid back (tracked until marked paid back). Invoice to pay: a supplier bill, tracked until paid. Company check or cash: already paid.',
 			'PO it’s for (optional)': 'If this is the supplier’s invoice (or a receipt) for a purchase order, pick the PO. The receipt then takes the PO’s job, and the PO shows what’s been invoiced against what was ordered.',
 		},
+		receipts: {
+			'Vendor': 'Where it was bought. Type a few letters and pick the supplier: the receipt is then tied to it, whatever way the name is spelled. An invoice to pay needs a supplier from the list; for a card or cash receipt any store can be typed.',
+			'Same as a supplier on the list?': 'If this is another way of writing a supplier you already have, one click ties the receipt to it. CrewLedger remembers the name, so the next receipt or bill with it finds the supplier on its own. Names can be taken off under Purchasing › Suppliers.',
+		},
 		people: {
 			'Name shown': 'How the person appears on lists, sheets and reports. Use it to tell apart two people with the same name, e.g. “Sr.” and “Jr.”.',
 			'Paid by (main company)': 'The company that employs and pays this person. Their PTO and holidays stay with this company.',
@@ -490,6 +494,7 @@
 			'Purchase orders': 'Orders to suppliers. Each gets a PDF, emailed to the supplier from here; receiving and the supplier’s invoices are tracked against it.',
 			'Overwrite what’s already on the list with the sheet’s values': 'Normally suppliers already on the list only get empty fields filled in. With this ticked, the sheet’s contact, address and account numbers replace what’s on the list.',
 			'Buys here': 'Which companies buy from this supplier, with their account number there. A supplier not ticked for a company isn’t offered to it.',
+			'Also known as': 'Other ways this supplier’s name has been typed or printed. Receipts, bills and card charges with these names count as this supplier. They’re added with “Same as …” on a receipt. Taking one off doesn’t change receipts already tied to the supplier.',
 			'Invoiced': 'Supplier invoices linked to this PO so far.',
 			'Material received': 'Record what came in, line by line, with the packing slip. Part deliveries are fine.',
 			'Supplier invoices and receipts': 'Bills linked to this PO. Over the PO total by more than 2% or $50 is flagged.',
@@ -588,6 +593,8 @@
 		const first = document.querySelector('.clo-panel input, .clo-panel select')
 		if (first) first.focus()
 		if (kind === 'receipt') {
+			state.vmatch = null
+			loadSupplierNames()
 			// Open POs to link a supplier invoice to (0.4.7).
 			api('GET', '/office-pos?status=open').then((r) => { state.openPos = r.ok ? r.data.pos : []; if (state.editing === 'receipt') render() })
 		}
@@ -608,7 +615,7 @@
 					uploads.push({ token, name: f.name })
 				}
 			}
-			const body = { jobId: d.jobId ? Number(d.jobId) : null, kind: d.kind, paidHow: d.paidHow, card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, invoiceNumber: d.invoiceNumber, dueDate: d.dueDate, note: d.note, personId: d.personId === '' ? null : d.personId, poId: d.poId ? Number(d.poId) : null }
+			const body = { jobId: d.jobId ? Number(d.jobId) : null, kind: d.kind, paidHow: d.paidHow, card: d.card, vendor: d.vendor, supplierId: d.supplierId || null, amount: d.amount, docDate: d.docDate, invoiceNumber: d.invoiceNumber, dueDate: d.dueDate, note: d.note, personId: d.personId === '' ? null : d.personId, poId: d.poId ? Number(d.poId) : null }
 			if (d.id && d.paidHow === 'invoice') body.qboAccount = d.qboAccount || ''
 			const r = d.id ? await api('POST', '/receipt-update', { id: d.id, data: body }) : await api('POST', '/receipts', { data: Object.assign(body, { uploads }) })
 			state.saving = false
@@ -1151,6 +1158,7 @@
 		const set = (val) => { state.draft[name] = val; if ((state.editing === 'newjob' && (name === 'companyId' || name === 'salesRep')) || name === 'prevailing') render() }
 		const id = 'clo-f-' + name
 		if (type === 'note') return h('p', { class: 'clo-hint' }, extra)
+		if (type === 'vendor') return vendorField(id, label, extra)
 		if (type === 'check') {
 			return h('label', { class: 'clo-check' },
 				h('input', { type: 'checkbox', checked: !!v, onchange: (e) => set(e.target.checked) }), ' ', label)
@@ -1167,6 +1175,89 @@
 		return h('div', { class: 'clo-field' },
 			h('label', { for: id }, label), input,
 			type !== 'select' && extra ? h('span', { class: 'clo-hint' }, extra) : null)
+	}
+
+	// 0.8.11: the vendor of a receipt: suppliers are suggested while typing and picking one ties the receipt
+	// to it. A name that fits none gets "Same as …?"; CrewLedger then remembers it for that supplier. Only
+	// this field changes while typing.
+	async function loadSupplierNames() {
+		const r = await api('GET', '/office-suppliers')
+		state.supNames = r.ok ? r.data.suppliers.filter((s) => s.active).map((s) => ({ id: s.id, name: s.name, also: s.aliases, companies: Object.keys(s.buysFor || {}) })) : []
+		if (state.editing === 'receipt') render()
+	}
+	let vendorTimer = null
+	function vendorField(id, label, companyId) {
+		const d = state.draft
+		const list = (state.supNames || []).filter((s) => !companyId || s.companies.includes(String(companyId)))
+		const invoice = d.paidHow === 'invoice'
+		const under = h('div', { class: 'clo-vendor', role: 'status' })
+		const box = h('input', { id, type: 'text', autocomplete: 'off', value: d.vendor ?? '', placeholder: invoice ? 'Type a few letters and pick the supplier' : 'Supplier or store',
+			oninput: (e) => { d.vendor = e.target.value; d.supplierId = null; d.supplierName = null; paint(null); look() } })
+		const pick = (s) => { d.supplierId = s.id; d.supplierName = s.name; d.vendor = s.name; box.value = s.name; state.errors = []; paint(null) }
+		const fail = (r) => { state.errors = errsOf(r, 'That didn’t work.'); render() }
+		// one click: remember the typed name for the supplier. A saved receipt is tied at once.
+		const same = async (s) => {
+			const name = String(d.vendor || '').trim()
+			const row = d.id && (state.rrows || []).find((x) => x.id === d.id)
+			const saved = row && (row.vendor || '') === name
+			const r = await api('POST', '/office-supplier-name', { supplierId: s.id, name, receiptId: saved ? d.id : null })
+			if (!r.ok) { fail(r); return }
+			pick(s)
+			state.flash = `“${name}” is remembered as ${s.name}`
+			setTimeout(() => { state.flash = ''; render() }, 3000)
+			if (saved) { state.rqbo = null; await loadReceipts() }
+			await loadSupplierNames()
+		}
+		const addNew = async () => {
+			const name = String(d.vendor || '').trim()
+			const r = await api('POST', '/office-supplier', { data: { name, active: true, buysFor: { [companyId]: '' } } })
+			if (!r.ok) { fail(r); return }
+			pick(r.data.supplier)
+			state.flash = `Added ${name} to the supplier list`
+			setTimeout(() => { state.flash = ''; render() }, 3000)
+			await loadSupplierNames()
+		}
+		const small = (text, on) => h('button', { type: 'button', disabled: state.saving, onclick: on }, text)
+		const paint = (m) => {
+			const typed = String(d.vendor || '').trim()
+			if (d.supplierId) {
+				const name = d.supplierName || (list.find((s) => s.id === d.supplierId) || {}).name || ''
+				under.replaceChildren(h('span', { class: 'clo-hint' }, '✓ On the supplier list' + (name && name !== typed ? ' as ' + name : '')))
+				return
+			}
+			const hits = nameHits(list, typed)
+			const out = hits.length ? [h('div', { class: 'clo-picks', role: 'group', 'aria-label': 'Suppliers that fit' }, hits.map((s) => small(s.name, () => pick(s))))] : []
+			if (m && m.name === typed && m.supplier) out.push(h('span', { class: 'clo-hint' }, '✓ That’s ' + m.supplier.name + ' on the supplier list'))
+			else if (m && m.name === typed && (m.suggestions.length || invoice)) {
+				const rest = list.filter((s) => !m.suggestions.some((x) => x.id === s.id))
+				out.push(h('h4', {}, 'Same as a supplier on the list?'),
+					h('p', { class: 'clo-hint' }, `“${typed}” isn’t on the supplier list.` + (invoice ? ' An invoice to pay needs a supplier from the list.' : '')),
+					h('div', { class: 'clo-picks' },
+						m.suggestions.map((s) => small(`Same as ${s.name}`, () => same(s))),
+						invoice && rest.length ? h('select', { 'aria-label': 'Same as another supplier', onchange: (e) => { const s = rest.find((x) => String(x.id) === e.target.value); if (s) same(s) } },
+							h('option', { value: '' }, 'Same as another one…'), rest.map((s) => h('option', { value: String(s.id) }, s.name))) : null,
+						invoice ? small('Add it as a new supplier', addNew) : null))
+			}
+			under.replaceChildren(...out)
+		}
+		const look = () => {
+			clearTimeout(vendorTimer)
+			const name = String(d.vendor || '').trim()
+			if (d.supplierId || name.length < 2 || !companyId) return
+			vendorTimer = setTimeout(async () => {
+				const r = await api('GET', '/office-supplier-match?' + new URLSearchParams(Object.assign({ name, companyId }, d.poId ? { poId: d.poId } : {})))
+				if (!r.ok || state.draft !== d || d.supplierId || String(d.vendor || '').trim() !== name) return
+				state.vmatch = { ...r.data, name, companyId, poId: d.poId || '' }
+				// the page may have been drawn again meanwhile; then it's drawn from state.vmatch
+				if (under.isConnected) paint(state.vmatch)
+				else render()
+			}, 350)
+		}
+		const V = state.vmatch
+		const fits = V && V.name === String(d.vendor || '').trim() && V.companyId === companyId && V.poId === (d.poId || '')
+		paint(fits ? V : null)
+		if (!fits) look()
+		return h('div', { class: 'clo-field' }, h('label', { for: id }, label), box, under)
 	}
 
 	const chatUrl = (token) => OC.generateUrl('/call/' + token)
@@ -2624,7 +2715,7 @@
 				['Email', (s) => s.email || ''],
 				['Buys here', (s) => buys(s) || h('span', { class: 'clo-warn' }, 'no company ticked')],
 				['', (s) => (s.active ? '' : 'not active')],
-			], T.suppliers.filter((s) => !T.stype || (T.stype === '-' ? !s.types.length : s.types.includes(T.stype))).filter((s) => !T.sq || [s.name, s.contact, s.phone, s.email].some((v) => v && v.toLowerCase().includes(T.sq.toLowerCase()))), purEditSupplier, state.editing === 'supplier' && state.draft ? state.draft.id : null),
+			], T.suppliers.filter((s) => !T.stype || (T.stype === '-' ? !s.types.length : s.types.includes(T.stype))).filter((s) => !T.sq || [s.name, s.contact, s.phone, s.email].concat(s.aliases || []).some((v) => v && v.toLowerCase().includes(T.sq.toLowerCase()))), purEditSupplier, state.editing === 'supplier' && state.draft ? state.draft.id : null),
 			purTypesEditor(),
 			h('h3', { style: 'margin-top:24px' }, 'Load suppliers from a spreadsheet'),
 			h('p', { class: 'clo-hint' }, 'A .csv, .ods or .xlsx with a heading row: Name (or Supplier / Vendor), and any of Contact, Email, Phone, Address (or Street, City, State, Zip), Account number, Notes. A QuickBooks vendor list works. Suppliers already on the list only get empty fields filled in, unless you tick Overwrite.'),
@@ -2716,6 +2807,13 @@
 		return h('aside', { class: 'clo-panel', 'aria-label': 'Supplier' },
 			h('h3', {}, d.id ? d.name : 'New supplier'),
 			field(['name', 'Name', 'text']),
+			d.id ? h('div', { class: 'clo-field clo-aka' }, h('h4', {}, 'Also known as'),
+				(d.aliases || []).length ? d.aliases.map((n) => h('div', {}, n, ' ', h('button', { type: 'button', 'aria-label': 'Take off ' + n, disabled: state.saving, onclick: async () => {
+					const r = await api('POST', '/office-supplier-name-remove', { supplierId: d.id, name: n })
+					if (!r.ok) { state.errors = errsOf(r, 'That didn’t work.'); render(); return }
+					d.aliases = r.data.supplier.aliases
+					await purLoadSuppliers()
+				} }, '✕'))) : h('span', { class: 'clo-hint' }, 'No other names yet.')) : null,
 			field(['contact', 'Contact', 'text', 'Who you deal with there']),
 			field(['email', 'Email', 'text']),
 			field(['phone', 'Phone', 'text']),
@@ -2925,7 +3023,7 @@
 						state.tab = 'receipts'
 						state.rfiles = []
 						edit('receipt')
-						Object.assign(state.draft, { kind: 'invoice', paidHow: 'invoice', jobId: p.jobId, poId: p.id, vendor: p.supplierName || '' })
+						Object.assign(state.draft, { kind: 'invoice', paidHow: 'invoice', jobId: p.jobId, poId: p.id, vendor: p.supplierName || '', supplierId: p.supplierId || null, supplierName: p.supplierName || null })
 						render()
 					},
 				}, '+ Add the supplier’s invoice')) : null)
@@ -3805,7 +3903,7 @@
 			settings,
 			m.look.length ? [h('h4', {}, 'Needs a look'), table([
 				['Date', (x) => fmtDay(x.docDate)], ['Vendor', (x) => x.vendor + (x.invoiceNumber ? ' #' + x.invoiceNumber : '')], ['Amount', (x) => money2(x.amount)], ['What', (x) => h('div', { style: 'white-space:normal;max-width:620px' }, x.text)],
-				['', (x) => (x.attach ? small('Attach again', () => act(x.id, 'attach')) : null)]], m.look, (x) => open(x)())] : null,
+				['', (x) => (x.attach ? small('Attach again', () => act(x.id, 'attach')) : (x.sameAs || []).map((s) => h('div', {}, small('Same as ' + s.name, () => post('/office-supplier-name', { supplierId: s.id, receiptId: x.id }, `“${x.vendor}” is remembered as ${s.name}`)))))]], m.look, (x) => open(x)())] : null,
 			h('h4', {}, 'Supplier invoices not in QuickBooks'),
 			m.bills.length ? [
 				h('div', { class: 'clo-actions' }, h('button', { class: 'primary', disabled: state.saving || !ready.length, onclick: () => { if (window.confirm(`Send ${ready.length} supplier ${ready.length === 1 ? 'invoice' : 'invoices'} to QuickBooks as bills?`)) post('/office-qbo-send-bills', { companyId: T.co }, (r) => `Sent ${r.sent}` + (r.linked ? `, linked ${r.linked} QuickBooks already had` : '') + (r.failed.length ? '. Not sent: ' + r.failed.join('; ') : '')) } }, `Send all ready (${ready.length})`)),

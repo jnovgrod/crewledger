@@ -12,9 +12,11 @@ use OCA\CrewLedger\Db\Job;
 use OCA\CrewLedger\Db\JobMapper;
 use OCA\CrewLedger\Db\Person;
 use OCA\CrewLedger\Db\PersonMapper;
+use OCA\CrewLedger\Db\Po;
 use OCA\CrewLedger\Db\PoMapper;
 use OCA\CrewLedger\Db\Receipt;
 use OCA\CrewLedger\Db\ReceiptMapper;
+use OCA\CrewLedger\Db\Supplier;
 use OCA\CrewLedger\Export\OdsWriter;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\Files\File;
@@ -43,6 +45,8 @@ class ReceiptService {
 	private const PART_MAX = 1048576;
 	private const FILE_MAX = 26214400;
 	private const OCR = 'core:image2text:ocr';
+	/** @var array<int, string> supplier id => name, for lists */
+	private array $supplierNames = [];
 
 	public function __construct(
 		private ReceiptMapper $receipts,
@@ -209,6 +213,8 @@ class ReceiptService {
 	 */
 	private function fill(Receipt $r, array $d, bool $office): array {
 		$errors = [];
+		$was = ['id' => $r->getId(), 'vendor' => (string)$r->getVendor(), 'supplier' => (int)$r->getSupplierId(), 'company' => (int)$r->getCompanyId(), 'how' => $r->getPaidHow()];
+		$po = null;
 		// 0.4.7: a supplier invoice (or a card receipt for material ordered ahead) linked to its PO
 		// takes the PO's job.
 		if (array_key_exists('poId', $d)) {
@@ -253,19 +259,9 @@ class ReceiptService {
 		if (array_key_exists('vendor', $d)) {
 			$r->setVendor(mb_substr(trim((string)$d['vendor']), 0, 128) ?: null);
 		}
+		$errors = array_merge($errors, $this->fillSupplier($r, $d, $office, $was, $po));
 		// 0.7.3: bought on our terms (invoiced later). The supplier is picked from those the company has
 		// terms with; on the phone that's the only way to say "invoiced".
-		if (array_key_exists('supplierId', $d)) {
-			$sid = $d['supplierId'] === null || $d['supplierId'] === '' ? null : (int)$d['supplierId'];
-			$sup = $sid ? $this->suppliers->getById($sid) : null;
-			if ($sid !== null && $sup === null) {
-				$errors[] = 'Unknown supplier.';
-			}
-			$r->setSupplierId($sup === null ? null : (int)$sup->getId());
-			if ($sup !== null) {
-				$r->setVendor((string)$sup->getName());
-			}
-		}
 		if ($how === 'invoice' && !$office) {
 			$sup = $r->getSupplierId() ? $this->suppliers->getById((int)$r->getSupplierId()) : null;
 			if ($sup === null) {
@@ -316,6 +312,97 @@ class ReceiptService {
 			$r->setSettledBy(null);
 		}
 		return $errors;
+	}
+
+	/** @return list<Supplier> active suppliers the company buys from */
+	private function companySuppliers(int $companyId): array {
+		return array_values(array_filter($this->suppliers->findWhere([], 'name'), fn ($s) => $s->getActive() !== false && array_key_exists((string)$companyId, SupplierService::companiesOf($s))));
+	}
+
+	/**
+	 * Tie the receipt to its supplier (0.8.11): the one picked, or the one the typed name means. An
+	 * invoice to pay entered in the office needs one; anything else may come from a store that isn't on
+	 * the list. What a receipt already had never stops another change from saving.
+	 *
+	 * @param array<string, mixed> $d
+	 * @param array{id: ?int, vendor: string, supplier: int, company: int, how: ?string} $was before this change
+	 * @return list<string> errors
+	 */
+	private function fillSupplier(Receipt $r, array $d, bool $office, array $was, ?Po $po): array {
+		$cid = (int)$r->getCompanyId();
+		$given = array_key_exists('supplierId', $d);
+		$sid = (int)($d['supplierId'] ?? 0);
+		$invoice = $r->getPaidHow() === 'invoice';
+		$vendor = (string)$r->getVendor();
+		$sameVendor = $was['id'] !== null && $vendor === $was['vendor'];
+		if (!$given && $sameVendor) {
+			$sid = $was['supplier'];
+		}
+		$mine = $this->companySuppliers($cid);
+		$sup = null;
+		if ($sid > 0) {
+			$sup = $this->suppliers->getById($sid);
+			if ($sup === null && $sid !== $was['supplier']) {
+				return ['Unknown supplier.'];
+			}
+			$usable = $sup !== null && (in_array($sid, array_map(fn ($s) => (int)$s->getId(), $mine), true)
+				|| ($sid === $was['supplier'] && $cid === $was['company']) || ($po !== null && (int)$po->getSupplierId() === $sid));
+			if ($sup !== null && !$usable) {
+				if ($invoice && $office && $cid > 0) {
+					return [$sup->getName() . ' isn’t on ' . ($this->companies->getById($cid)?->getCode() ?? 'this company') . '’s supplier list. Tick the company for it on Purchasing › Suppliers, or pick another supplier.'];
+				}
+				if (!$invoice) {
+					// a store this company doesn't buy from on the list: the name stays, without the tie
+					$r->setVendor((string)$sup->getName());
+					$sup = null;
+				}
+			}
+		} elseif ($vendor !== '') {
+			$sup = SupplierNames::match($vendor, $mine);
+		} elseif ($invoice && $office && $po !== null && (int)$po->getSupplierId() > 0) {
+			$sup = $this->suppliers->getById((int)$po->getSupplierId());
+		}
+		$r->setSupplierId($sup === null ? null : (int)$sup->getId());
+		if ($sup !== null && ($given || !$sameVendor || $vendor === '')) {
+			$r->setVendor((string)$sup->getName());
+		}
+		// An invoice saved before 0.8.11 with a name that fits no supplier can still be changed.
+		if ($sup === null && $invoice && $office && $cid > 0 && !($was['how'] === 'invoice' && $sameVendor)) {
+			return [$vendor === '' ? 'Pick the supplier this invoice is from.'
+				: '“' . $vendor . '” isn’t on the supplier list. Pick the supplier, say which one it’s another name for, or add it.'];
+		}
+		return [];
+	}
+
+	/**
+	 * "Same as …?" (0.8.11): the vendor typed on a receipt is another name for a supplier. The name is
+	 * remembered and this receipt tied to the supplier.
+	 *
+	 * @return array{receipt: ?array<string, mixed>, errors: list<string>}
+	 */
+	public function sameAs(int $id, int $supplierId, string $uid): array {
+		$r = $this->receipts->getById($id);
+		if ($r === null) {
+			return ['receipt' => null, 'errors' => ['Unknown receipt.']];
+		}
+		$sup = null;
+		foreach ($this->companySuppliers((int)$r->getCompanyId()) as $s) {
+			$sup = (int)$s->getId() === $supplierId ? $s : $sup;
+		}
+		if ($sup === null) {
+			return ['receipt' => null, 'errors' => ['That supplier isn’t ticked for this receipt’s company.']];
+		}
+		$l = \OCP\Server::get(SupplierService::class)->learnName($supplierId, (string)$r->getVendor(), $uid);
+		if ($l['errors'] !== []) {
+			return ['receipt' => null, 'errors' => $l['errors']];
+		}
+		$before = $r->jsonSerialize();
+		$r->setSupplierId($supplierId);
+		$r->setVendor((string)$sup->getName());
+		$r->setUpdatedAt($this->time->getTime());
+		$r = $this->receipts->update($r);
+		$this->log($id, 'supplier', $uid, ['before' => $before]);
+		return ['receipt' => $this->row($r), 'errors' => []];
 	}
 
 	/**
@@ -549,6 +636,8 @@ class ReceiptService {
 			'poNumber' => $r->getPoId() ? $this->pos->getById((int)$r->getPoId())?->getNumber() : null,
 			// 0.8.10: so the office form can say a linked PO was cancelled or is gone
 			'poStatus' => $r->getPoId() ? ($this->pos->getById((int)$r->getPoId())?->getStatus() ?? 'missing') : null,
+			// 0.8.11: the supplier it's tied to (the vendor may be typed another way)
+			'supplierName' => $r->getSupplierId() ? ($this->supplierNames[(int)$r->getSupplierId()] ??= (string)$this->suppliers->getById((int)$r->getSupplierId())?->getName()) : null,
 			'open' => in_array($r->getPaidHow(), ['personal', 'invoice'], true) && $r->getSettledAt() === null,
 			// 0.7.3: bought on terms, the supplier's invoice not entered yet (the office adds its number)
 			'invoiceToCome' => self::invoiceToCome($r),
@@ -559,10 +648,11 @@ class ReceiptService {
 
 	/**
 	 * Bought on our terms from the phone (a supplier picked from the terms list, 0.7.3) and the
-	 * supplier's invoice not entered yet. Invoices the office typed without a number don't count.
+	 * supplier's invoice not entered yet. Invoices the office typed without a number don't count (since
+	 * 0.8.11 those have a supplier too, so it goes by the kind: the phone's are always receipts).
 	 */
 	public static function invoiceToCome(Receipt $r): bool {
-		return $r->getPaidHow() === 'invoice' && $r->getSupplierId() !== null && ($r->getInvoiceNumber() ?? '') === '' && $r->getSettledAt() === null;
+		return $r->getPaidHow() === 'invoice' && $r->getKind() !== 'invoice' && $r->getSupplierId() !== null && ($r->getInvoiceNumber() ?? '') === '' && $r->getSettledAt() === null;
 	}
 
 	/** @return list<array<string, mixed>> the person's own, newest first */
@@ -625,7 +715,7 @@ class ReceiptService {
 			$jid = (int)$r->getJobId();
 			$jobs[$jid] ??= $this->jobs->getById($jid);
 			$row = $this->row($r, $jobs, $people, $docs);
-			if ($q !== '' && !str_contains(mb_strtolower(implode(' ', [$row['vendor'], $row['jobLabel'], $row['invoiceNumber'], $row['note'], $row['personName'], $row['card'], $row['poNumber']])), $q)) {
+			if ($q !== '' && !str_contains(mb_strtolower(implode(' ', [$row['vendor'], $row['supplierName'], $row['jobLabel'], $row['invoiceNumber'], $row['note'], $row['personName'], $row['card'], $row['poNumber']])), $q)) {
 				continue;
 			}
 			$out[] = $row;
@@ -714,6 +804,7 @@ class ReceiptService {
 		$found = self::readText($text);
 		if (!$r->getVendor() && $found['vendor']) {
 			$r->setVendor($found['vendor']);
+			$r->setSupplierId(SupplierNames::match($found['vendor'], $this->companySuppliers((int)$r->getCompanyId()))?->getId());
 		}
 		if ($r->getAmount() === null && $found['amount'] !== null) {
 			$r->setAmount($found['amount']);

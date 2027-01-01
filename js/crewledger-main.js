@@ -23,7 +23,7 @@
 		tried: false, errors: [], editingId: null, picker: false, query: '', sections: null, closedPrompt: null, saving: false, flash: '',
 	}
 
-	const { h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode, jobWhat, isLwop } = window.CrewLedger
+	const { h, api, prepareFile, uploadFile, STATES, stateOptions, shownCode, jobWhat, isLwop, nameHits } = window.CrewLedger
 
 	const addDays = (iso, n) => {
 		const d = new Date(iso + 'T12:00:00')
@@ -937,6 +937,21 @@
 			h('input', Object.assign({ class: 'cl-input', value: d[key] || '', oninput: (e) => { d[key] = e.target.value } }, extra || {})))
 		const chips = (key, opts, after) => h('div', { class: 'cl-chips' }, Object.entries(opts).map(([k, l]) =>
 			h('button', { class: 'cl-chip' + (d[key] === k ? ' on' : ''), onclick: () => { d[key] = k; if (after) after(k); render() } }, l)))
+		// 0.8.11: suppliers of the job's company are suggested as the vendor is typed; a store that isn't on the
+		// list is just typed. Only this box changes while typing, so the keyboard stays open.
+		const supList = (D.suppliers || {})[job ? String(job.companyId) : ''] || []
+		const vendorBox = () => {
+			const hits = h('div', { class: 'cl-chips', style: 'scroll-margin-bottom:96px', 'aria-label': 'Suppliers that fit' })
+			const box = h('input', { class: 'cl-input', value: d.vendor || '', placeholder: 'e.g. the supply house', autocomplete: 'off',
+				oninput: (e) => { d.vendor = e.target.value; d.supplierId = null; paint(); hits.scrollIntoView({ block: 'nearest' }) } })
+			const paint = () => {
+				const on = d.supplierId && supList.find((s) => String(s.id) === String(d.supplierId))
+				hits.replaceChildren(...(on ? [h('span', { class: 'cl-muted' }, '✓ On our supplier list')]
+					: nameHits(supList, d.vendor, 5).map((s) => h('button', { type: 'button', class: 'cl-chip', onclick: () => { d.supplierId = s.id; d.vendor = s.name; box.value = s.name; paint() } }, s.name))))
+			}
+			paint()
+			return h('div', { class: 'cl-field' }, h('label', { class: 'cl-field', style: 'margin:0' }, h('span', { class: 'cl-label' }, 'Vendor'), box), hits)
+		}
 		const q = R.jobQuery.trim().toLowerCase()
 		const jobs = D.jobs.filter((j) => !q || j.label.toLowerCase().includes(q)).slice(0, 60)
 		const picker = h('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true, style: 'display:none', id: 'cl-rc-file',
@@ -980,7 +995,7 @@
 				? h('div', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Which card?'),
 					h('div', { class: 'cl-chips' }, co.cards.map((c) => h('button', { class: 'cl-chip' + (d.card === c ? ' on' : ''), onclick: () => { d.card = c; render() } }, c))))
 				: input('card', 'Which card? (last 4 digits)', { inputmode: 'numeric', maxlength: 30 })) : null,
-			d.paidHow !== 'invoice' ? input('vendor', 'Vendor', { placeholder: 'e.g. the supply house' }) : null,
+			d.paidHow !== 'invoice' ? vendorBox() : null,
 			input('amount', d.paidHow === 'invoice' ? 'Amount on the ticket (if it shows one)' : 'Amount', { inputmode: 'decimal', placeholder: '0.00' }),
 			input('docDate', 'Date', { type: 'date' }),
 			h('label', { class: 'cl-field' }, h('span', { class: 'cl-label' }, 'Note'),
@@ -992,7 +1007,7 @@
 				onclick: async () => {
 					R.errors = []
 					if (!d.jobId) R.errors.push('Pick the job or overhead code.')
-					if (d.paidHow === 'invoice' && !d.supplierId) R.errors.push('Pick the supplier we have terms with.')
+					if (d.paidHow === 'invoice' && !termList.some((s) => String(s.id) === String(d.supplierId)) && !(d.id && d.supplierId)) R.errors.push('Pick the supplier we have terms with.')
 					if (!d.id && !R.files.length) R.errors.push('Add a photo or scan.')
 					if (R.errors.length) { render(); return }
 					R.saving = true; R.flash = 'Sending…'; render()
@@ -1003,7 +1018,7 @@
 						if (!token) { R.saving = false; R.errors = ['A photo didn’t send. Check the connection and try again.']; render(); return }
 						uploads.push({ token, name: f.name })
 					}
-					const body = { kind: d.kind || 'receipt', paidHow: d.paidHow, jobId: Number(d.jobId), card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, note: d.note, poId: d.poId ? Number(d.poId) : null, supplierId: d.paidHow === 'invoice' ? Number(d.supplierId) : null }
+					const body = { kind: d.kind || 'receipt', paidHow: d.paidHow, jobId: Number(d.jobId), card: d.card, vendor: d.vendor, amount: d.amount, docDate: d.docDate, note: d.note, poId: d.poId ? Number(d.poId) : null, supplierId: d.supplierId ? Number(d.supplierId) : null }
 					const r = d.id ? await api('POST', '/receipt-update', { id: d.id, data: body }) : await api('POST', '/receipts', { data: Object.assign(body, { uploads }) })
 					R.saving = false
 					if (!r.ok) { R.flash = ''; R.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }

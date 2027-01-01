@@ -60,7 +60,11 @@ class ExportService {
 				$terms[$codes[$cid] ?? $cid] = $t;
 			}
 			$row['types'] = array_map(fn ($t) => $this->types->all()[$t], $this->types->of($s->getTypes()));
-			unset($row['terms']);
+			unset($row['terms'], $row['aliases']);
+			// 0.8.11: other names it's known by, loadable back
+			if (SupplierNames::others($s) !== []) {
+				$row['otherNames'] = SupplierNames::others($s);
+			}
 			if ($terms !== []) {
 				$row['terms'] = $terms;
 			}

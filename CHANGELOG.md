@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.11 – 2027-01-01
+- **Receipts and supplier invoices are tied to the supplier on the list.** On the office form and on the phone, suppliers are suggested as the vendor is typed, and picking one ties the receipt to it. A store that isn't on the list can still be typed for anything paid by card, cash or personally.
+- **An invoice to pay needs a supplier from the list** (office). If the name typed isn't one, the form offers "Same as …" the likeliest suppliers, any other supplier, or adding it as a new one. Invoices saved earlier with another name can still be changed.
+- **CrewLedger learns other ways a supplier's name is written.** One click on "Same as …", on the receipt or under QuickBooks › Bills and card charges › Needs a look, remembers the name for that supplier. From then on receipts, bills and card charges with that name count as that supplier. The names are on the supplier's panel under "Also known as" and can be taken off. Anyone in the office can do both.
+- A name that could mean two suppliers is never guessed.
+- **Bills find the right QuickBooks vendor** when the vendor is there under one of the supplier's other names, and a payment already made to one of those names is noticed before a bill is sent. When several card charges fit a receipt, those paid to its vendor are listed first; the office still picks.
+- Spend by supplier on the Reports tab puts a supplier's other names under the supplier. Receipts are found by the supplier's name as well as by what was typed.
+- "Invoice not in yet" now lists only what was bought on terms from the phone, so an invoice the office enters without a number doesn't show there.
+- **Upgrade:** receipts whose typed vendor clearly is one supplier of their company are tied to it (and the log says so). What was typed stays, unclear names are left alone, and nothing in QuickBooks changes. New column `aliases` on suppliers.
+- Setup files and backups carry the names as `"otherNames": ["…"]`.
+
 ## 0.8.10 – 2026-12-31
 - **People who only do payroll can use Approve time.** Since 0.8.7 the tab showed for them but stayed on "Loading…", so they couldn't see, close or reopen a pay period. They now see the period and its time; approving and sending back stay with timecard approvers, closing and reopening with payroll. When time is still waiting, they see how many entries are left before the period can close.
 - **"Hours with an old job site" shows again** for approvers and payroll on Approve time (since 0.8.7 only administrators could read it, and they don't have that tab). Any of the three office roles can use Fix all.

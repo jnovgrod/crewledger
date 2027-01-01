@@ -272,6 +272,11 @@ class QboService {
 		$vendLinks = $this->links($cid, 'vendor');
 		foreach ($this->companySuppliers($cid) as $s) {
 			$k = self::norm((string)$s->getName());
+			if (!isset($vend[$k])) {
+				// 0.8.11: in QuickBooks under another name learned for it
+				$k = array_values(array_filter(SupplierNames::keys($s), fn ($x) => isset($vend[$x])));
+				$k = count($k) === 1 ? $k[0] : '';
+			}
 			if (!isset($vendLinks[(string)$s->getId()]) && count($vend[$k] ?? []) === 1) {
 				$this->setLink($cid, 'vendor', (string)$s->getId(), $vend[$k][0], 'name', 'auto');
 				$made['vendors']++;
