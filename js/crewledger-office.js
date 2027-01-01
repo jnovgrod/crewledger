@@ -512,10 +512,49 @@
 		},
 	}
 
-	// 0.7.5: office#quickbooks (Intuit's Connect/Reconnect URL) opens the QuickBooks tab
-	if (window.location.hash === '#quickbooks') state.tab = 'qbo'
+	// 0.8.10: each tab, and each report on Reports, is in the address (office#jobs, office#reports/winrate),
+	// so the browser's Back and Forward move between them and a link can open one. Since 0.7.5
+	// office#quickbooks (Intuit's Connect/Reconnect URL) opens the QuickBooks tab; it still does.
+	const TAB_HASH = { qbo: 'quickbooks', load: 'backup', rates: 'pay-rates', labor: 'labor-cost' }
+	const tabHash = () => '#' + (TAB_HASH[state.tab] || state.tab) + (state.tab === 'reports' && state.reports ? '/' + state.reports.view : '')
+	const tabFromHash = (hash) => {
+		const [t, v] = String(hash || '').replace(/^#/, '').split('/')
+		const k = Object.keys(TAB_HASH).find((x) => TAB_HASH[x] === t) || t
+		const known = ['approve', 'quotes', 'jobs', 'receipts', 'purchasing', 'people', 'pto', 'rates', 'labor', 'reports', 'qbo', 'companies', 'load']
+		return { tab: known.includes(k) ? k : '', view: /^[a-z]+$/.test(v || '') ? v : '' }
+	}
+	let hashPush = false // false: the next address change replaces the current one (first load, Back or Forward)
+	function syncHash() {
+		if (!state.data) return
+		const want = tabHash()
+		if (window.location.hash !== want) {
+			const url = window.location.pathname + window.location.search + want
+			if (hashPush) window.history.pushState(null, '', url)
+			else window.history.replaceState(null, '', url)
+		}
+		hashPush = true
+	}
+	window.addEventListener('popstate', () => {
+		if (!state.data) return
+		const { tab, view } = tabFromHash(window.location.hash)
+		hashPush = false
+		if (tab === 'reports' && view && RP().view !== view) {
+			const T = RP()
+			T.view = view
+			if ((view === 'month' || view === 'commission') && T.company === 'all' && T.meta && T.meta.companies.length) T.company = String(T.meta.companies[0].id)
+			T.data = null; T.err = ''; T.msg = null
+			if (tab === state.tab) { if (T.meta) rpLoad(); else render(); return }
+		}
+		if (tab && tab !== state.tab) openTab(tab)
+		else render()
+	})
 
 	async function load() {
+		const fromHash = tabFromHash(window.location.hash)
+		if (fromHash.tab) {
+			state.tab = fromHash.tab
+			if (fromHash.tab === 'reports' && fromHash.view) RP().view = fromHash.view
+		}
 		const r = await api('GET', '/office/setup')
 		if (!r.ok) {
 			state.error = (r.data && r.data.message) || 'Could not load setup.'
@@ -4065,7 +4104,7 @@
 			h('header', { class: 'clo-head' },
 				h('h2', {}, 'CrewLedger office'),
 				h('nav', { class: 'clo-tabs', 'aria-label': 'Office sections' }, tabs.map(([k, l]) =>
-					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => { state.tab = k; state.editing = null; state.error = state.data ? '' : state.error; if (k === 'pto') P().data = null; if (k === 'rates') R().data = null; if (k === 'labor') { LC().data = null; LC().co = null } if (k === 'qbo') { QB().data = null; QB().match = null; QB().msg = ''; QB().err = '' } if (k === 'reports') { RP().meta = null; RP().data = null; RP().msg = null; RP().err = '' } if (k === 'purchasing') { PU().msg = ''; PU().err = ''; PU().pos = null; PU().suppliers = null } render(); if (k === 'approve') apprInit() } }, l))),
+					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => openTab(k) }, l))),
 				state.flash ? h('span', { class: 'clo-flash', role: 'status' }, state.flash) : null,
 				h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/') }, 'My time')),
 			body,
@@ -4077,6 +4116,20 @@
 				if (caret !== null && el.setSelectionRange) el.setSelectionRange(caret, caret)
 			}
 		}
+		syncHash()
+	}
+
+	// A tab button, or Back and Forward (0.8.10: moved here from the button)
+	function openTab(k) {
+		state.tab = k; state.editing = null; state.error = state.data ? '' : state.error
+		if (k === 'pto') P().data = null
+		if (k === 'rates') R().data = null
+		if (k === 'labor') { LC().data = null; LC().co = null }
+		if (k === 'qbo') { QB().data = null; QB().match = null; QB().msg = ''; QB().err = '' }
+		if (k === 'reports') { RP().meta = null; RP().data = null; RP().msg = null; RP().err = '' }
+		if (k === 'purchasing') { PU().msg = ''; PU().err = ''; PU().pos = null; PU().suppliers = null }
+		render()
+		if (k === 'approve') apprInit()
 	}
 
 	document.addEventListener('DOMContentLoaded', load)

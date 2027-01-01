@@ -3,6 +3,7 @@
 ## 0.8.10 – 2026-12-31
 - **People who only do payroll can use Approve time.** Since 0.8.7 the tab showed for them but stayed on "Loading…", so they couldn't see, close or reopen a pay period. They now see the period and its time; approving and sending back stay with timecard approvers, closing and reopening with payroll. When time is still waiting, they see how many entries are left before the period can close.
 - **"Hours with an old job site" shows again** for approvers and payroll on Approve time (since 0.8.7 only administrators could read it, and they don't have that tab). Any of the three office roles can use Fix all.
+- **The browser's Back button stays on the office page.** Each office tab, and each report on the Reports tab, is now in the address (for example `…/office#jobs` or `…/office#reports/winrate`), so Back and Forward move between the tabs you opened instead of leaving the office. A link or bookmark with a tab in it opens that tab; `…/office#quickbooks` still opens QuickBooks. A tab someone isn't allowed to see opens their first tab instead.
 - The Jobs tab's button for making job chats and the Reports tab's "Where reports are saved" show only for administrators, the only people allowed to use them since 0.8.7. Before, others saw them and got an error.
 
 ## 0.8.9 – 2026-12-31
