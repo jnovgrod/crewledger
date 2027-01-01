@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.13 – 2027-01-01
+- **The remaining job, quote and PO numbers open what they name:** in the job and quote panels, on Approve time, Receipts, the PO list and the PO panel, QuickBooks, and the labor, overtime, cross-company, purchasing, commission and quote win rate reports. Most open beside the screen you're on, so its filters and anything typed there stay; the quote and job panels lead to each other's tab, and a PO opens under Purchasing.
+- **Back returns to where you clicked**, with the panel that was open there.
+- **A link asks before it drops unsaved changes** in the open panel. So does Back.
+- A job or quote saved beside another screen shows its new values there at once.
+- **Pay rates:** a line under "Starts" says that hours worked before that date keep the old rate, even if they're approved later.
+- **Fixed:** the Pay rates tab could stay on "Loading…", depending on which people are ticked Supervisor (since 0.4.8).
+- Who can open or change what is unchanged. Time-off codes, and numbers someone can't open, stay plain text.
+
 ## 0.8.12 – 2027-01-01
 - **Job and quote numbers open what they name.** On the job dashboard the job number opens the job beside the cards, in the same panel as on the Jobs tab. On the Jobs tab the quote number opens the quote, and on the Quotes tab the job number opens the job. The browser's Back button returns to the list.
 - **Every quote and job that belong together are linked.** A job that two quotes were won as shows both, and a quote that became several jobs shows each of them (before, only one). The search boxes find them by any of those numbers.

@@ -114,7 +114,7 @@ class PtoRatesApiController extends OCSController {
 			$row['benefits'] = $calc === null || !$calc['usesBenefits'] ? null : ['fringePerHour' => $calc['fringePerHour'], 'jobCostPerHour' => $calc['jobCostPerHour'], 'short' => $calc['short'], 'hasPay' => $calc['hasPay']];
 		}
 		unset($row);
-		$o['supervisors'] = array_map(fn ($p) => (int)$p->getId(), array_filter($this->people->findWhere([]), fn ($p) => (bool)$p->getSupervisor()));
+		$o['supervisors'] = array_values(array_map(fn ($p) => (int)$p->getId(), array_filter($this->people->findWhere([]), fn ($p) => (bool)$p->getSupervisor()))); // a list, whoever is ticked (0.8.13)
 		return new DataResponse(['sees' => true, 'yearHours' => PayRateService::YEAR_HOURS] + $o);
 	}
 

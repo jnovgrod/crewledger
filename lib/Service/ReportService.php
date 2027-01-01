@@ -955,7 +955,7 @@ class ReportService {
 			$r = $this->purchasing->poRow($po, true);
 			$ordered = array_sum(array_map(fn ($l) => (float)$l['qty'], $r['lines']));
 			$got = array_sum(array_map(fn ($l) => min((float)$l['qty'], (float)$l['received']), $r['lines']));
-			$open[] = ['id' => $r['id'], 'number' => $r['number'], 'company' => ($companies[(int)$r['companyId']] ?? null)?->getCode(), 'job' => $r['jobLabel'], 'supplier' => $r['supplierName'],
+			$open[] = ['id' => $r['id'], 'number' => $r['number'], 'company' => ($companies[(int)$r['companyId']] ?? null)?->getCode(), 'jobId' => $r['jobId'], 'job' => $r['jobLabel'], 'supplier' => $r['supplierName'],
 				'poDate' => $r['poDate'], 'needBy' => $r['needBy'], 'total' => $r['total'], 'priceMissing' => $r['priceMissing'], 'invoiced' => $r['invoiced'],
 				'balance' => round(max(0.0, $r['total'] - $r['invoiced']), 2), 'received' => $ordered > 0 ? round($got / $ordered, 4) : null, 'allReceived' => $r['allReceived'], 'flag' => $r['flag'] ?? null];
 		}

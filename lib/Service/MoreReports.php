@@ -158,7 +158,7 @@ class MoreReports {
 				'number' => (string)$q->getNumber(), 'date' => $row['date'], 'dateTyped' => ($q->getQuoteDate() ?? '') !== '',
 				'customer' => (string)$q->getCustomer(), 'description' => (string)$q->getDescription(),
 				'workType' => (string)($q->getWorkType() ?? ''), 'estimator' => $est?->getDisplayName() ?? '', 'status' => $row['status'] === 'won' || $row['status'] === 'lost' ? $row['status'] : 'open',
-				'value' => $value, 'source' => $source, 'job' => $job?->getNumber(),
+				'value' => $value, 'source' => $source, 'job' => $job?->getNumber(), 'jobId' => $job?->getId(),
 				'due' => $q->getDueDate(), 'followup' => $q->getFollowupDate(),
 			];
 		}
@@ -291,8 +291,8 @@ class MoreReports {
 			$rows[] = [
 				'personId' => $w['person'], 'person' => $p->getDisplayName(), 'company' => ($cos[(int)$p->getCompanyId()] ?? null)?->getCode() ?? '',
 				'week' => $w['week'], 'total' => round($w['total'], 2), 'otHours' => round($w['otHours'], 2),
-				'chargedTo' => $charged, 'set' => $w['set'],
-				'jobs' => array_map(fn ($j, $h) => ['number' => ($jobs[$j] ?? null)?->getNumber() ?? '?', 'hours' => round($h, 2)], array_keys($w['jobs']), $w['jobs']),
+				'chargedTo' => $charged, 'chargedToId' => $w['choice'], 'set' => $w['set'],
+				'jobs' => array_map(fn ($j, $h) => ['jobId' => $j, 'number' => ($jobs[$j] ?? null)?->getNumber() ?? '?', 'hours' => round($h, 2)], array_keys($w['jobs']), $w['jobs']),
 				'premium' => $withCost && $perHour !== null ? round($w['otHours'] * $perHour, 2) : null,
 				'pending' => round($pending[$w['person'] . '|' . $w['week']] ?? 0.0, 2),
 			];
@@ -505,7 +505,7 @@ class MoreReports {
 				continue;
 			}
 			$materials[] = ['month' => substr((string)$x['date'], 0, 7), 'paidBy' => $code($x['company']), 'paidById' => $x['company'], 'for' => $code((int)$j->getCompanyId()), 'forId' => (int)$j->getCompanyId(),
-				'job' => $this->r->jobLabel($j), 'vendor' => $x['vendor'], 'date' => $x['date'], 'invoice' => $x['invoice'], 'amount' => round($x['amount'], 2)];
+				'jobId' => (int)$j->getId(), 'job' => $this->r->jobLabel($j), 'vendor' => $x['vendor'], 'date' => $x['date'], 'invoice' => $x['invoice'], 'amount' => round($x['amount'], 2)];
 		}
 
 		$equipment = [];
@@ -527,7 +527,7 @@ class MoreReports {
 				continue;
 			}
 			$equipment[] = ['month' => substr((string)$row['work_date'], 0, 7), 'date' => $row['work_date'], 'crewOf' => $code($fc), 'for' => $code((int)$j->getCompanyId()),
-				'foreman' => $f->getDisplayName(), 'job' => $this->r->jobLabel($j), 'equipment' => $eq];
+				'foreman' => $f->getDisplayName(), 'jobId' => (int)$j->getId(), 'job' => $this->r->jobLabel($j), 'equipment' => $eq];
 		}
 		$res->closeCursor();
 

@@ -530,18 +530,87 @@
 		return { tab: known.includes(k) ? k : '', view: /^[a-z]+$/.test(v || '') ? v : '' }
 	}
 	let hashPush = false // false: the next address change replaces the current one (first load, Back or Forward)
+	// 0.8.13: a followed link is a step of its own, so Back returns to where it was clicked. Each step remembers
+	// the panel open on it ({ panel: { kind, id } }); "beside" marks a panel opened beside the same tab, which
+	// has no address of its own. Closing that panel takes its step away again.
+	let followed = null // the link being followed, until its step is made
+	let skipPop = false // the next popstate is our own (a closed panel's step taken away)
+	let restoring = false
+	const here = () => window.history.state || {}
 	function syncHash() {
 		if (!state.data) return
 		const want = tabHash()
+		const url = window.location.pathname + window.location.search + want
 		if (window.location.hash !== want) {
-			const url = window.location.pathname + window.location.search + want
-			if (hashPush) window.history.pushState(null, '', url)
+			if (hashPush && (followed || !here().beside)) window.history.pushState(followed ? { panel: followed } : null, '', url)
 			else window.history.replaceState(null, '', url)
+		} else if (followed) {
+			window.history.pushState({ panel: followed, beside: true }, '', url)
+		} else if (here().beside && !state.editing && !restoring && !skipPop) {
+			skipPop = true
+			window.history.back()
 		}
+		followed = null
 		hashPush = true
 	}
-	window.addEventListener('popstate', () => {
+
+	// Has the open panel something typed or changed that isn't saved? (0.8.13)
+	let panelKind = null
+	let panelOf = null
+	let panelWas = ''
+	let panelTyped = false
+	const panelClean = () => { panelKind = state.editing; panelOf = state.draft; panelWas = JSON.stringify(state.draft || null); panelTyped = false }
+	const panelWatch = () => { if (state.editing !== panelKind || state.draft !== panelOf) panelClean() }
+	const draftSame = () => JSON.stringify(state.draft || null) === panelWas
+	const panelDirty = () => !!state.editing && (panelTyped || !draftSame())
+	const leavePanel = () => !panelDirty() || window.confirm('The open panel has changes that aren’t saved. Leave it and lose them?')
+	for (const t of ['input', 'change']) document.addEventListener(t, (e) => { if (e.target.closest && e.target.closest('.clo-panel')) panelTyped = true }, true)
+
+	const panelRef = () => (['job', 'quote', 'receipt', 'po'].includes(state.editing) && state.draft && state.draft.id ? { kind: state.editing, id: state.draft.id } : null)
+	function showPanel({ kind, id }) {
+		if (kind === 'po') { purOpenPo(id); return }
+		const row = kind === 'receipt' ? (state.rrows || []).find((x) => x.id === id) : jobById(id)
+		if (!row) { render(); return }
+		edit(kind, kind === 'quote' ? { ...row, estimatorId: row.estimatorId ?? '', workType: row.workType ?? '' } : row)
+	}
+	/** Follow a link: on another tab, or (no tab) beside what is on the screen, which keeps its filters and anything typed there. */
+	function follow(ref, tab) {
+		if (!leavePanel()) return
+		window.history.replaceState({ ...here(), panel: panelRef() }, '')
+		if (tab) { state.tab = tab; state.editing = null }
+		followed = ref
+		if (ref.kind === 'po') render() // the step is made now; the PO is read after
+		showPanel(ref)
+	}
+	/** After a job or quote is saved beside another screen: read that screen again. */
+	function refreshBehind() {
+		if (state.tab === 'reports') rpLoad()
+		if (state.tab === 'receipts') loadReceipts()
+		if (state.tab === 'approve') apprInit()
+		if (state.tab === 'purchasing') { if (PU().view === 'job') purLoadJob(); else if (PU().view === 'pos') purLoadPos() }
+		if (state.tab === 'qbo') { if (QB().view === 'money') qbMonth(); else qbMatch() }
+	}
+
+	window.addEventListener('popstate', (e) => {
+		if (skipPop) {
+			skipPop = false
+			window.history.replaceState({ ...here(), panel: null }, '')
+			if (here().beside && !state.editing) { skipPop = true; window.history.back() }
+			return
+		}
 		if (!state.data) return
+		const back = (e.state && e.state.panel) || null
+		if (!leavePanel()) {
+			const url = window.location.pathname + window.location.search + tabHash()
+			window.history.pushState({ panel: panelRef(), beside: window.location.hash === tabHash() }, '', url)
+			return
+		}
+		restoring = true
+		goBack()
+		if (back) showPanel(back)
+		restoring = false
+	})
+	function goBack() {
 		const { tab, view } = tabFromHash(window.location.hash)
 		hashPush = false
 		if (tab === 'reports' && view && RP().view !== view) {
@@ -552,8 +621,8 @@
 			if (tab === state.tab) { if (T.meta) rpLoad(); else render(); return }
 		}
 		if (tab && tab !== state.tab) openTab(tab)
-		else render()
-	})
+		else { state.editing = null; render() }
+	}
 
 	async function load() {
 		const fromHash = tabFromHash(window.location.hash)
@@ -678,7 +747,7 @@
 		}
 		if (kind === 'company') refreshNext()
 		state.flash = 'Saved ' + (row.number || row.displayName || row.code)
-		if (kind === 'job' && state.tab === 'reports') rpLoad() // opened from a report: show the change there (0.8.12)
+		if (kind === 'job' || kind === 'quote') refreshBehind() // opened from another screen: show the change there (0.8.12)
 		if (saveNotes.length) {
 			// Keep the panel open so what the save changed elsewhere is read.
 			state.draft = { ...row }
@@ -759,7 +828,7 @@
 			s.jobs.length ? h('table', { class: 'clo-table' },
 				h('thead', {}, h('tr', {}, ['Job', 'Site now', 'Saved as', 'Hours', 'Dates', 'Closed pay periods'].map((t) => h('th', {}, t)))),
 				h('tbody', {}, s.jobs.map((j) => h('tr', {},
-					h('td', {}, `${j.company} ${j.number}` + (j.customer ? ` · ${j.customer}` : '')),
+					h('td', {}, jobLink(j.jobId, `${j.company} ${j.number}`), j.customer ? ` · ${j.customer}` : ''),
 					h('td', { class: j.siteOk ? '' : 'clo-warn' }, j.site + (j.siteOk ? '' : ' (not a US state: fix the job first)')),
 					h('td', {}, j.was.map((w) => `${w.place}: ${fmtH(w.hours)} h`).join('; ')),
 					h('td', {}, fmtH(j.hours)),
@@ -779,10 +848,10 @@
 				await apprLoad()
 			} }, `Fix all: give ${fixable.length === 1 ? 'this job’s' : 'these ' + fixable.length + ' jobs’'} hours the job’s site`) : null,
 			s.jobs.length > fixable.length ? h('p', { class: 'clo-hint', id: 'clo-nofix' }, (fixable.length ? 'Fix all leaves out ' : 'There’s no Fix all button yet because the job itself has to be corrected first: ')
-				+ s.jobs.filter((j) => !j.siteOk).map((j) => `${j.company} ${j.number}`).join(', ') + (fixable.length ? ': correct the job first.' : '.') + ' Its site state isn’t a US state. Open it on the Jobs tab and pick the state from the list; its hours follow.') : null,
+				, listed(s.jobs.filter((j) => !j.siteOk).map((j) => jobLink(j.jobId, `${j.company} ${j.number}`))), (fixable.length ? ': correct the job first.' : '.') + ' Its site state isn’t a US state. Open it on the Jobs tab and pick the state from the list; its hours follow.') : null,
 			s.badStates.length ? h('div', { class: 'clo-note' },
 				h('strong', {}, 'Jobs with a state that isn’t a US state: '),
-				s.badStates.map((j) => `${j.company} ${j.number} (${j.site})`).join('; '),
+				s.badStates.flatMap((j, i) => [i ? '; ' : '', jobLink(j.jobId, `${j.company} ${j.number}`), ` (${j.site})`]),
 				'. Open each on the Jobs tab and pick the state from the list; its hours follow.') : null,
 			a.siteNotes ? h('div', { class: 'clo-note', role: 'status' }, a.siteNotes.map((n) => h('div', {}, n)),
 				h('button', { onclick: () => { a.siteNotes = null; render() } }, 'OK')) : null)
@@ -819,7 +888,7 @@
 				h('tbody', {}, rv.sheets.map((sh) => h('tr', { class: sh.flags.length ? 'flag' : '' },
 					h('td', {}, fmtDate(sh.date)),
 					h('td', {}, h('strong', {}, sh.foreman || '?')),
-					h('td', {}, sh.jobLabels.map((x) => h('div', {}, x))),
+					h('td', {}, sh.jobLabels.map((x, i) => h('div', {}, jobLink((sh.jobIds || [])[i], x)))),
 					h('td', {}, sh.people.join(', ')),
 					h('td', {}, fmtH(sh.hours)),
 					h('td', {}, h('span', { class: 'clo-st ' + sh.status }, STATUS[sh.status] || sh.status), sh.flags.map((f) => h('div', { class: 'clo-flag' }, f)),
@@ -905,7 +974,7 @@
 			h('table', { class: 'clo-table clo-entries' },
 				h('thead', {}, h('tr', {}, ['Date', 'Person', 'Time off', 'Hours', 'Reason', 'Status', ''].map((c) => h('th', {}, c)))),
 				h('tbody', {}, rv.ahead.map((e) => h('tr', {},
-					h('td', {}, fmtDate(e.workDate)), h('td', {}, h('strong', {}, e.person.displayName)), h('td', {}, e.job ? `${shownCode(e.job.number)} ${jobWhat(e.job)}` : '?'), h('td', {}, fmtH(e.hours)), h('td', {}, e.note),
+					h('td', {}, fmtDate(e.workDate)), h('td', {}, h('strong', {}, e.person.displayName)), h('td', {}, e.job ? jobLink(e.job.id, `${shownCode(e.job.number)} ${jobWhat(e.job)}`) : '?'), h('td', {}, fmtH(e.hours)), h('td', {}, e.note),
 					h('td', {}, h('span', { class: 'clo-st ' + e.status }, e.status === 'submitted' ? 'Entered' : STATUS[e.status] || e.status)),
 					h('td', {}, A().corr && A().corr.entryId === e.id ? correctionForm(e.person) : h('div', { class: 'clo-btns' },
 						h('button', { onclick: () => corrStart('change', e, e) }, 'Change'), h('button', { onclick: () => corrStart('remove', e, e) }, 'Remove'))))))))
@@ -960,7 +1029,7 @@
 				h('thead', {}, h('tr', {}, ['Date', 'Job', 'Hours', 'Where', 'Work done', 'Status', ''].map((c) => h('th', {}, c)))),
 				h('tbody', {}, row.entries.map((e) => h('tr', { class: e.flags.length ? 'flag' : '' },
 					h('td', {}, fmtDate(e.workDate)),
-					h('td', {}, h('strong', {}, e.job ? shownCode(e.job.number) : '?'), e.quoteNumber && e.job && e.job.kind === 'overhead' ? h('span', {}, ' · ', e.quoteNumber) : null, h('div', { class: 'clo-hint' }, e.job ? jobWhat(e.job, companyName(e.job.companyId)) : '')),
+					h('td', {}, h('strong', {}, e.job ? jobLink(e.job.id, shownCode(e.job.number)) : '?'), e.quoteNumber && e.job && e.job.kind === 'overhead' ? h('span', {}, ' · ', jobLink(e.quoteId, e.quoteNumber)) : null, h('div', { class: 'clo-hint' }, e.job ? jobWhat(e.job, companyName(e.job.companyId)) : '')),
 					h('td', {}, fmtH(e.hours)),
 					h('td', {}, (e.location === 'site' ? 'Site' : 'Shop') + (e.locState ? ` · ${e.locPlace || ''}, ${e.locState}` : '')),
 					h('td', {}, e.note,
@@ -999,6 +1068,7 @@
 		const done = (r, msg) => {
 			if (!r.ok) { T.err = ((r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']).join(' '); render(); return false }
 			T.err = ''
+			if (draftSame()) panelClean()
 			if (r.data.rates) T.data.rates = r.data.rates
 			state.flash = msg
 			setTimeout(() => { state.flash = ''; render() }, 2500)
@@ -1062,14 +1132,14 @@
 		if (!s) return null
 		const a = A()
 		const url = OC.generateUrl(`/apps/crewledger/signoff/${a.companyId}/${a.start}`)
-		const jobs = s.jobs.join(', ')
+		const jobs = listed(s.jobs.map((n) => { const j = state.data.jobs.find((x) => x.companyId === a.companyId && x.number === n && x.kind !== 'quote'); return j ? jobLink(j.id, n) : n }))
 		if (!closed) {
-			return h('div', { class: 'clo-note' }, `${s.repName} sign-off: ${fmtH(s.hours)} h on ${jobs} this period. The sheet is made when the period closes. `,
+			return h('div', { class: 'clo-note' }, `${s.repName} sign-off: ${fmtH(s.hours)} h on `, jobs, ' this period. The sheet is made when the period closes. ',
 				h('a', { class: 'clo-back', href: url, target: '_blank', rel: 'noopener' }, 'Preview ↗'))
 		}
 		if (!s.path) return null
 		return h('div', { class: 'clo-note' },
-			h('strong', {}, `${s.repName} sign-off: `), `${fmtH(s.hours)} h on ${jobs}. `,
+			h('strong', {}, `${s.repName} sign-off: `), `${fmtH(s.hours)} h on `, jobs, '. ',
 			h('a', { class: 'clo-back', href: url, target: '_blank', rel: 'noopener' }, 'Print the sheet ↗'),
 			s.signedAt
 				? [h('div', {}, `Signed · marked by ${s.signedBy} on ${new Date(s.signedAt * 1000).toLocaleDateString()}`,
@@ -1380,10 +1450,12 @@
 		replaceRow(r.data.job)
 		const fresh = jobById(state.draft.id)
 		if (fresh) Object.assign(state.draft, fresh)
+		panelClean()
 		state.notes = r.data.notes || []
 		state.flash = okMsg(r.data)
 		setTimeout(() => { state.flash = ''; render() }, 4000)
 		render()
+		refreshBehind()
 		return r.data
 	}
 
@@ -1397,6 +1469,9 @@
 		}))
 	}
 
+	// From one panel to the other: the Quotes and Jobs tabs lead to each other; on any other screen it opens there.
+	const panelJob = (j) => (isOffice() ? numberLink(shownCode(j.number), 'Open job ' + j.number, () => openJob(j.id, state.tab === 'quotes' ? 'jobs' : null)) : j.number)
+	const panelQuote = (q) => numberLink(q.number, 'Open quote ' + q.number, () => openQuote(q.id, state.tab === 'jobs' ? 'quotes' : null))
 	function wonSection() {
 		const d = state.draft
 		const job = jobById(d.wonJobId)
@@ -1414,8 +1489,9 @@
 		let close
 		if (d.status === 'won') {
 			close = h('div', { class: 'clo-chat' }, h('h4', {}, 'Won'),
-				job ? [h('p', {}, 'Job ', h('strong', {}, job.number), job.folderPath ? [' · ', h('a', { class: 'clo-back', href: filesUrl(job.folderPath), target: '_blank', rel: 'noopener' }, 'folder ↗')] : null,
+				job ? [h('p', {}, 'Job ', h('strong', {}, panelJob(job)), job.folderPath ? [' · ', h('a', { class: 'clo-back', href: filesUrl(job.folderPath), target: '_blank', rel: 'noopener' }, 'folder ↗')] : null,
 					job.talkToken ? [' · ', h('a', { class: 'clo-back', href: chatUrl(job.talkToken), target: '_blank', rel: 'noopener' }, 'chat ↗')] : null),
+				isOffice() && jobsOf(d).length > 1 ? h('p', { class: 'clo-hint' }, 'Also: ', listed(jobsOf(d).filter((j) => j.id !== job.id).map(panelJob))) : null,
 				stepList(job),
 				h('div', { class: 'clo-actions' }, h('button', { disabled: state.saving, onclick: () => quoteAction('/office-job-finish', { jobId: job.id },
 					(r) => (Object.values(r.steps).some((x) => x && x.ok === false) ? 'Some steps still need attention' : 'All steps done')) }, 'Retry steps that didn’t work'))]
@@ -1447,9 +1523,8 @@
 		const d = state.draft
 		const byHand = !d.quoteId && parseSteps(d).via === 'new job'
 		if (d.kind !== 'job' || (!d.quoteId && !byHand)) return null
-		const quote = jobById(d.quoteId)
 		const m = d.targetMargin !== null && d.targetMargin !== undefined ? (d.targetMargin * 100).toFixed(1) + ' %' : '—'
-		return h('div', { class: 'clo-chat' }, h('h4', {}, byHand ? 'Added by hand' : 'From quote ' + (quote ? quote.number : '')),
+		return h('div', { class: 'clo-chat' }, h('h4', {}, byHand ? 'Added by hand' : ['From quote ', listed(quotesOf(d).map(panelQuote))]),
 			h('p', {}, `Hour budget ${d.budgetHours ?? '—'} h · sold ${money(d.soldValue) || '—'} · target margin ${m}`),
 			d.crewFolders ? h('p', { class: 'clo-hint' }, 'Crew folder: ', d.crewFolders.split('\n').map((p) => h('a', { class: 'clo-back', href: filesUrl(p), target: '_blank', rel: 'noopener' }, p + ' ↗ '))) : null,
 			stepList(d),
@@ -2102,7 +2177,9 @@
 							},
 						}, '✕')))))) : h('p', { class: 'clo-hint' }, 'No rates entered yet.'),
 			h('h4', {}, d.id ? 'Change the rate from ' + fmtDay(d.effectiveFrom) : 'New rate'),
-			inp('effectiveFrom', 'Starts', null, 'date'),
+			inp('effectiveFrom', 'Starts', row.history.some((x) => x.id !== d.id)
+				? 'Hours worked before this date keep the old rate, even if they’re approved later.'
+				: 'Hours worked before this date have no rate, so they show no labor cost.', 'date'),
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-rate-type' }, 'Pay type'),
 				h('select', { id: 'clo-rate-type', onchange: (e) => { d.payType = e.target.value; render() } },
 					[['hourly', 'Hourly'], ['salary', 'Salary']].map(([v, l]) => h('option', { value: v, selected: d.payType === v }, l)))),
@@ -2168,9 +2245,21 @@
 
 	// 0.8.12: job and quote numbers that open what they name. Editing is the office's (office staff and the
 	// three roles); the follow-up role sees plain numbers, as it has no job panel.
-	const openJob = (id, tab) => { const j = jobById(id); if (!j) return; if (tab) state.tab = tab; edit('job', j) }
-	const openQuote = (id) => { const q = jobById(id); if (q) { state.tab = 'quotes'; edit('quote', { ...q, estimatorId: q.estimatorId ?? '', workType: q.workType ?? '' }) } }
-	const numberLink = (text, label, open) => h('button', { type: 'button', class: 'clo-link', 'aria-label': label, onclick: (e) => { e.stopPropagation(); open() } }, text)
+	const openJob = (id, tab) => { if (jobById(id)) follow({ kind: 'job', id }, tab) }
+	const openQuote = (id, tab = 'quotes') => { if (jobById(id)) follow({ kind: 'quote', id }, tab) }
+	const openPo = (id) => { const T = PU(); T.view = 'pos'; T.pos = null; T.msg = ''; T.err = ''; follow({ kind: 'po', id }, 'purchasing') }
+	const numberLink = (text, label, open) => h('button', { type: 'button', class: 'clo-link clo-num', 'aria-label': label, onclick: (e) => { e.stopPropagation(); open() } }, text)
+	/** A job's label with its number as a link that opens it beside this screen (0.8.13). Time-off codes, and anything this person can't open, stay plain. */
+	function jobLink(id, label) {
+		const j = isOffice() ? jobById(Number(id)) : null
+		if (!j || j.kind === 'timeoff') return label || ''
+		const n = shownCode(j.number)
+		const text = String(label || n)
+		const at = text.startsWith(n) ? 0 : text.indexOf(' ' + n) + 1 || -1
+		const link = numberLink(at < 0 ? text : n, (j.kind === 'quote' ? 'Open quote ' : 'Open job ') + n, () => (j.kind === 'quote' ? openQuote(j.id, null) : openJob(j.id)))
+		return at < 0 ? link : [text.slice(0, at), link, text.slice(at + n.length)]
+	}
+	const poLink = (id, number) => numberLink(number, 'Open PO ' + number, () => openPo(id))
 	const listed = (links) => links.flatMap((l, i) => (i ? [', ', l] : [l]))
 	/** A job's quotes: the one it was won from, and any other won as this job. */
 	const quotesOf = (j) => state.data.jobs.filter((q) => q.kind === 'quote' && (q.id === j.quoteId || q.wonJobId === j.id))
@@ -2291,8 +2380,8 @@
 			table([
 				['Date', (x) => fmtDay(x.docDate)],
 				['Co', (x) => companyName(x.companyId)],
-				['Job', (x) => x.jobLabel || ''],
-				['Vendor', (x) => [x.vendor || (x.kind === 'invoice' ? 'Invoice' : 'Receipt'), x.invoiceNumber ? ' #' + x.invoiceNumber : '', x.poNumber ? ' · PO ' + x.poNumber : ''].join('')],
+				['Job', (x) => jobLink(x.jobId, x.jobLabel)],
+				['Vendor', (x) => [(x.vendor || (x.kind === 'invoice' ? 'Invoice' : 'Receipt')) + (x.invoiceNumber ? ' #' + x.invoiceNumber : ''), x.poNumber ? [' · PO ', poLink(x.poId, x.poNumber)] : '']],
 				['Amount', (x) => money2(x.amount)],
 				['Paid how', (x) => RPAID[x.paidHow] + (x.card ? ' ' + x.card : '')],
 				['Who', (x) => x.personName || ''],
@@ -2688,7 +2777,7 @@
 		return table([
 			['PO', (p) => h('strong', {}, p.number)],
 			['Supplier', (p) => p.supplierName || ''],
-			['Job', (p) => p.jobLabel || ''],
+			['Job', (p) => jobLink(p.jobId, p.jobLabel)],
 			['Date', (p) => fmtDay(p.poDate)],
 			['Status', (p) => PO_STATUS[p.status] + (p.status === 'open' && p.allReceived ? ' · all in' : '')],
 			['Total', (p) => [money2(p.total), p.priceMissing ? h('div', { class: 'clo-hint' }, 'some lines without a price') : null]],
@@ -2946,7 +3035,7 @@
 		const R = T.recv || {}
 		return h('aside', { class: 'clo-panel', 'aria-label': 'Purchase order' },
 			h('h3', {}, p.id ? `PO ${p.number} · ${PO_STATUS[p.status]}` : 'New PO'),
-			p.id ? h('p', { class: 'clo-hint' }, p.jobLabel) : h('p', { class: 'clo-hint' }, 'The number is the job number and the next letter (e.g. 5100-A), given when you save.'),
+			p.id ? h('p', { class: 'clo-hint' }, jobLink(p.jobId, p.jobLabel)) : h('p', { class: 'clo-hint' }, 'The number is the job number and the next letter (e.g. 5100-A), given when you save.'),
 			p.flag ? h('div', { class: 'clo-err' }, `${flagText(p)}: PO ${money2(p.total)}, invoiced ${money2(p.invoiced)} (flagged when off by more than 2% or $50).`) : null,
 			h('div', { class: 'clo-field' }, h('label', { for: 'clo-po-sup' }, 'Supplier'),
 				h('select', { id: 'clo-po-sup', disabled: !open, onchange: (e) => { p.supplierId = e.target.value } },
@@ -3551,7 +3640,7 @@
 		const d = RP().data
 		return [
 			table([
-				['Job or code', (r) => [h('strong', {}, r.number), ' ', h('span', { class: 'clo-hint' }, r.company), h('div', { class: 'clo-hint' }, r.label.replace(r.number, '').trim())]],
+				['Job or code', (r) => [h('strong', {}, jobLink(r.jobId, r.number)), ' ', h('span', { class: 'clo-hint' }, r.company), h('div', { class: 'clo-hint' }, r.label.replace(r.number, '').trim())]],
 				['Person', (r) => r.person],
 				['Hours', (r) => [hTxt(r.hours), r.pendingHours ? h('div', { class: 'clo-hint' }, hTxt(r.pendingHours) + ' h not approved') : null]],
 				['Job cost / h', (r) => usd(r.costPerHour)],
@@ -3597,10 +3686,10 @@
 		return [
 			h('h4', {}, 'Open POs · ' + money(d.openTotal) + ' not invoiced yet'),
 			table([
-				['PO', (r) => [h('strong', {}, r.number), ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Job', (r) => r.job], ['Supplier', (r) => r.supplier],
+				['PO', (r) => [h('strong', {}, poLink(r.id, r.number)), ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Job', (r) => jobLink(r.jobId, r.job)], ['Supplier', (r) => r.supplier],
 				['Dated', (r) => fmtDay(r.poDate)], ['Needed', (r) => fmtDay(r.needBy)], ['Total', (r) => [usd(r.total), r.priceMissing ? h('div', { class: 'clo-warn' }, 'a line has no price') : null]],
 				['Invoiced', (r) => usd(r.invoiced)], ['Not invoiced', (r) => h('strong', {}, usd(r.balance))], ['Received', (r) => (r.allReceived ? 'all' : pctTxt(r.received))],
-			], d.open.map((r) => ({ ...r })), (r) => { PU().pos = null; state.tab = 'purchasing'; PU().view = 'pos'; render() }),
+			], d.open.map((r) => ({ ...r })), (r) => openPo(r.id)),
 			h('h4', {}, 'Spend by supplier · ' + money(d.spendTotal)),
 			table([
 				['Supplier', (r) => [r.supplier, r.onList ? null : h('div', { class: 'clo-hint' }, 'typed on the receipt'), r.intercompany ? h('div', { class: 'clo-warn' }, 'another of the companies') : null]],
@@ -3634,7 +3723,7 @@
 			h('details', { class: 'clo-chat' }, h('summary', {}, `The ${d.rows.length} quotes`),
 				table([
 					['Quote', (r) => [h('strong', {}, r.number), ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Date', (r) => fmtDay(r.date)], ['Customer', (r) => r.customer], ['Description', (r) => r.description],
-					['Quoted by', (r) => r.estimator], ['Status', (r) => QUOTE_STATUS[r.status] + (r.job ? ' · ' + r.job : '')], ['Value', valueCell],
+					['Quoted by', (r) => r.estimator], ['Status', (r) => [QUOTE_STATUS[r.status], r.job ? [' · ', jobLink(r.jobId, r.job)] : '']], ['Value', valueCell],
 				], d.rows, (r) => openQuote(r.id))),
 		]
 	}
@@ -3661,12 +3750,12 @@
 			h('p', {}, h('strong', {}, `${hTxt(d.totals.otHours)} overtime`), cost && d.totals.premium !== null ? ` · premium ${usd(d.totals.premium)}` : ''),
 			table([
 				['Person', (r) => [r.person, ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Week of', (r) => fmtDay(r.week)], ['Hours worked', (r) => hTxt(r.total)],
-				['Overtime', (r) => h('strong', {}, hTxt(r.otHours))], ['Charged to', (r) => r.chargedTo || h('span', { class: 'clo-hint' }, 'spread' + (r.set ? '' : ' (not picked yet)'))],
-				['Jobs that week', (r) => r.jobs.map((j) => `${j.number} ${fmtH(j.hours)}`).join(' · ')], ['Not approved', (r) => (r.pending ? hTxt(r.pending) : '')],
+				['Overtime', (r) => h('strong', {}, hTxt(r.otHours))], ['Charged to', (r) => (r.chargedTo ? jobLink(r.chargedToId, r.chargedTo) : null) || h('span', { class: 'clo-hint' }, 'spread' + (r.set ? '' : ' (not picked yet)'))],
+				['Jobs that week', (r) => r.jobs.flatMap((j, i) => [i ? ' · ' : '', jobLink(j.jobId, shownCode(j.number)), ' ' + fmtH(j.hours)])], ['Not approved', (r) => (r.pending ? hTxt(r.pending) : '')],
 				...(cost ? [['Premium', (r) => usd(r.premium)]] : []),
 			], d.rows.map((r, i) => ({ ...r, id: 'o' + i })), () => {}),
 			h('h4', {}, 'By job'),
-			table([['Job', (r) => [r.job, ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Overtime', (r) => hTxt(r.otHours)], ['People', (r) => r.people], ...(cost ? [['Premium', (r) => usd(r.premium)]] : [])],
+			table([['Job', (r) => [jobLink(r.jobId, r.job), ' ', h('span', { class: 'clo-hint' }, r.company)]], ['Overtime', (r) => hTxt(r.otHours)], ['People', (r) => r.people], ...(cost ? [['Premium', (r) => usd(r.premium)]] : [])],
 				d.byJob.map((r, i) => ({ ...r, id: 'j' + i })), () => {}),
 		]
 	}
@@ -3693,14 +3782,14 @@
 				...(cost ? [['Labor', (r) => usd(r.labor)], ['Overtime premium', (r) => (r.ot ? usd(r.ot) : '')]] : []), ['Materials', (r) => (r.materials ? usd(r.materials) : '')],
 				...(cost ? [['Total', (r) => h('strong', {}, usd(r.total))]] : [])], d.bill.map((r, i) => ({ ...r, id: 'b' + i })), () => {}),
 			h('h4', {}, 'Hours'),
-			table([['Month', (r) => r.month], ['Paid by → for', (r) => `${r.paidBy} → ${r.for}`], ['Person', (r) => r.person], ['Job', (r) => r.job], ['Hours', (r) => hTxt(r.hours)],
+			table([['Month', (r) => r.month], ['Paid by → for', (r) => `${r.paidBy} → ${r.for}`], ['Person', (r) => r.person], ['Job', (r) => jobLink(r.jobId, r.job)], ['Hours', (r) => hTxt(r.hours)],
 				['Not approved', (r) => (r.pending ? hTxt(r.pending) : '')], ...(cost ? [['Labor at cost', (r) => (r.noRate ? h('span', { class: 'clo-warn' }, 'no pay rate') : usd(r.cost))]] : [])],
 			d.labor.map((r, i) => ({ ...r, id: 'h' + i })), () => {}),
 			h('h4', {}, 'Materials'),
-			table([['Date', (r) => fmtDay(r.date)], ['Paid by → for', (r) => `${r.paidBy} → ${r.for}`], ['Job', (r) => r.job], ['Vendor', (r) => r.vendor], ['Amount', (r) => usd(r.amount)]],
+			table([['Date', (r) => fmtDay(r.date)], ['Paid by → for', (r) => `${r.paidBy} → ${r.for}`], ['Job', (r) => jobLink(r.jobId, r.job)], ['Vendor', (r) => r.vendor], ['Amount', (r) => usd(r.amount)]],
 				d.materials.map((r, i) => ({ ...r, id: 'm' + i })), () => {}),
 			d.equipment.length ? [h('h4', {}, 'Equipment on crew sheets (not priced)'),
-				table([['Date', (r) => fmtDay(r.date)], ['Crew of → for', (r) => `${r.crewOf} → ${r.for}`], ['Foreman', (r) => r.foreman], ['Job', (r) => r.job], ['Equipment', (r) => r.equipment]],
+				table([['Date', (r) => fmtDay(r.date)], ['Crew of → for', (r) => `${r.crewOf} → ${r.for}`], ['Foreman', (r) => r.foreman], ['Job', (r) => jobLink(r.jobId, r.job)], ['Equipment', (r) => r.equipment]],
 					d.equipment.map((r, i) => ({ ...r, id: 'e' + i })), () => {})] : null,
 		]
 	}
@@ -3757,10 +3846,12 @@
 				state.saving = false
 				if (!r.ok) { B.err = errText(r); render(); return }
 				B.err = ''
+				const rest = draftSame() // nothing else in the panel waits to be saved
 				Object.assign(d, { soldValue: r.data.job.soldValue, budgetHours: r.data.job.budgetHours, targetMargin: r.data.job.targetMargin, budgetNote: r.data.job.budgetNote })
 				state.data.jobs = state.data.jobs.map((j) => (j.id === d.id ? { ...j, ...r.data.job } : j))
+				if (rest) panelClean()
 				state.flash = 'Sold value and budget saved'; setTimeout(() => { state.flash = ''; render() }, 4000)
-				if (state.tab === 'reports') rpLoad()
+				refreshBehind()
 				render()
 			} }, 'Save sold value and budget')))
 	}
@@ -3928,18 +4019,18 @@
 			m.bills.length ? [
 				h('div', { class: 'clo-actions' }, h('button', { class: 'primary', disabled: state.saving || !ready.length, onclick: () => { if (window.confirm(`Send ${ready.length} supplier ${ready.length === 1 ? 'invoice' : 'invoices'} to QuickBooks as bills?`)) post('/office-qbo-send-bills', { companyId: T.co }, (r) => `Sent ${r.sent}` + (r.linked ? `, linked ${r.linked} QuickBooks already had` : '') + (r.failed.length ? '. Not sent: ' + r.failed.join('; ') : '')) } }, `Send all ready (${ready.length})`)),
 				table([
-					['Date', (x) => fmtDay(x.docDate)], ['Supplier', (x) => [h('strong', {}, x.vendor || '?'), x.invoiceNumber ? ' #' + x.invoiceNumber : '']], ['Job', (x) => x.jobLabel || ''], ['Amount', (x) => money2(x.amount)], ['Due', (x) => (x.dueDate ? fmtDay(x.dueDate) : '')],
+					['Date', (x) => fmtDay(x.docDate)], ['Supplier', (x) => [h('strong', {}, x.vendor || '?'), x.invoiceNumber ? ' #' + x.invoiceNumber : '']], ['Job', (x) => jobLink(x.jobId, x.jobLabel)], ['Amount', (x) => money2(x.amount)], ['Due', (x) => (x.dueDate ? fmtDay(x.dueDate) : '')],
 					['Category', (x) => x.account || h('span', { class: 'clo-warn' }, 'none')],
 					['', (x) => (x.errors.length ? h('div', { class: 'clo-warn', style: 'white-space:normal;max-width:420px' }, x.errors.join(' ')) : x.expenses.length ? h('span', { class: 'clo-warn' }, 'QuickBooks may already have its payment. Open it to decide.') : small('Send', () => act(x.id, 'send')))],
 				], m.bills, (x) => open(x)())] : h('p', { class: 'clo-hint' }, 'None. Every open supplier invoice is in QuickBooks.'),
 			h('h4', {}, 'Charges with no receipt'),
 			m.chargesNoReceipt.length ? table([
-				['Date', (x) => fmtDay(x.date)], ['Card', (x) => x.account || ''], ['Payee', (x) => x.party || ''], ['Amount', (x) => money2(x.total)], ['Category', (x) => x.categories.join(', ')], ['Job', (x) => x.jobs.join(', ')],
+				['Date', (x) => fmtDay(x.date)], ['Card', (x) => x.account || ''], ['Payee', (x) => x.party || ''], ['Amount', (x) => money2(x.total)], ['Category', (x) => x.categories.join(', ')], ['Job', (x) => x.jobs.flatMap((l, i) => [i ? ', ' : '', jobLink((x.jobIds || [])[i], l)])],
 				['Receipts that fit', (x) => x.fits.map((f) => h('div', {}, small(`${f.vendor || 'Receipt'} · ${f.jobLabel || ''} · ${fmtDay(f.docDate)}`, () => act(f.id, 'link', x.id))))],
 			], m.chargesNoReceipt, () => {}) : h('p', { class: 'clo-hint' }, m.cards.some((x) => x.account) ? 'None this month.' : 'Pick each card’s account above to see its charges.'),
 			h('h4', {}, 'Card receipts with no charge'),
 			m.receiptsNoCharge.length ? table([
-				['Date', (x) => fmtDay(x.docDate)], ['Card', (x) => x.card || ''], ['Vendor', (x) => x.vendor || ''], ['Amount', (x) => money2(x.amount)], ['Job', (x) => x.jobLabel || ''], ['Who', (x) => x.personName || ''],
+				['Date', (x) => fmtDay(x.docDate)], ['Card', (x) => x.card || ''], ['Vendor', (x) => x.vendor || ''], ['Amount', (x) => money2(x.amount)], ['Job', (x) => jobLink(x.jobId, x.jobLabel)], ['Who', (x) => x.personName || ''],
 				['Why', (x) => [h('div', { class: 'clo-hint' }, x.note || (x.state === 'off' ? 'Unlinked by the office' : why[x.why]))].concat(x.charges.map((g) => h('div', {}, small(`This charge: ${fmtDay(g.date)} ${g.party}${g.jobs.length ? ' · ' + g.jobs.join(', ') : ''}`, () => act(x.id, 'link', g.id)))))],
 			], m.receiptsNoCharge, (x) => open(x)()) : h('p', { class: 'clo-hint' }, 'None this month.'))
 	}
@@ -3964,7 +4055,7 @@
 				h('p', { class: 'clo-hint' }, 'Each job is a sub-customer of its customer in QuickBooks, named with the job number first. Jobs already in QuickBooks are linked when their name starts with the job number. Sending adds the customer too if QuickBooks doesn’t have it.'),
 				unJobs ? h('button', { disabled: state.saving, onclick: () => { if (window.confirm(`Add ${unJobs} open jobs to QuickBooks as sub-customers?`)) qbPost('/office-qbo-push-jobs', { companyId: T.co }, (r) => `Added ${r.sent.length} jobs` + (r.failed.length ? '. Not added: ' + r.failed.join('; ') : '')).then(qbMatch) } }, `Send all ${unJobs} open jobs not in QuickBooks`) : null,
 				table([
-					['Job', (j) => [h('strong', {}, j.number), h('div', { class: 'clo-hint' }, [j.customer, j.description].filter(Boolean).join(' · '))]],
+					['Job', (j) => [h('strong', {}, jobLink(j.jobId, j.number)), h('div', { class: 'clo-hint' }, [j.customer, j.description].filter(Boolean).join(' · '))]],
 					['Status', (j) => j.status],
 					['In QuickBooks', (j) => [j.qboName ? h('span', {}, j.qboName) : h('span', { class: 'clo-warn' }, 'not linked'), how(j)]],
 					['', (j) => h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' },
@@ -4103,7 +4194,7 @@
 				} }, 'Save')),
 			h('p', {}, h('strong', {}, d.rep), d.totals ? ` · ${d.totals.jobs} jobs · paid in range ${money(d.totals.paid)}` + (d.totals.commission !== null ? ` · commission ${money(d.totals.commission)}` : '') : ''),
 			table([
-				['Job', (r) => [h('strong', {}, r.number), h('div', { class: 'clo-hint' }, [r.customer, r.description].filter(Boolean).join(' · '))]],
+				['Job', (r) => [h('strong', {}, jobLink(r.jobId, r.number)), h('div', { class: 'clo-hint' }, [r.customer, r.description].filter(Boolean).join(' · '))]],
 				['Status', (r) => r.status], ['Sold', (r) => money(r.sold)], ['Invoiced', (r) => money(r.invoiced)], ['Paid in range', (r) => h('strong', {}, money(r.paid))], ['Open balance', (r) => money(r.balance)],
 				...(d.pct !== null ? [['Commission', (r) => money(r.commission)]] : []),
 			], d.rows.map((r) => ({ ...r, id: r.jobId })), () => {}),
@@ -4234,6 +4325,7 @@
 				if (caret !== null && el.setSelectionRange) el.setSelectionRange(caret, caret)
 			}
 		}
+		panelWatch()
 		syncHash()
 	}
 

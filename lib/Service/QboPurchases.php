@@ -1003,8 +1003,10 @@ class QboPurchases {
 	private function expenseRows(int $cid, array $list): array {
 		$cust = array_column($this->qbo->names($cid, 'customer'), 'full_name', 'qbo_id');
 		$accts = array_column($this->qbo->names($cid, 'account'), 'name', 'qbo_id');
+		$jobOf = array_map('intval', array_column(array_map(fn ($l) => ['q' => (string)$l['qbo_id'], 'j' => $l['local_key']], $this->qbo->links($cid, 'job')), 'j', 'q'));
 		return array_values(array_map(fn ($p) => ['id' => $p['id'], 'date' => $p['date'], 'total' => $p['total'], 'party' => $p['party'], 'account' => $accts[$p['account']] ?? null,
-			'categories' => $p['categories'], 'jobs' => array_map(fn ($c) => $cust[$c] ?? '?', $p['customers'])], $list));
+			'categories' => $p['categories'], 'jobs' => array_map(fn ($c) => $cust[$c] ?? '?', $p['customers']),
+			'jobIds' => array_map(fn ($c) => $jobOf[(string)$c] ?? null, array_values($p['customers']))], $list));
 	}
 
 	/** Everything the receipt panel shows about QuickBooks. @return array<string, mixed> */
@@ -1043,7 +1045,7 @@ class QboPurchases {
 		$m = $this->matching($cid);
 		$docs = $this->docs($cid);
 		$cardAccts = array_flip(array_values($set['cards']));
-		$receiptRow = fn (Receipt $r) => array_intersect_key($this->receiptService->row($r), array_flip(['id', 'docDate', 'vendor', 'amount', 'card', 'jobLabel', 'personName', 'invoiceNumber', 'dueDate', 'poNumber']));
+		$receiptRow = fn (Receipt $r) => array_intersect_key($this->receiptService->row($r), array_flip(['id', 'docDate', 'vendor', 'amount', 'card', 'jobId', 'jobLabel', 'personName', 'invoiceNumber', 'dueDate', 'poNumber']));
 		$in = fn (?string $d) => str_starts_with((string)$d, $month);
 		$noReceipt = [];
 		foreach ($m['purchases'] as $p) {

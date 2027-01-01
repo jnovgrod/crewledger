@@ -208,7 +208,7 @@ class ApprovalService {
 				$sheets[$k] ??= ['sheetId' => (int)$k, 'foreman' => $row['crew']['foreman'], 'date' => $row['workDate'], 'jobs' => [], 'jobLabels' => [], 'people' => [],
 					'hours' => 0.0, 'entryIds' => [], 'statuses' => [], 'flags' => [], 'reviewNote' => null];
 				$sheets[$k]['jobs'][$row['job']['number'] ?? '?'] = true;
-				$sheets[$k]['jobLabels'][trim(($row['job']['number'] ?? '?') . ' ' . $row['jobWhat'])] = true;
+				$sheets[$k]['jobLabels'][trim(($row['job']['number'] ?? '?') . ' ' . $row['jobWhat'])] = $row['job']['id'] ?? null;
 				$sheets[$k]['people'][$r['person']['displayName'] ?? '?'] = true;
 				$sheets[$k]['hours'] += (float)$row['hours'];
 				$sheets[$k]['entryIds'][] = (int)$row['id'];
@@ -223,6 +223,7 @@ class ApprovalService {
 			$st = array_keys($x['statuses']);
 			$x['status'] = count($st) === 1 ? $st[0] : (in_array('sent_back', $st, true) ? 'sent_back' : (in_array('pending_reopen', $st, true) ? 'pending_reopen' : 'submitted'));
 			$x['jobs'] = array_keys($x['jobs']);
+			$x['jobIds'] = array_values($x['jobLabels']); // same order as the labels (0.8.13)
 			$x['jobLabels'] = array_map('strval', array_keys($x['jobLabels']));
 			$x['people'] = array_keys($x['people']);
 			$x['flags'] = array_keys($x['flags']);
