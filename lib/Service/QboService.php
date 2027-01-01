@@ -13,6 +13,7 @@ use OCA\CrewLedger\Db\JobMapper;
 use OCA\CrewLedger\Db\SupplierMapper;
 use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IAppConfig;
+use OCP\IDateTimeZone;
 use OCP\IDBConnection;
 use OCP\Lock\ILockingProvider;
 use OCP\Lock\LockedException;
@@ -43,7 +44,16 @@ class QboService {
 		private IAppConfig $config,
 		private ILockingProvider $locks,
 		private ITimeFactory $time,
+		private IDateTimeZone $tz,
 	) {
+	}
+
+	/**
+	 * Today where the person sending is (0.8.10), or the server's default time zone for the hourly
+	 * read. The server's clock is UTC, so an estimate sent after 7 pm Eastern was dated tomorrow.
+	 */
+	public function localToday(): string {
+		return (new \DateTimeImmutable('@' . $this->time->getTime()))->setTimezone($this->tz->getTimeZone())->format('Y-m-d');
 	}
 
 	// ---- settings per company ----------------------------------------------------------------
@@ -621,7 +631,7 @@ class QboService {
 		$body = [
 			'CustomerRef' => ['value' => null],
 			'DocNumber' => mb_substr((string)$j->getNumber(), 0, 21),
-			'TxnDate' => date('Y-m-d', $this->time->getTime()),
+			'TxnDate' => $this->localToday(),
 			'Line' => [[
 				'DetailType' => 'SalesItemLineDetail',
 				'Description' => mb_substr($desc !== '' ? $desc : (string)$j->getNumber(), 0, 4000),
