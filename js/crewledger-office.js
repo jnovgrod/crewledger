@@ -526,7 +526,8 @@
 	const tabFromHash = (hash) => {
 		const [t, v] = String(hash || '').replace(/^#/, '').split('/')
 		const k = Object.keys(TAB_HASH).find((x) => TAB_HASH[x] === t) || t
-		const known = ['approve', 'quotes', 'jobs', 'receipts', 'purchasing', 'people', 'pto', 'rates', 'labor', 'reports', 'qbo', 'companies', 'load']
+		if (k === 'reports' && v === 'dashboard') return { tab: 'dashboard', view: '' } // a report until 0.8.14
+		const known = ['approve', 'quotes', 'jobs', 'dashboard', 'receipts', 'purchasing', 'people', 'pto', 'rates', 'labor', 'reports', 'qbo', 'companies', 'load']
 		return { tab: known.includes(k) ? k : '', view: /^[a-z]+$/.test(v || '') ? v : '' }
 	}
 	let hashPush = false // false: the next address change replaces the current one (first load, Back or Forward)
@@ -560,11 +561,42 @@
 	let panelWas = ''
 	let panelTyped = false
 	const panelClean = () => { panelKind = state.editing; panelOf = state.draft; panelWas = JSON.stringify(state.draft || null); panelTyped = false }
-	const panelWatch = () => { if (state.editing !== panelKind || state.draft !== panelOf) panelClean() }
+	// 0.8.14: some panels keep what is typed outside state.draft. Each such form is compared with how it was first shown.
+	const OWN_FORMS = ['rate', 'pto', 'labor', 'supmail']
+	const formWas = new WeakMap()
+	const formText = (f) => JSON.stringify(f === PU().mail ? [f.to, f.subject, f.body, f.account, f.pick, f.saveAddress] : f)
+	const panelForms = () => ({ rate: () => [R().draft], pto: () => [P().add], labor: () => [LC().d.settings, LC().d.enr, LC().d.ben], supmail: () => [PU().mail], po: () => [PU().recv] }[state.editing] || (() => []))().filter(Boolean)
+	const panelWatch = () => {
+		if (state.editing !== panelKind || state.draft !== panelOf) panelClean()
+		for (const f of panelForms()) if (!formWas.has(f)) formWas.set(f, formText(f))
+	}
 	const draftSame = () => JSON.stringify(state.draft || null) === panelWas
-	const panelDirty = () => !!state.editing && (panelTyped || !draftSame())
+	const formsSame = () => panelForms().every((f) => !formWas.has(f) || formWas.get(f) === formText(f))
+	const panelDirty = () => !!state.editing && (!formsSame() || (!OWN_FORMS.includes(state.editing) && (panelTyped || !draftSame())))
 	const leavePanel = () => !panelDirty() || window.confirm('The open panel has changes that aren’t saved. Leave it and lose them?')
-	for (const t of ['input', 'change']) document.addEventListener(t, (e) => { if (e.target.closest && e.target.closest('.clo-panel')) panelTyped = true }, true)
+	/** What a click does when it closes or replaces the open panel: asks first if something there isn't saved (0.8.14). */
+	const leaving = (fn) => (...a) => { if (leavePanel()) fn(...a) }
+	const closePanel = leaving(() => { state.editing = null; render() })
+	// These boxes have their own button and hold nothing of the panel's own.
+	const OWN_BUTTON = ['clo-link', 'clo-merge', 'clo-r-paid']
+	for (const t of ['input', 'change']) document.addEventListener(t, (e) => { if (e.target.closest && e.target.closest('.clo-panel') && !OWN_BUTTON.includes(e.target.id)) panelTyped = true }, true)
+	// Reloading or closing the browser tab, or leaving CrewLedger: the browser's own question.
+	window.addEventListener('beforeunload', (e) => { if (panelDirty()) { e.preventDefault(); e.returnValue = '' } })
+	/**
+	 * The server's row after a button in the panel did its own save: what is typed in other fields stays, still unsaved.
+	 * saved: the fields that went with it. clean: nothing typed elsewhere in the panel is left.
+	 */
+	function freshDraft(row, saved = {}, clean = false) {
+		const d = state.draft
+		const was = JSON.parse(panelWas || 'null') || {}
+		const typed = panelTyped
+		const keep = {}
+		for (const k of Object.keys(d)) if (!(k in saved) && JSON.stringify(d[k]) !== JSON.stringify(was[k])) keep[k] = d[k]
+		Object.assign(d, row)
+		panelClean()
+		Object.assign(d, keep)
+		panelTyped = typed && !clean
+	}
 
 	const panelRef = () => (['job', 'quote', 'receipt', 'po'].includes(state.editing) && state.draft && state.draft.id ? { kind: state.editing, id: state.draft.id } : null)
 	function showPanel({ kind, id }) {
@@ -574,8 +606,9 @@
 		edit(kind, kind === 'quote' ? { ...row, estimatorId: row.estimatorId ?? '', workType: row.workType ?? '' } : row)
 	}
 	/** Follow a link: on another tab, or (no tab) beside what is on the screen, which keeps its filters and anything typed there. */
-	function follow(ref, tab) {
+	function follow(ref, tab, first) {
 		if (!leavePanel()) return
+		if (first) first()
 		window.history.replaceState({ ...here(), panel: panelRef() }, '')
 		if (tab) { state.tab = tab; state.editing = null }
 		followed = ref
@@ -585,6 +618,7 @@
 	/** After a job or quote is saved beside another screen: read that screen again. */
 	function refreshBehind() {
 		if (state.tab === 'reports') rpLoad()
+		if (state.tab === 'dashboard') dashLoad()
 		if (state.tab === 'receipts') loadReceipts()
 		if (state.tab === 'approve') apprInit()
 		if (state.tab === 'purchasing') { if (PU().view === 'job') purLoadJob(); else if (PU().view === 'pos') purLoadPos() }
@@ -618,6 +652,7 @@
 			T.view = view
 			if ((view === 'month' || view === 'commission') && T.company === 'all' && T.meta && T.meta.companies.length) T.company = String(T.meta.companies[0].id)
 			T.data = null; T.err = ''; T.msg = null
+			state.editing = null
 			if (tab === state.tab) { if (T.meta) rpLoad(); else render(); return }
 		}
 		if (tab && tab !== state.tab) openTab(tab)
@@ -636,7 +671,7 @@
 		} else {
 			state.data = r.data
 			if (!isOffice()) state.tab = 'quotes'
-			else if (isStaff() && !['quotes', 'jobs', 'receipts', 'purchasing', 'reports', 'qbo'].includes(state.tab)) state.tab = 'jobs'
+			else if (isStaff() && !['quotes', 'jobs', 'dashboard', 'receipts', 'purchasing', 'reports', 'qbo'].includes(state.tab)) state.tab = 'jobs'
 		}
 		render()
 		if (state.data && isOffice() && state.tab === 'approve' && !A().review) apprInit()
@@ -1345,7 +1380,7 @@
 		} else {
 			const i = state.data.jobs.findIndex((x) => x.id === r.data.id)
 			if (i >= 0) state.data.jobs[i] = r.data
-			Object.assign(state.draft, { talkToken: r.data.talkToken, folderPath: r.data.folderPath })
+			freshDraft({ talkToken: r.data.talkToken, folderPath: r.data.folderPath })
 			state.flash = mode === 'unlink' ? 'Chat unlinked' : 'Job chat ready'
 			setTimeout(() => { state.flash = ''; render() }, 2500)
 		}
@@ -1399,7 +1434,7 @@
 		} else {
 			const i = state.data.jobs.findIndex((x) => x.id === r.data.row.id)
 			if (i >= 0) state.data.jobs[i] = r.data.row
-			state.draft.folderPath = r.data.row.folderPath
+			freshDraft({ folderPath: r.data.row.folderPath })
 			state.notes = r.data.notes || []
 			state.flash = 'Folder ready'
 			setTimeout(() => { state.flash = ''; render() }, 2500)
@@ -1449,8 +1484,7 @@
 		replaceRow(r.data.quote)
 		replaceRow(r.data.job)
 		const fresh = jobById(state.draft.id)
-		if (fresh) Object.assign(state.draft, fresh)
-		panelClean()
+		if (fresh) freshDraft(fresh, body, true)
 		state.notes = r.data.notes || []
 		state.flash = okMsg(r.data)
 		setTimeout(() => { state.flash = ''; render() }, 4000)
@@ -1544,7 +1578,7 @@
 			d.folderPath ? h('p', {}, h('a', { class: 'clo-back', href: filesUrl(d.folderPath), target: '_blank', rel: 'noopener' }, 'Quote folder ↗')) : null,
 			wonSection(),
 			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
-			h('div', { class: 'clo-actions' }, h('button', { onclick: () => { state.editing = null; render() } }, 'Close')))
+			h('div', { class: 'clo-actions' }, h('button', { onclick: closePanel }, 'Close')))
 	}
 
 	/** Two people on the list who are one person: this one's time, crew sheets and quotes move to the one kept. */
@@ -1609,7 +1643,7 @@
 		const y = yearNow()
 		return [
 			h('div', { class: 'clo-toolbar' },
-				h('select', { 'aria-label': 'Year', onchange: (e) => { T.year = Number(e.target.value); T.data = null; state.editing = null; render() } },
+				h('select', { 'aria-label': 'Year', onchange: (e) => { if (!leavePanel()) { e.target.value = String(T.year); return } T.year = Number(e.target.value); T.data = null; state.editing = null; render() } },
 					[y - 1, y, y + 1].map((v) => h('option', { value: String(v), selected: T.year === v }, String(v)))),
 				h('select', { 'aria-label': 'Company', onchange: (e) => { T.company = e.target.value; render() } },
 					h('option', { value: '' }, 'All companies'),
@@ -1626,7 +1660,7 @@
 				['Left', (r) => (r.hasLines ? (r.over ? h('span', { class: 'clo-warn' }, hrs(r.left)) : hrs(r.left)) : '')],
 				['LWOP', (r) => (r.unpaid ? hrs(r.unpaid) : '')],
 				['Time off asked for', (r) => r.ahead.join(', ')],
-			], rows.map((r) => ({ ...r, id: r.personId })), ptoOpen, state.editing === 'pto' && T.sel ? T.sel.personId : null),
+			], rows.map((r) => ({ ...r, id: r.personId })), leaving(ptoOpen), state.editing === 'pto' && T.sel ? T.sel.personId : null),
 		]
 	}
 
@@ -1683,7 +1717,7 @@
 			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
 			h('div', { class: 'clo-actions' },
 				h('button', { class: 'primary', disabled: state.saving || !b, onclick: () => addLine(A.kind, A.hours, A.note) }, state.saving ? 'Saving…' : 'Add'),
-				h('button', { onclick: () => { state.editing = null; render() } }, 'Close')))
+				h('button', { onclick: closePanel }, 'Close')))
 	}
 
 	// --- Pay rates (0.4.6): only people ticked "Sees pay rates" ---------------------------
@@ -1815,7 +1849,7 @@
 		const T = LC()
 		if (!T.data && !T.err) { lcLoad(); return [h('p', {}, 'Loading…')] }
 		const views = [['workers', 'Workers'], ['comp', 'Workers’ comp'], ['plans', 'Insurance plans'], ['taxes', 'Taxes and company costs']]
-		const go = (k) => { T.view = k; T.d = {}; T.err = ''; if (k !== 'workers' && state.editing === 'labor') state.editing = null; if (k !== 'workers') lcLoadCompany(); render() }
+		const go = (k) => { if (state.editing === 'labor' && !leavePanel()) return; T.view = k; T.d = {}; T.err = ''; if (k !== 'workers' && state.editing === 'labor') state.editing = null; if (k !== 'workers') lcLoadCompany(); render() }
 		const body = T.view === 'workers' ? lcWorkers() : !T.co ? [h('p', {}, 'Loading…')] : T.view === 'comp' ? lcComp() : T.view === 'plans' ? lcPlans() : lcTaxes()
 		return [
 			h('div', { class: 'clo-toolbar' },
@@ -1852,7 +1886,7 @@
 		const shown = open ? cols.filter(([l]) => ['Name', 'Co.', 'Pay / h', 'Job cost / h'].includes(l)) : cols
 		return [
 			open ? null : h('p', { class: 'clo-hint' }, 'What each worker costs the company a year and per hour worked: pay, benefits (fringe), payroll taxes, workers’ comp and other company costs. Click a worker to see the breakdown and set their comp classes and insurance.'),
-			table(shown, d.people.map((r) => ({ ...r, id: r.personId })), (r) => lcOpen(r.personId), open ? T.sel : null),
+			table(shown, d.people.map((r) => ({ ...r, id: r.personId })), leaving((r) => lcOpen(r.personId)), open ? T.sel : null),
 		]
 	}
 
@@ -1957,8 +1991,8 @@
 				}, () => { D.ben = null; render() }) : h('button', { onclick: () => { D.ben = { scope: 'person', personId: pid, kind: 'retirement', name: P.kinds.retirement, method: 'pct', amount: '', effectiveFrom: today(), note: '' }; render() } }, '+ Add a benefit')),
 			T.perr ? h('div', { class: 'clo-err', role: 'alert' }, T.perr) : null,
 			h('div', { class: 'clo-actions' },
-				h('button', { onclick: () => { R().data = null; state.tab = 'rates'; state.editing = null; render() } }, 'Pay rates'),
-				h('button', { onclick: () => { state.editing = null; T.sel = null; render() } }, 'Close')))
+				h('button', { onclick: leaving(() => { R().data = null; state.tab = 'rates'; state.editing = null; render() }) }, 'Pay rates'),
+				h('button', { onclick: leaving(() => { state.editing = null; T.sel = null; render() }) }, 'Close')))
 	}
 
 	function lcComp() {
@@ -2136,7 +2170,7 @@
 				['Fringe / h', (r) => (r.benefits ? [usd(r.benefits.fringePerHour), r.benefits.short ? h('div', { class: 'clo-warn' }, 'hours short') : null] : (r.current && r.current.benefitPerHour !== null ? [usd(r.current.benefitPerHour), h('div', { class: 'clo-hint' }, 'typed')] : ''))],
 				['Since', (r) => (r.current ? fmtDay(r.current.effectiveFrom) : '')],
 				['Next change', (r) => (r.next ? `${rateText(r.next)} from ${fmtDay(r.next.effectiveFrom)}` : '')],
-			], d.people.map((r) => ({ ...r, id: r.personId })), rateOpen, state.editing === 'rate' && T.sel ? T.sel.personId : null),
+			], d.people.map((r) => ({ ...r, id: r.personId })), leaving(rateOpen), state.editing === 'rate' && T.sel ? T.sel.personId : null),
 			h('h3', { style: 'margin-top:24px' }, 'Who sees pay rates'),
 			h('ul', {}, d.seers.map((p) => h('li', {}, p.displayName, p.active ? '' : ' (not active)', ' ',
 				h('button', { onclick: () => { if (confirm(`${p.displayName} won’t see pay rates any more. Go ahead?`)) ratesAccess(p.id, false) } }, 'Remove')))),
@@ -2164,7 +2198,7 @@
 					h('td', {}, rateText(x), x.benefitPerHour !== null ? h('div', { class: 'clo-hint' }, '+ ' + usd(x.benefitPerHour) + ' / h benefits, typed') : null,
 						x.note ? h('div', { class: 'clo-hint' }, x.note) : null),
 					h('td', { style: 'white-space:nowrap' },
-						h('button', { 'aria-label': 'Change this rate', title: 'Change', onclick: () => { T.draft = { id: x.id, personId: row.personId, effectiveFrom: x.effectiveFrom, payType: x.payType, amount: String(x.amount), benefitPerHour: x.benefitPerHour === null ? '' : String(x.benefitPerHour), note: x.note || '' }; render() } }, '✎'),
+						h('button', { 'aria-label': 'Change this rate', title: 'Change', onclick: leaving(() => { T.draft = { id: x.id, personId: row.personId, effectiveFrom: x.effectiveFrom, payType: x.payType, amount: String(x.amount), benefitPerHour: x.benefitPerHour === null ? '' : String(x.benefitPerHour), note: x.note || '' }; render() }) }, '✎'),
 						h('button', {
 							'aria-label': 'Remove this rate',
 							onclick: async () => {
@@ -2202,11 +2236,11 @@
 						setTimeout(() => { state.flash = ''; render() }, 2000)
 					},
 				}, state.saving ? 'Saving…' : 'Save rate'),
-				d.id ? h('button', { onclick: () => rateOpen(row) }, 'New rate instead') : null,
-				h('button', { onclick: () => { state.editing = null; render() } }, 'Close')),
+				d.id ? h('button', { onclick: leaving(() => rateOpen(row)) }, 'New rate instead') : null,
+				h('button', { onclick: closePanel }, 'Close')),
 			h('div', { class: 'clo-chat' },
 				h('p', { class: 'clo-hint' }, 'Benefits, insurance, workers’ comp, payroll taxes and what this person costs per hour worked are on the Labor cost tab.'),
-				h('button', { onclick: () => lcOpen(row.personId) }, 'Labor cost for ' + row.displayName + ' →')))
+				h('button', { onclick: leaving(() => lcOpen(row.personId)) }, 'Labor cost for ' + row.displayName + ' →')))
 	}
 
 	function panel() {
@@ -2231,8 +2265,8 @@
 			state.editing === 'job' && state.draft.id ? jobWonSection() : null,
 			state.editing === 'job' && state.draft.id && ['job', 'standing'].includes(state.draft.kind) ? jobBudgetSection() : null,
 			state.editing === 'job' && state.draft.id && ['job', 'standing'].includes(state.draft.kind) ? jobQboSection() : null,
-			state.editing === 'job' && state.draft.id && state.draft.kind !== 'quote' ? h('p', {}, h('button', { onclick: () => purGoJob(state.draft.id) }, 'Material list, quote requests and POs →')) : null,
-			state.editing === 'quote' && state.draft.id && state.draft.status === 'open' ? h('p', {}, h('button', { onclick: () => purGoJob(state.draft.id) }, 'Material list and supplier prices →')) : null,
+			state.editing === 'job' && state.draft.id && state.draft.kind !== 'quote' ? h('p', {}, h('button', { onclick: leaving(() => purGoJob(state.draft.id)) }, 'Material list, quote requests and POs →')) : null,
+			state.editing === 'quote' && state.draft.id && state.draft.status === 'open' ? h('p', {}, h('button', { onclick: leaving(() => purGoJob(state.draft.id)) }, 'Material list and supplier prices →')) : null,
 			state.editing === 'job' && state.draft.id && state.draft.prevailing ? pwSection() : null,
 			state.editing === 'person' && state.draft.id ? mergeSection() : null,
 			state.editing === 'receipt' ? receiptSection() : null,
@@ -2240,14 +2274,14 @@
 			state.errors.length ? h('div', { class: 'clo-err', role: 'alert' }, state.errors.map((e) => h('div', {}, e))) : null,
 			h('div', { class: 'clo-actions' },
 				h('button', { class: 'primary', disabled: state.saving, onclick: save }, state.saving ? 'Saving…' : 'Save'),
-				h('button', { onclick: () => { state.editing = null; render() } }, 'Cancel')))
+				h('button', { onclick: closePanel }, 'Cancel')))
 	}
 
 	// 0.8.12: job and quote numbers that open what they name. Editing is the office's (office staff and the
 	// three roles); the follow-up role sees plain numbers, as it has no job panel.
 	const openJob = (id, tab) => { if (jobById(id)) follow({ kind: 'job', id }, tab) }
 	const openQuote = (id, tab = 'quotes') => { if (jobById(id)) follow({ kind: 'quote', id }, tab) }
-	const openPo = (id) => { const T = PU(); T.view = 'pos'; T.pos = null; T.msg = ''; T.err = ''; follow({ kind: 'po', id }, 'purchasing') }
+	const openPo = (id) => follow({ kind: 'po', id }, 'purchasing', () => { const T = PU(); T.view = 'pos'; T.pos = null; T.msg = ''; T.err = '' })
 	const numberLink = (text, label, open) => h('button', { type: 'button', class: 'clo-link clo-num', 'aria-label': label, onclick: (e) => { e.stopPropagation(); open() } }, text)
 	/** A job's label with its number as a link that opens it beside this screen (0.8.13). Time-off codes, and anything this person can't open, stay plain. */
 	function jobLink(id, label) {
@@ -2312,8 +2346,8 @@
 						await load()
 					},
 				}, 'Make chats for open jobs') : null,
-				h('button', { onclick: () => edit('job') }, '+ Overhead or standing job'),
-				h('button', { class: 'primary', onclick: () => edit('newjob') }, '+ New job')),
+				h('button', { onclick: leaving(() => edit('job')) }, '+ Overhead or standing job'),
+				h('button', { class: 'primary', onclick: leaving(() => edit('newjob')) }, '+ New job')),
 			table([
 				['Co', (j) => companyName(j.companyId)],
 				['Number', (j) => h('strong', {}, shownCode(j.number))],
@@ -2329,7 +2363,7 @@
 				['Chat', (j) => (j.talkToken ? h('a', { class: 'clo-back', href: chatUrl(j.talkToken), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : '')],
 				// codes (overhead, time off) have no folder of their own, so "none" isn't a warning there
 				['Folder', (j) => folderCell(j, ['job', 'standing'].includes(j.kind) ? 'clo-warn' : 'clo-hint')],
-			], rows, (j) => edit('job', j), state.editing === 'job' && state.draft.id),
+			], rows, leaving((j) => edit('job', j)), state.editing === 'job' && state.draft.id),
 		]
 	}
 
@@ -2374,8 +2408,8 @@
 					Object.entries(RPAID).map(([k, l]) => h('option', { value: k, selected: f.how === k }, l))),
 				h('input', { 'aria-label': 'Search receipts', placeholder: 'Vendor, job, invoice #, who', value: f.q,
 					oninput: (e) => { f.q = e.target.value; clearTimeout(rTimer); rTimer = setTimeout(loadReceipts, 300) } }),
-				h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/receipts/export') + '?' + rQuery() }, 'Download list (.ods)'),
-				h('button', { class: 'primary', onclick: () => { state.rfiles = []; edit('receipt') } }, '+ Add receipt or invoice')),
+				h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/receipts/export') + '?' + rQuery(), target: '_blank', rel: 'noopener' }, 'Download list (.ods)'),
+				h('button', { class: 'primary', onclick: leaving(() => { state.rfiles = []; edit('receipt') }) }, '+ Add receipt or invoice')),
 			h('p', { class: 'clo-hint' }, `${rows.length} shown · total ${money2(total)}${owed ? ' · still owed ' + money2(owed) : ''}`),
 			table([
 				['Date', (x) => fmtDay(x.docDate)],
@@ -2387,7 +2421,7 @@
 				['Who', (x) => x.personName || ''],
 				['Status', (x) => [h('span', { class: x.open ? 'clo-warn' : '' }, rStatus(x)), x.qbo ? h('div', { class: x.qbo.state === 'ok' ? 'clo-hint' : 'clo-warn' }, rQbo(x)) : null]],
 				['File', (x) => x.files.map((fl, i) => h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/receipt/${x.id}/${i}`), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, x.files.length > 1 ? `p${i + 1} ` : 'Open'))],
-			], rows, (x) => edit('receipt', x), state.editing === 'receipt' && state.draft.id),
+			], rows, leaving((x) => edit('receipt', x)), state.editing === 'receipt' && state.draft.id),
 		]
 	}
 
@@ -2402,7 +2436,7 @@
 	}
 	const expenseTable = (rows, btn) => table([
 		['Date', (x) => fmtDay(x.date)], ['Payee', (x) => x.party || h('span', { class: 'clo-hint' }, 'no payee')], ['Amount', (x) => money2(x.total)],
-		['Paid from', (x) => x.account || ''], ['Category', (x) => x.categories.join(', ')], ['Job in QuickBooks', (x) => x.jobs.join(', ')], ['', btn],
+		['Paid from', (x) => x.account || ''], ['Category', (x) => x.categories.join(', ')], ['Job in QuickBooks', (x) => x.jobs.map((l, i) => [i ? ', ' : '', jobLink((x.jobIds || [])[i], l)])], ['', btn],
 	], rows, () => {})
 	function receiptQbo() {
 		const d = state.draft
@@ -2421,7 +2455,7 @@
 			Q.asked = !r.ok && r.data && r.data.expenses && r.data.expenses.length > 0
 			await loadReceipts()
 			const now = (state.rrows || []).find((y) => y.id === d.id)
-			if (now) Object.assign(state.draft, { settledAt: now.settledAt, qbo: now.qbo, open: now.open })
+			if (now) freshDraft({ settledAt: now.settledAt, qbo: now.qbo, open: now.open })
 			await rqLoad(d.id)
 		}
 		const b = (label, action, o = {}) => h('button', { class: o.primary ? 'primary' : '', disabled: state.saving, onclick: () => act(action, o.id, o.sure) }, label)
@@ -2475,7 +2509,7 @@
 			const r = await api('POST', '/office-receipt-settle', { id: d.id, date })
 			state.saving = false
 			if (!r.ok) { state.errors = (r.data && (r.data.errors || [r.data.message])) || ['That didn’t work.']; render(); return }
-			state.draft = { ...r.data.receipt }
+			freshDraft(r.data.receipt)
 			await loadReceipts()
 		}
 		return h('div', { class: 'clo-chat' },
@@ -2558,7 +2592,7 @@
 	function viewPurchasing() {
 		const T = PU()
 		const views = [['job', 'By job'], ['pos', 'Purchase orders'], ['suppliers', 'Suppliers']]
-		const go = (k) => { T.view = k; state.editing = null; if (k === 'pos') purLoadPos(); if (k === 'suppliers') purLoadSuppliers(); render() }
+		const go = (k) => { if (!leavePanel()) return; T.view = k; state.editing = null; if (k === 'pos') purLoadPos(); if (k === 'suppliers') purLoadSuppliers(); render() }
 		return [
 			h('div', { class: 'clo-toolbar', role: 'tablist', 'aria-label': 'Purchasing views' }, views.map(([k, l]) =>
 				h('button', { class: T.view === k ? 'primary' : '', role: 'tab', 'aria-selected': T.view === k ? 'true' : 'false', onclick: () => go(k) }, l))),
@@ -2573,7 +2607,7 @@
 		const d = T.data
 		const job = jobById(Number(T.jobId))
 		const picker = h('div', { class: 'clo-toolbar' },
-			h('select', { 'aria-label': 'Job for purchasing', onchange: (e) => { T.jobId = e.target.value; T.sel = []; T.rfq = null; T.msg = ''; state.editing = null; purLoadJob() } },
+			h('select', { 'aria-label': 'Job for purchasing', onchange: (e) => { if (!leavePanel()) { e.target.value = T.jobId; return } T.jobId = e.target.value; T.sel = []; T.rfq = null; T.msg = ''; state.editing = null; purLoadJob() } },
 				h('option', { value: '' }, 'Pick a job, open quote, standing job or overhead code (stock)…'),
 				purJobs().map((j) => h('option', { value: String(j.id), selected: String(j.id) === String(T.jobId) },
 					`${companyName(j.companyId)} ${j.number} ${j.kind === 'quote' ? '(quote) ' : ''}${j.kind === 'overhead' ? '(stock) ' + (j.description || '') : (j.customer || '') + ' ' + (j.description || '')}`))))
@@ -2595,7 +2629,7 @@
 					['Shape', 'Size', 'Grade', 'Length', 'Qty', 'Unit', 'Supplier type'].concat(extra.map(([, l]) => l), ['Asked', 'On PO']).map((c) => h('th', {}, c)))),
 				h('tbody', {}, d.materials.length === 0
 					? h('tr', {}, h('td', { colspan: 13, class: 'clo-empty' }, d.estimate.state === 'new' ? 'Nothing here yet. Add the estimate’s lines above.' : 'No material yet. It fills from the job’s estimate (.ods); you can also add lines one by one or paste them from a spreadsheet.'))
-					: d.materials.map((m) => h('tr', { class: state.editing === 'material' && state.draft && state.draft.id === m.id ? 'sel' : '', tabindex: 0, onclick: () => purEditMaterial(m), onkeydown: (e) => { if (e.key === 'Enter' && e.target.tagName === 'TR') purEditMaterial(m) } },
+					: d.materials.map((m) => h('tr', { class: state.editing === 'material' && state.draft && state.draft.id === m.id ? 'sel' : '', tabindex: 0, onclick: leaving(() => purEditMaterial(m)), onkeydown: (e) => { if (e.key === 'Enter' && e.target.tagName === 'TR' && leavePanel()) purEditMaterial(m) } },
 						h('td', { onclick: (e) => e.stopPropagation() }, h('input', { type: 'checkbox', 'aria-label': 'Tick ' + m.description, checked: T.sel.includes(m.id), onchange: () => toggle(m.id) })),
 						m.item ? h('td', { colspan: 4 }, m.item + (m.length ? ' × ' + m.length : ''), purFlag(m))
 							: [m.shape, m.size, m.grade].map((v) => h('td', {}, v ?? '')).concat([h('td', {}, m.length ?? '', purFlag(m))]),
@@ -2605,11 +2639,11 @@
 						h('td', { class: 'clo-hint' }, (m.askedOf || []).join(', ')),
 						h('td', {}, (m.orderedOn || []).join(', ')))))),
 			h('div', { class: 'clo-toolbar', style: 'margin-top:8px' },
-				h('button', { onclick: () => purEditMaterial(null) }, '+ Add line'),
+				h('button', { onclick: leaving(() => purEditMaterial(null)) }, '+ Add line'),
 				h('button', { onclick: () => { T.pasting = !T.pasting; render() } }, 'Paste from a spreadsheet'),
 				h('button', { disabled: T.sel.length === 0, onclick: () => { T.rfq = { supplierIds: [], shipTo: 'shop', shipAddress: d.shopAddress, needBy: '', note: '', remember: true, others: false }; render() } }, `Ask for a quote (${T.sel.length})`),
-				d.kind === 'quote' ? h('span', { class: 'clo-hint' }, 'POs are made once the quote is won.') : h('button', { disabled: T.sel.length === 0, onclick: () => purNewPo(d.materials.filter((m) => T.sel.includes(m.id)).map((m) => ({ materialId: m.id, description: m.description, qty: qtyText(m.qty), unit: m.unit || 'ea', price: '' })), null, null) }, `New PO from ticked lines (${T.sel.length})`),
-				d.kind === 'quote' ? null : h('button', { class: 'primary', onclick: () => purNewPo([{ description: '', qty: '', unit: 'ea', price: '' }], null, null) }, '+ New PO')),
+				d.kind === 'quote' ? h('span', { class: 'clo-hint' }, 'POs are made once the quote is won.') : h('button', { disabled: T.sel.length === 0, onclick: () => leavePanel() && purNewPo(d.materials.filter((m) => T.sel.includes(m.id)).map((m) => ({ materialId: m.id, description: m.description, qty: qtyText(m.qty), unit: m.unit || 'ea', price: '' })), null, null) }, `New PO from ticked lines (${T.sel.length})`),
+				d.kind === 'quote' ? null : h('button', { class: 'primary', onclick: () => leavePanel() && purNewPo([{ description: '', qty: '', unit: 'ea', price: '' }], null, null) }, '+ New PO')),
 			T.pasting ? h('div', { class: 'clo-field' },
 				h('label', { for: 'clo-pur-paste' }, 'Paste lines: shape, size, grade, length, qty, unit, weight, parts, note (columns copied from a spreadsheet, or commas)'),
 				h('textarea', { id: 'clo-pur-paste', 'data-spell': 'off', rows: 5, oninput: (e) => { T.paste = e.target.value } }, T.paste || ''),
@@ -2633,10 +2667,10 @@
 				['Lines', (r) => String(r.lineList.length)],
 				['Needed by', (r) => fmtDay(r.needBy)],
 				['File', (r) => [h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/rfq/${r.id}/pdf`), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'PDF'), ' · ',
-					h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/rfq/' + r.id), onclick: (e) => e.stopPropagation() }, '.odt')]],
+					h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/rfq/' + r.id), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, '.odt')]],
 				['Emailed', (r) => mailedCell(r.emails)],
-				['', (r) => h('button', { onclick: (e) => { e.stopPropagation(); mailOpen([{ kind: 'rfq', id: r.id }]) } }, 'Email')],
-				['', (r) => d.kind === 'quote' ? '' : h('button', { onclick: (e) => { e.stopPropagation(); purNewPo(r.lineList.map((l) => ({ materialId: l.materialId, description: [l.material, l.length ? '× ' + l.length : '', l.note ? '— ' + l.note : ''].filter(Boolean).join(' '), qty: l.qty, unit: l.unit || 'ea', price: '' })), r.supplierId, r.id, r) } }, 'Make PO from this')],
+				['', (r) => h('button', { onclick: (e) => { e.stopPropagation(); if (leavePanel()) mailOpen([{ kind: 'rfq', id: r.id }]) } }, 'Email')],
+				['', (r) => d.kind === 'quote' ? '' : h('button', { onclick: (e) => { e.stopPropagation(); if (leavePanel()) purNewPo(r.lineList.map((l) => ({ materialId: l.materialId, description: [l.material, l.length ? '× ' + l.length : '', l.note ? '— ' + l.note : ''].filter(Boolean).join(' '), qty: l.qty, unit: l.unit || 'ea', price: '' })), r.supplierId, r.id, r) } }, 'Make PO from this')],
 			], d.rfqs, () => {}),
 			d.kind === 'quote' ? null : [h('h3', { style: 'margin-top:24px' }, 'Purchase orders'), purPoTable(d.pos)],
 		]
@@ -2749,7 +2783,7 @@
 			T.err = r.data && r.data.errors && r.data.errors.length ? r.data.errors.join(' ') : ''
 			if (made.length) { T.rfq = null; T.sel = [] }
 			await purLoadJob()
-			if (email && made.length) mailOpen(made.map((x) => ({ kind: 'rfq', id: x.id })))
+			if (email && made.length && leavePanel()) mailOpen(made.map((x) => ({ kind: 'rfq', id: x.id })))
 		}
 		return h('div', { class: 'clo-chat' },
 			h('h4', {}, `Quote request for ${T.sel.length} line(s)`),
@@ -2784,7 +2818,7 @@
 			['Invoiced', (p) => [money2(p.invoiced), p.flag ? h('div', { class: 'clo-warn' }, flagText(p)) : null]],
 			['PDF', (p) => (p.pdfs.length ? h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/po/${p.id}/pdf`), target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation() }, 'Open') : h('span', { class: 'clo-hint' }, 'not made'))],
 			['Emailed', (p) => mailedCell(p.emails)],
-		], rows, (p) => purOpenPo(p.id), state.editing === 'po' && PU().po ? PU().po.id : null)
+		], rows, leaving((p) => purOpenPo(p.id)), state.editing === 'po' && PU().po ? PU().po.id : null)
 	}
 
 	function purPosView() {
@@ -2817,7 +2851,7 @@
 			h('div', { class: 'clo-toolbar' },
 				h('input', { 'aria-label': 'Search suppliers', placeholder: 'Name, contact, phone', value: T.sq || '', oninput: (e) => { T.sq = e.target.value; render() } }),
 				h('select', { 'aria-label': 'Supplier type', onchange: (e) => { T.stype = e.target.value; render() } }, h('option', { value: '' }, 'All types'), (T.types || []).map((t) => h('option', { value: t.id, selected: T.stype === t.id }, t.name)), h('option', { value: '-', selected: T.stype === '-' }, 'Not set')),
-				h('button', { class: 'primary', onclick: () => purEditSupplier(null) }, '+ Add supplier')),
+				h('button', { class: 'primary', onclick: leaving(() => purEditSupplier(null)) }, '+ Add supplier')),
 			h('p', { class: 'clo-hint' }, 'One list for every company. Tick the companies that buy from each supplier; a supplier that won’t ship to a company just isn’t ticked for it (say why in the notes). Suppliers are never removed, only marked not active.'),
 			table([
 				['Name', (s) => h('strong', {}, s.name)],
@@ -2827,7 +2861,7 @@
 				['Email', (s) => s.email || ''],
 				['Buys here', (s) => buys(s) || h('span', { class: 'clo-warn' }, 'no company ticked')],
 				['', (s) => (s.active ? '' : 'not active')],
-			], T.suppliers.filter((s) => !T.stype || (T.stype === '-' ? !s.types.length : s.types.includes(T.stype))).filter((s) => !T.sq || [s.name, s.contact, s.phone, s.email].concat(s.aliases || []).some((v) => v && v.toLowerCase().includes(T.sq.toLowerCase()))), purEditSupplier, state.editing === 'supplier' && state.draft ? state.draft.id : null),
+			], T.suppliers.filter((s) => !T.stype || (T.stype === '-' ? !s.types.length : s.types.includes(T.stype))).filter((s) => !T.sq || [s.name, s.contact, s.phone, s.email].concat(s.aliases || []).some((v) => v && v.toLowerCase().includes(T.sq.toLowerCase()))), leaving(purEditSupplier), state.editing === 'supplier' && state.draft ? state.draft.id : null),
 			purTypesEditor(),
 			h('h3', { style: 'margin-top:24px' }, 'Load suppliers from a spreadsheet'),
 			h('p', { class: 'clo-hint' }, 'A .csv, .ods or .xlsx with a heading row: Name (or Supplier / Vendor), and any of Contact, Email, Phone, Address (or Street, City, State, Zip), Account number, Notes. A QuickBooks vendor list works. Suppliers already on the list only get empty fields filled in, unless you tick Overwrite.'),
@@ -2904,7 +2938,7 @@
 						await purLoadJob()
 					},
 				}, 'Remove') : null,
-				h('button', { onclick: () => { state.editing = null; render() } }, d.id ? 'Close' : 'Done')))
+				h('button', { onclick: closePanel }, d.id ? 'Close' : 'Done')))
 	}
 
 	function purEditSupplier(s) {
@@ -2923,7 +2957,7 @@
 				(d.aliases || []).length ? d.aliases.map((n) => h('div', {}, n, ' ', h('button', { type: 'button', 'aria-label': 'Take off ' + n, disabled: state.saving, onclick: async () => {
 					const r = await api('POST', '/office-supplier-name-remove', { supplierId: d.id, name: n })
 					if (!r.ok) { state.errors = errsOf(r, 'That didn’t work.'); render(); return }
-					d.aliases = r.data.supplier.aliases
+					freshDraft({ aliases: r.data.supplier.aliases })
 					await purLoadSuppliers()
 				} }, '✕'))) : h('span', { class: 'clo-hint' }, 'No other names yet.')) : null,
 			field(['contact', 'Contact', 'text', 'Who you deal with there']),
@@ -2960,7 +2994,7 @@
 						setTimeout(() => { state.flash = ''; render() }, 2000)
 					},
 				}, state.saving ? 'Saving…' : 'Save'),
-				h('button', { onclick: () => { state.editing = null; render() } }, 'Cancel')))
+				h('button', { onclick: closePanel }, 'Cancel')))
 	}
 
 	function purNewPo(lines, supplierId, rfqId, rfq) {
@@ -3024,6 +3058,11 @@
 		}
 		// What the PO held when it was opened or last saved, so an email doesn't save an unchanged PO.
 		if (T.poOf !== p) { T.poOf = p; T.poWas = JSON.stringify(poBody()) }
+		// These buttons read the PO again, which would drop what is typed on it. One question, with the button's own if it has one.
+		const poAsk = (ask) => {
+			const text = [ask, open && JSON.stringify(poBody()) !== T.poWas ? 'The PO has changes that aren’t saved. They’ll be lost.' : ''].filter(Boolean).join('\n\n')
+			return !text || window.confirm(text)
+		}
 		const act = async (path, body, msg) => {
 			state.saving = true; state.errors = []; render()
 			const r = await api('POST', path, body)
@@ -3073,6 +3112,7 @@
 					onclick: async () => {
 						const now = JSON.stringify(poBody())
 						if (open && now !== T.poWas && !(await savePo())) return
+						if (!formsSame() && !leavePanel()) return // a delivery being typed
 						mailOpen([{ kind: 'po', id: p.id }])
 					},
 				}, 'Email to supplier') : null,
@@ -3086,12 +3126,12 @@
 					},
 				}, p.pdfs && p.pdfs.length ? 'Make the PDF again (keeps the old one)' : 'Make the PDF') : null,
 				p.id && p.pdfs && p.pdfs.length ? h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/po/${p.id}/pdf`), target: '_blank', rel: 'noopener' }, 'Open PDF ↗') : null,
-				h('button', { onclick: () => { state.editing = null; render() } }, 'Close')),
+				h('button', { onclick: closePanel }, 'Close')),
 			p.id && p.pdfs && p.pdfs.length > 1 ? h('p', { class: 'clo-hint' }, 'Earlier PDFs: ', p.pdfs.slice(0, -1).map((x, i) => h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/po/${p.id}/pdf?n=${i}`), target: '_blank', rel: 'noopener' }, x.name + ' '))) : null,
 			p.id ? mailLog(p.emails) : null,
 			p.id ? h('div', { class: 'clo-actions' },
-				p.status === 'open' ? h('button', { disabled: state.saving, onclick: () => act('/office-po-status', { id: p.id, status: 'closed' }, 'Closed ' + p.number) }, 'Close PO') : h('button', { disabled: state.saving, onclick: () => act('/office-po-status', { id: p.id, status: 'open' }, 'Reopened ' + p.number) }, 'Reopen'),
-				p.status === 'open' ? h('button', { disabled: state.saving, onclick: () => { if (confirm('Cancel PO ' + p.number + '? It stays on the list as cancelled.')) act('/office-po-status', { id: p.id, status: 'cancelled' }, 'Cancelled ' + p.number) } }, 'Cancel PO') : null) : null,
+				p.status === 'open' ? h('button', { disabled: state.saving, onclick: () => { if (poAsk('')) act('/office-po-status', { id: p.id, status: 'closed' }, 'Closed ' + p.number) } }, 'Close PO') : h('button', { disabled: state.saving, onclick: () => act('/office-po-status', { id: p.id, status: 'open' }, 'Reopened ' + p.number) }, 'Reopen'),
+				p.status === 'open' ? h('button', { disabled: state.saving, onclick: () => { if (poAsk('Cancel PO ' + p.number + '? It stays on the list as cancelled.')) act('/office-po-status', { id: p.id, status: 'cancelled' }, 'Cancelled ' + p.number) } }, 'Cancel PO') : null) : null,
 			// Receiving
 			p.id && p.status === 'open' ? h('div', { class: 'clo-chat' },
 				h('h4', {}, 'Material received'),
@@ -3106,6 +3146,7 @@
 				h('button', {
 					disabled: state.saving,
 					onclick: async () => {
+						if (!poAsk('')) return
 						const uploads = []
 						for (const f of R.files || []) {
 							const token = await uploadFile(await prepareFile(f))
@@ -3122,7 +3163,7 @@
 				p.deliveries.map((dv) => h('div', { class: 'clo-hint' },
 					`${fmtDay(dv.receivedOn)} · ${dv.personName || ''} · ` + dv.lines.map((x) => `${x.qty} ${x.description}`).join('; ') + (dv.note ? ' · ' + dv.note : ''), ' ',
 					dv.files.map((fl, i) => h('a', { class: 'clo-back', href: OC.generateUrl(`/apps/crewledger/delivery/${dv.id}/${i}`), target: '_blank', rel: 'noopener' }, 'slip ↗ ')),
-					p.status === 'open' ? h('button', { 'aria-label': 'Take back this delivery', onclick: async () => { if (!confirm('Take back this delivery? The quantities come off the lines; the packing slip stays filed.')) return; const r = await api('POST', '/office-delivery-remove', { id: dv.id }); if (!r.ok) { state.errors = errsOf(r, 'That didn’t work.'); render(); return } await purOpenPo(p.id) } }, '✕') : null))) : null,
+					p.status === 'open' ? h('button', { 'aria-label': 'Take back this delivery', onclick: async () => { if (!poAsk('Take back this delivery? The quantities come off the lines; the packing slip stays filed.')) return; const r = await api('POST', '/office-delivery-remove', { id: dv.id }); if (!r.ok) { state.errors = errsOf(r, 'That didn’t work.'); render(); return } await purOpenPo(p.id) } }, '✕') : null))) : null,
 			state.notes.length ? h('div', { class: 'clo-note', role: 'status' }, state.notes.map((n) => h('div', {}, n))) : null,
 			// Invoices
 			p.id ? h('div', { class: 'clo-chat' },
@@ -3131,13 +3172,14 @@
 					: h('p', { class: 'clo-hint' }, 'None linked yet.'),
 				h('p', {}, `PO ${money2(p.total)} · invoiced ${money2(p.invoiced)}`),
 				h('button', {
-					onclick: () => {
+					onclick: leaving(() => {
 						state.tab = 'receipts'
 						state.rfiles = []
 						edit('receipt')
 						Object.assign(state.draft, { kind: 'invoice', paidHow: 'invoice', jobId: p.jobId, poId: p.id, vendor: p.supplierName || '', supplierId: p.supplierId || null, supplierName: p.supplierName || null })
+						panelClean() // filled in by CrewLedger, nothing typed yet
 						render()
-					},
+					}),
 				}, '+ Add the supplier’s invoice')) : null)
 	}
 
@@ -3175,7 +3217,9 @@
 		}
 		const a = r.data
 		const kept = useEdited !== undefined && T.mail ? { to: T.mail.to, subject: T.mail.subject, body: T.mail.body, account: T.mail.account } : {}
+		const before = useEdited !== undefined && T.mail ? formWas.get(T.mail) : null
 		T.mail = { ...a, ...kept, queue, saveAddress: false, pick: (picked || (useEdited !== undefined && T.mail ? T.mail.pick : [])).filter((id) => a.drawings.some((f) => f.id === id)), token: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2) }
+		if (before) formWas.set(T.mail, before) // the other attachment: what was typed still counts as typed
 		T.mailErr = []
 		state.errors = []
 		state.notes = []
@@ -3262,8 +3306,8 @@
 			T.mailErr.length ? h('div', { class: 'clo-err', role: 'alert' }, T.mailErr.map((e) => h('div', {}, e))) : null,
 			h('div', { class: 'clo-actions' },
 				ready ? h('button', { class: 'primary', disabled: state.saving, onclick: send }, state.saving ? 'Sending…' : (M.already.length ? 'Send again' : 'Send')) : null,
-				n > 1 ? h('button', { disabled: state.saving, onclick: mailDone }, 'Skip this one') : null,
-				h('button', { disabled: state.saving, onclick: () => { M.queue = M.queue.slice(0, 1); mailDone() } }, n > 1 ? 'Stop here' : 'Close')))
+				n > 1 ? h('button', { disabled: state.saving, onclick: leaving(() => mailDone()) }, 'Skip this one') : null,
+				h('button', { disabled: state.saving, onclick: leaving(() => { M.queue = M.queue.slice(0, 1); mailDone() }) }, n > 1 ? 'Stop here' : 'Close')))
 	}
 
 	function nextNumbers() {
@@ -3343,7 +3387,7 @@
 					state.notes = r.ok ? r.data.notes : []
 					await load()
 				} }, 'Add Deck cards for open quotes') : null,
-				isOffice() ? h('button', { class: 'primary', disabled: !state.data.companies.length, onclick: () => edit('quote') }, '+ New quote') : null),
+				isOffice() ? h('button', { class: 'primary', disabled: !state.data.companies.length, onclick: leaving(() => edit('quote')) }, '+ New quote') : null),
 			isOffice() ? nextNumbers() : null,
 			!state.editing && state.notes.length ? h('div', { class: 'clo-note' }, state.notes.map((n) => h('div', {}, n))) : null,
 			table([
@@ -3359,7 +3403,7 @@
 				['Status', (j) => [QUOTE_STATUS[j.status] || j.status, j.status === 'open' && parseSteps(j).cardIn ? h('span', { class: 'clo-warn' }, ` (card in ${parseSteps(j).cardIn})`) : null]],
 				['Job', jobCell],
 				['Folder', (j) => folderCell(j)],
-			], rows, (j) => edit('quote', { ...j, estimatorId: j.estimatorId ?? '', workType: j.workType ?? '' }), state.editing === 'quote' && state.draft.id),
+			], rows, leaving((j) => edit('quote', { ...j, estimatorId: j.estimatorId ?? '', workType: j.workType ?? '' })), state.editing === 'quote' && state.draft.id),
 		]
 	}
 
@@ -3371,7 +3415,7 @@
 		return [
 			h('div', { class: 'clo-toolbar' },
 				h('span', { class: 'clo-count' }, `${state.data.people.length} people`),
-				h('button', { class: 'primary', onclick: () => edit('person') }, '+ New person')),
+				h('button', { class: 'primary', onclick: leaving(() => edit('person')) }, '+ New person')),
 			h('p', { class: 'clo-hint' }, 'To give someone a login, first add them in Nextcloud: your avatar › Accounts › New account. Then link the account here.'),
 			table([
 				['Name', (p) => h('strong', {}, p.displayName)],
@@ -3395,20 +3439,20 @@
 				['Quote follow-up', (p) => yesNo(p.quoteFollowup)],
 				['Payroll', (p) => (p.onPayroll ? 'Yes' : 'No')],
 				['Active', (p) => (p.active ? 'Yes' : 'No')],
-			], state.data.people, (p) => edit('person', { ...p, uid: p.uid || '' }), state.editing === 'person' && state.draft.id),
+			], state.data.people, leaving((p) => edit('person', { ...p, uid: p.uid || '' })), state.editing === 'person' && state.draft.id),
 		]
 	}
 
 	function viewCompanies() {
 		return [
-			h('div', { class: 'clo-toolbar' }, h('button', { class: 'primary', onclick: () => edit('company') }, '+ New company')),
+			h('div', { class: 'clo-toolbar' }, h('button', { class: 'primary', onclick: leaving(() => edit('company')) }, '+ New company')),
 			table([
 				['Code', (c) => h('strong', {}, c.code)],
 				['Name', (c) => c.name],
 				['Shop', (c) => c.shopState ? `${c.shopPlace}, ${c.shopState}` : ''],
 				['Pay period', (c) => (Number(c.payPeriodDays) === 14 ? 'Every 2 weeks' : 'Weekly')],
 				['Period starts', (c) => c.payPeriodAnchor || h('span', { class: 'clo-warn' }, 'not set')],
-			], state.data.companies, (c) => edit('company', c), state.editing === 'company' && state.draft.id),
+			], state.data.companies, leaving((c) => edit('company', c)), state.editing === 'company' && state.draft.id),
 			shopWords(),
 		]
 	}
@@ -3544,7 +3588,7 @@
 		if (!T.meta) return [h('div', { class: 'clo-err', role: 'alert' }, T.err)]
 		const seer = T.meta.seesRates
 		const views = [['profit', 'Job profit'], ...(seer ? [['labor', 'Labor by job and person']] : []), ['utilization', 'Overhead and utilization'], ...(seer ? [['comp', 'Workers’ comp']] : []), ['purchasing', 'Open POs and spend'],
-			['winrate', 'Quote win rate'], ['pipeline', 'Quote pipeline'], ['overtime', 'Overtime'], ['locality', 'Hours by state and locality'], ['cross', 'Cross-company'], ['pto', 'PTO'], ['dashboard', 'Job dashboard'],
+			['winrate', 'Quote win rate'], ['pipeline', 'Quote pipeline'], ['overtime', 'Overtime'], ['locality', 'Hours by state and locality'], ['cross', 'Cross-company'], ['pto', 'PTO'],
 			...(seer && T.meta.qbo ? [['month', 'Company month (QuickBooks)'], ['commission', 'Sales rep commission']] : [])]
 			.filter(([k]) => !T.meta.staffOnly || (T.meta.staffReports || []).includes(k))
 		if (!views.some(([k]) => k === T.view)) T.view = views[0][0]
@@ -3553,8 +3597,8 @@
 		const go = (k) => { T.view = k; if ((k === 'month' || k === 'commission') && T.company === 'all' && T.meta.companies.length) T.company = String(T.meta.companies[0].id); T.data = null; T.err = ''; T.msg = null; rpLoad() }
 		const set = (k, v) => { T[k] = v; rpLoad() }
 		const periods = T.view === 'comp' ? (T.meta.periods[T.company] || T.meta.periods.all || []) : []
-		const body = T.loading && !T.data ? [h('p', {}, 'Working it out…')] : !T.data ? [] : ({ profit: rpProfit, labor: rpLabor, utilization: rpUtil, comp: rpComp, purchasing: rpPurch, winrate: rpWin, pipeline: rpPipe, overtime: rpOtReport, locality: rpLocal, cross: rpCross, pto: rpPto, month: rpMonth, commission: rpCommission, dashboard: rpDashboard })[T.view]()
-		const noDates = T.view === 'pipeline' || T.view === 'pto' || ((T.view === 'profit' || T.view === 'dashboard') && T.which === 'open')
+		const body = T.loading && !T.data ? [h('p', {}, 'Working it out…')] : !T.data ? [] : ({ profit: rpProfit, labor: rpLabor, utilization: rpUtil, comp: rpComp, purchasing: rpPurch, winrate: rpWin, pipeline: rpPipe, overtime: rpOtReport, locality: rpLocal, cross: rpCross, pto: rpPto, month: rpMonth, commission: rpCommission })[T.view]()
+		const noDates = T.view === 'pipeline' || T.view === 'pto' || (T.view === 'profit' && T.which === 'open')
 		return [
 			h('div', { class: 'clo-toolbar', role: 'tablist', 'aria-label': 'Reports' }, views.map(([k, l]) =>
 				h('button', { class: T.view === k ? 'primary' : '', role: 'tab', 'aria-selected': T.view === k ? 'true' : 'false', onclick: () => go(k) }, l))),
@@ -3562,7 +3606,7 @@
 				T.view === 'cross' ? h('span', { class: 'clo-hint' }, 'Both companies, each way') : h('select', { 'aria-label': 'Company', onchange: (e) => set('company', e.target.value) },
 					(oneCo ? [] : [h('option', { value: 'all', selected: T.company === 'all' }, T.meta.combinedName + ' (combined)')]).concat(T.meta.companies.map((c) =>
 						h('option', { value: String(c.id), selected: T.company === String(c.id) }, `${c.code} · ${c.name}`)))),
-				T.view === 'profit' || T.view === 'dashboard' ? h('select', { 'aria-label': 'Which jobs', onchange: (e) => set('which', e.target.value) },
+				T.view === 'profit' ? h('select', { 'aria-label': 'Which jobs', onchange: (e) => set('which', e.target.value) },
 					h('option', { value: 'closed', selected: T.which === 'closed' }, 'Jobs closed between'),
 					h('option', { value: 'open', selected: T.which === 'open' }, 'Open jobs, to date')) : null,
 				T.view === 'pto' ? h('select', { 'aria-label': 'Year', onchange: (e) => { T.to = e.target.value + '-12-31'; T.from = e.target.value + '-01-01'; rpLoad() } },
@@ -3574,7 +3618,7 @@
 						h('input', { type: 'date', 'aria-label': 'To', value: T.to, style: 'margin:0', onchange: (e) => set('to', e.target.value) }))],
 				periods.length ? h('select', { 'aria-label': 'Quarter or policy year', onchange: (e) => { const p = periods[Number(e.target.value)]; if (p) { T.from = p.from; T.to = p.to; rpLoad() } } },
 					[h('option', { value: '' }, 'Quarter or policy year…')].concat(periods.map((p, i) => h('option', { value: String(i), selected: T.from === p.from && T.to === p.to }, p.label)))) : null,
-				T.view === 'dashboard' ? null : h('button', { style: 'margin-left:auto', disabled: state.saving || !T.data, onclick: rpExport }, state.saving ? 'Saving…' : 'Save as .ods')),
+				h('button', { style: 'margin-left:auto', disabled: state.saving || !T.data, onclick: rpExport }, state.saving ? 'Saving…' : 'Save as .ods')),
 			T.err ? h('div', { class: 'clo-err', role: 'alert' }, T.err) : null,
 			T.msg ? h('div', { class: T.msg.fallback ? 'clo-err' : 'clo-note', role: 'status' }, 'Saved: ',
 				h('a', { class: 'clo-back', href: filesUrl(T.msg.path.split('/').slice(0, -1).join('/')), target: '_blank', rel: 'noopener' }, T.msg.path + ' ↗'),
@@ -3597,9 +3641,10 @@
 				['Week of', (w) => fmtDay(w.week)],
 				['Overtime', (w) => hTxt(w.otHours) + ' h'],
 				...(withCost ? [['Premium', (w) => usd(w.premium)]] : []),
-				['Charge it to', (w) => h('select', { 'aria-label': 'Overtime for ' + w.person + ' week of ' + w.week, class: w.set ? '' : 'clo-warn', onclick: (e) => e.stopPropagation(), onchange: (e) => rpOt(w, e.target.value) },
+				['Charge it to', (w) => [h('select', { 'aria-label': 'Overtime for ' + w.person + ' week of ' + w.week, class: w.set ? '' : 'clo-warn', onclick: (e) => e.stopPropagation(), onchange: (e) => rpOt(w, e.target.value) },
 					[h('option', { value: '', selected: w.choice === null }, w.set ? 'Spread over the week' : 'Spread over the week (not picked)')].concat(w.jobs.map((j) =>
-						h('option', { value: String(j.jobId), selected: w.choice === j.jobId }, `${j.label} (${hTxt(j.hours)} h)`))))],
+						h('option', { value: String(j.jobId), selected: w.choice === j.jobId }, `${j.label} (${hTxt(j.hours)} h)`)))),
+					h('div', { class: 'clo-hint' }, 'Open: ', w.jobs.map((j, i) => [i ? ', ' : '', jobLink(j.jobId, shownCode(j.number))]))]],
 			], weeks.map((w, i) => ({ ...w, id: 'w' + i })), () => {}))
 	}
 
@@ -3975,6 +4020,7 @@
 			[h('option', { value: '' }, blank)].concat(list.map((a) => h('option', { value: a.id, selected: a.id === cur }, a.name + (a.type === 'Cost of Goods Sold' || a.type === 'Credit Card' ? '' : ' · ' + a.type.toLowerCase())))))
 		const act = (id, action, qboId) => post('/office-qbo-receipt', { id, action, qboId }, (r) => r.notes.join(' ') || 'Done')
 		const open = (x) => async () => {
+			if (!leavePanel()) return
 			state.rf = { ...state.rf, company: '', month: '', status: 'all', how: '', q: '' }
 			state.tab = 'receipts'
 			await loadReceipts()
@@ -4026,12 +4072,12 @@
 			h('h4', {}, 'Charges with no receipt'),
 			m.chargesNoReceipt.length ? table([
 				['Date', (x) => fmtDay(x.date)], ['Card', (x) => x.account || ''], ['Payee', (x) => x.party || ''], ['Amount', (x) => money2(x.total)], ['Category', (x) => x.categories.join(', ')], ['Job', (x) => x.jobs.flatMap((l, i) => [i ? ', ' : '', jobLink((x.jobIds || [])[i], l)])],
-				['Receipts that fit', (x) => x.fits.map((f) => h('div', {}, small(`${f.vendor || 'Receipt'} · ${f.jobLabel || ''} · ${fmtDay(f.docDate)}`, () => act(f.id, 'link', x.id))))],
+				['Receipts that fit', (x) => x.fits.map((f) => h('div', {}, small(`${f.vendor || 'Receipt'} · ${fmtDay(f.docDate)}`, () => act(f.id, 'link', x.id)), f.jobLabel ? [' ', jobLink(f.jobId, f.jobLabel)] : null))],
 			], m.chargesNoReceipt, () => {}) : h('p', { class: 'clo-hint' }, m.cards.some((x) => x.account) ? 'None this month.' : 'Pick each card’s account above to see its charges.'),
 			h('h4', {}, 'Card receipts with no charge'),
 			m.receiptsNoCharge.length ? table([
 				['Date', (x) => fmtDay(x.docDate)], ['Card', (x) => x.card || ''], ['Vendor', (x) => x.vendor || ''], ['Amount', (x) => money2(x.amount)], ['Job', (x) => jobLink(x.jobId, x.jobLabel)], ['Who', (x) => x.personName || ''],
-				['Why', (x) => [h('div', { class: 'clo-hint' }, x.note || (x.state === 'off' ? 'Unlinked by the office' : why[x.why]))].concat(x.charges.map((g) => h('div', {}, small(`This charge: ${fmtDay(g.date)} ${g.party}${g.jobs.length ? ' · ' + g.jobs.join(', ') : ''}`, () => act(x.id, 'link', g.id)))))],
+				['Why', (x) => [h('div', { class: 'clo-hint' }, x.note || (x.state === 'off' ? 'Unlinked by the office' : why[x.why]))].concat(x.charges.map((g) => h('div', {}, small(`This charge: ${fmtDay(g.date)} ${g.party}`, () => act(x.id, 'link', g.id)), g.jobs.map((l, i) => [i ? ', ' : ' ', jobLink((g.jobIds || [])[i], l)]))))],
 			], m.receiptsNoCharge, (x) => open(x)()) : h('p', { class: 'clo-hint' }, 'None this month.'))
 	}
 
@@ -4201,8 +4247,50 @@
 		]
 	}
 
-	function rpDashboard() {
-		const d = RP().data
+	// --- Job dashboard: a report until 0.8.13, a tab of its own beside Jobs since 0.8.14. Same people, same cards;
+	// it keeps its own company, dates and open or closed, apart from the ones on Reports.
+	const DB = () => state.dash || (state.dash = { meta: null, data: null, err: '', company: 'all', from: yearNow() + '-01-01', to: today(), which: 'closed', loading: false })
+	async function dashMeta() {
+		const T = DB()
+		const r = await api('GET', '/office-reports')
+		T.meta = r.ok ? r.data : null
+		T.err = r.ok ? '' : errText(r, 'Couldn’t load the job dashboard.')
+		render()
+		if (T.meta) dashLoad()
+	}
+	async function dashLoad() {
+		const T = DB()
+		T.loading = true; render()
+		const r = await api('GET', `/office-report?report=dashboard&company=${T.company}&from=${T.from}&to=${T.to}&which=${T.which}`)
+		T.loading = false
+		T.data = r.ok ? r.data : null
+		T.err = r.ok ? '' : errText(r, 'Couldn’t load the job dashboard.')
+		render()
+	}
+	function viewDashboard() {
+		const T = DB()
+		if (!T.meta && !T.err) { dashMeta(); return [h('p', {}, 'Loading…')] }
+		if (!T.meta) return [h('div', { class: 'clo-err', role: 'alert' }, T.err)]
+		const set = (k, v) => { T[k] = v; dashLoad() }
+		const date = (k, label) => h('label', { class: 'clo-hint', style: 'display:flex;gap:6px;align-items:center' }, label === 'From' ? '' : 'and',
+			h('input', { type: 'date', 'aria-label': label, value: T[k], style: 'margin:0', onchange: (e) => set(k, e.target.value) }))
+		return [
+			h('div', { class: 'clo-toolbar' },
+				h('select', { 'aria-label': 'Company', onchange: (e) => set('company', e.target.value) },
+					[h('option', { value: 'all', selected: T.company === 'all' }, T.meta.combinedName + ' (combined)')].concat(T.meta.companies.map((c) =>
+						h('option', { value: String(c.id), selected: T.company === String(c.id) }, `${c.code} · ${c.name}`)))),
+				h('select', { 'aria-label': 'Which jobs', onchange: (e) => set('which', e.target.value) },
+					h('option', { value: 'closed', selected: T.which === 'closed' }, 'Jobs closed between'),
+					h('option', { value: 'open', selected: T.which === 'open' }, 'Open jobs, to date')),
+				T.which === 'open' ? null : [date('from', 'From'), date('to', 'To')]),
+			T.err ? h('div', { class: 'clo-err', role: 'alert' }, T.err) : null,
+			T.data && T.data.notes && T.data.notes.length ? h('div', { class: 'clo-hint' }, T.data.notes.map((n) => h('p', { style: 'margin:2px 0' }, n))) : null,
+			T.loading && !T.data ? h('p', {}, 'Working it out…') : T.data ? dashCards() : null,
+		]
+	}
+
+	function dashCards() {
+		const d = DB().data
 		const L = d.withLabor
 		const jobFolder = (jobId) => { const j = state.data && state.data.jobs ? state.data.jobs.find((x) => x.id === jobId) : null; return j ? j.folderPath : null }
 		function bar(label, value, budget, fmt, overLabel) {
@@ -4264,7 +4352,6 @@
 .clo-dash-metric { }
 .clo-dash-label { font-size: 0.85em; color: var(--color-text-maxcontrast); }
 .clo-dash-value { font-size: 1.1em; font-weight: 600; }
-.clo-dash-value.clo-warn { color: var(--color-warning); }
 .clo-dash-bar-bg { height: 6px; background: var(--color-background-dark); border-radius: 3px; margin-top: 2px; }
 .clo-dash-bar { height: 100%; background: var(--color-primary); border-radius: 3px; transition: width 0.3s; }
 .clo-dash-bar.clo-dash-over { background: var(--color-warning); }
@@ -4287,7 +4374,7 @@
 				noCompanies && isOffice() && !['load', 'companies'].includes(state.tab)
 					? h('div', { class: 'clo-note' }, 'Start by adding your companies, or load a setup file.') : null,
 				h('div', { class: 'clo-main' + (state.editing ? (state.editing === 'labor' ? ' with-panel wide' : ' with-panel') : '') },
-					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, receipts: viewReceipts, purchasing: viewPurchasing, people: viewPeople, pto: viewPto, rates: viewRates, labor: viewLabor, reports: viewReports, qbo: viewQbo, companies: viewCompanies, load: viewLoad })[state.tab]()),
+					h('section', {}, ({ approve: viewApprove, quotes: viewQuotes, jobs: viewJobs, dashboard: viewDashboard, receipts: viewReceipts, purchasing: viewPurchasing, people: viewPeople, pto: viewPto, rates: viewRates, labor: viewLabor, reports: viewReports, qbo: viewQbo, companies: viewCompanies, load: viewLoad })[state.tab]()),
 					panel()),
 			]
 		}
@@ -4295,11 +4382,11 @@
 		const focusKey = active && root.contains(active) ? (active.id || active.getAttribute('aria-label')) : null
 		const caret = focusKey && active.selectionStart !== undefined ? active.selectionStart : null
 		const tabs = isStaff()
-			? [['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['reports', 'Reports'], ['qbo', 'QuickBooks']]
+			? [['quotes', 'Quotes'], ['jobs', 'Jobs'], ['dashboard', 'Job dashboard'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['reports', 'Reports'], ['qbo', 'QuickBooks']]
 			: !state.data || isOffice()
 			? []
 				.concat(canApprove() || canPayroll() ? [['approve', 'Approve time']] : [])
-				.concat([['quotes', 'Quotes'], ['jobs', 'Jobs'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['reports', 'Reports']])
+				.concat([['quotes', 'Quotes'], ['jobs', 'Jobs'], ['dashboard', 'Job dashboard'], ['receipts', 'Receipts'], ['purchasing', 'Purchasing'], ['reports', 'Reports']])
 				.concat(canAdmin() ? [['people', 'People']] : [])
 				.concat(canPayroll() ? [['pto', 'PTO']] : [])
 				.concat(state.data && (state.data.seesRates || state.data.ratesNobodyYet) ? [['rates', 'Pay rates']] : [])
@@ -4313,7 +4400,7 @@
 			h('header', { class: 'clo-head' },
 				h('h2', {}, 'CrewLedger office'),
 				h('nav', { class: 'clo-tabs', 'aria-label': 'Office sections' }, tabs.map(([k, l]) =>
-					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: () => openTab(k) }, l))),
+					h('button', { class: state.tab === k ? 'on' : '', 'aria-current': state.tab === k ? 'page' : null, onclick: leaving(() => openTab(k)) }, l))),
 				state.flash ? h('span', { class: 'clo-flash', role: 'status' }, state.flash) : null,
 				h('a', { class: 'clo-back', href: OC.generateUrl('/apps/crewledger/') }, 'My time')),
 			body,
@@ -4336,6 +4423,7 @@
 		if (k === 'rates') R().data = null
 		if (k === 'labor') { LC().data = null; LC().co = null }
 		if (k === 'qbo') { QB().data = null; QB().match = null; QB().msg = ''; QB().err = '' }
+		if (k === 'dashboard') { DB().meta = null; DB().data = null; DB().err = '' }
 		if (k === 'reports') { RP().meta = null; RP().data = null; RP().msg = null; RP().err = '' }
 		if (k === 'purchasing') { PU().msg = ''; PU().err = ''; PU().pos = null; PU().suppliers = null }
 		render()

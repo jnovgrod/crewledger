@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.14 – 2027-01-01
+- **CrewLedger asks before it drops what you typed.** Anything in the office that closes or replaces an open panel now asks first when the panel has unsaved changes: the tabs, another row, the "+ New" buttons, Close and Cancel, and picking another job or year. Cancel leaves everything as it was. Before, only links and Back asked.
+- **Reloading or closing the browser tab asks too**, with the browser's own question.
+- **Buttons inside a panel keep what is typed in its other boxes.** Saving a follow-up, marking a quote won or lost, or marking a receipt paid no longer drops it. Saving a PO keeps the delivery being typed.
+- **The Job dashboard is a tab of its own**, beside Jobs, and no longer one of the reports. The same people see the same cards. It keeps its own company, dates and open or closed jobs. Old links to it open the tab.
+- **The last job numbers are links:** beside the QuickBooks buttons "Receipts that fit" and "This charge", and under the overtime week's pick list.
+- Tab names no longer break over two lines on a laptop; on a narrow window the tabs go on to a second row.
+- "Not set" on the job dashboard is readable (it was pale yellow).
+
 ## 0.8.13 – 2027-01-01
 - **The remaining job, quote and PO numbers open what they name:** in the job and quote panels, on Approve time, Receipts, the PO list and the PO panel, QuickBooks, and the labor, overtime, cross-company, purchasing, commission and quote win rate reports. Most open beside the screen you're on, so its filters and anything typed there stay; the quote and job panels lead to each other's tab, and a PO opens under Purchasing.
 - **Back returns to where you clicked**, with the panel that was open there.

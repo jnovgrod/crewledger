@@ -2,9 +2,12 @@
 .clo-root *{box-sizing:border-box}
 .clo-head{display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-bottom:16px}
 .clo-head h2{margin:0;font-size:20px}
-.clo-tabs{display:flex;gap:4px}
+.clo-tabs{display:flex;flex-wrap:wrap;gap:4px}
 .clo-root .clo-tabs button{margin:0;border:0;background:transparent;border-radius:var(--border-radius-large);padding:8px 14px;font-weight:600;min-height:40px}
 .clo-root .clo-tabs button.on{background:var(--color-primary-element-light);color:var(--color-primary-element-light-text,var(--color-main-text))}
+.clo-root .clo-tabs button{white-space:nowrap}
+/* 0.8.14: every tab in one row on a laptop; narrower than that they go on to a second row, never a broken label */
+@media (max-width:1500px){.clo-root .clo-tabs{gap:2px}.clo-root .clo-tabs button{padding:8px 9px}}
 .clo-back{margin-left:auto;color:var(--color-primary-element);text-decoration:underline}
 .clo-flash{color:var(--color-success-text,#166534);font-weight:600}
 .clo-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
